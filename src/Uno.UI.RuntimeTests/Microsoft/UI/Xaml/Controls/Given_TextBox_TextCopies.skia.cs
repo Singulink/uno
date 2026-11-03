@@ -144,15 +144,16 @@ public class Given_TextBox_TextCopies
 		}
 		await WindowHelper.WaitForIdle();
 
-		Assert.AreEqual(Expected(entry, "a" + inserted + "b", acceptsReturn), sut.Text);
+		Assert.AreEqual(Expected(entry, "a", inserted, "b", acceptsReturn), sut.Text);
 		WindowHelper.WindowContent = null;
 	}
 
 	// The rule the text box applies: with AcceptsReturn every line ending becomes \r (a typed \r\n is two keys, so two),
-	// without it only the first line is kept (of a paste: its first line, between the text around it); a typed line ending
+	// without it only the first line is kept, except that a paste keeps the text after the caret; a typed line ending
 	// without AcceptsReturn isn't inserted at all.
-	private static string Expected(TextEntry entry, string text, bool acceptsReturn)
+	private static string Expected(TextEntry entry, string before, string inserted, string after, bool acceptsReturn)
 	{
+		var text = before + inserted + after;
 		if (entry == TextEntry.CharacterReceived)
 		{
 			// Control characters, line endings among them, don't enter through CharacterReceived.
@@ -171,10 +172,9 @@ public class Given_TextBox_TextCopies
 
 		if (entry is TextEntry.Paste or TextEntry.UndoRedo)
 		{
-			// A single-line TextBox pastes the first line of the pasted text and keeps the text after the caret, as on WinUI.
-			var pasted = text[1..^1];
-			var lineEnd = pasted.IndexOfAny(['\r', '\n']);
-			return text[..1] + (lineEnd < 0 ? pasted : pasted[..lineEnd]) + text[^1..];
+			// The pasted text's first line goes in, as on WinUI.
+			var pastedEnd = inserted.IndexOfAny(['\r', '\n']);
+			return before + (pastedEnd < 0 ? inserted : inserted[..pastedEnd]) + after;
 		}
 
 		var end = text.IndexOfAny(['\r', '\n']);
