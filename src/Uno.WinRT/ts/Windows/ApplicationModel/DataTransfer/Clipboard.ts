@@ -515,7 +515,9 @@ namespace Uno.Utils {
 
 		// A read the browser refuses (no permission or user activation, page not focused, blocked by the
 		// permissions policy) is an expected outcome, reported as a denial and logged at debug level; any
-		// other failure is one the application cannot do anything about, logged as an error.
+		// other failure is one the application cannot do anything about, logged as an error. NotAllowedError also
+		// covers a few real failures (Chromium: permission service unavailable, detached document; Gecko: any failure
+		// to get the data), which land with the denials.
 		private static failedRead(error: unknown): ClipboardContent {
 			const denied = error instanceof DOMException && error.name === "NotAllowedError";
 			if (denied) {
