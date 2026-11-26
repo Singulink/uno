@@ -1844,7 +1844,7 @@ namespace Microsoft.UI.Xaml.Controls
 				&& !_hasComplexContent;
 
 		private TextAlignment? GetAdjustedTextAlignment() =>
-			OwningTextBox is { IsTextAlignmentSetToDefault: true }
+			OwningTextBox is { IsTextAlignmentDetectedFromContent: true }
 				? null
 				: TextAlignment;
 
