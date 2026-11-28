@@ -150,7 +150,7 @@ namespace Microsoft.UI.Xaml.Controls
 			if (mathLayout is null)
 			{
 				_renderedTextLength = textLength;
-				block.InvalidateMeasure();
+				block.InvalidateTextLayout();
 			}
 			else
 			{
