@@ -7,6 +7,7 @@ using System.Linq;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading.Tasks;
 using Windows.Foundation;
 using Windows.UI;
 using Windows.UI.Text;
@@ -300,6 +301,7 @@ internal readonly partial struct UnicodeText : IParsedText
 		List<(int end, TextAlignment alignment)>? paragraphAlignments = null;
 		List<(int end, ParagraphLayoutInfo layout)>? paragraphLayouts = null;
 		var hasBaselineOffsets = false;
+		var findEmoji = OperatingSystem.IsBrowser();
 
 		foreach (var inline in inlines)
 		{
@@ -327,125 +329,75 @@ internal readonly partial struct UnicodeText : IParsedText
 
 			var currentFontDetails = inline.FontInfo;
 			int currentScript = 0;
-			void ProcessNormalRange(int rangeStart, int rangeEnd)
+			for (int i = 0, codepointLength; i < inlineText.Length; i += codepointLength)
 			{
-				for (int i = rangeStart, codepointLength; i < rangeEnd; i += codepointLength)
+				FontDetails newFontDetails;
+				var codepoint = ReadCodepoint(inlineText, i, out codepointLength);
+
+				// An emoji sequence (a ZWJ sequence, a modifier, a flag, a keycap) is taken whole: its base gives the script, and
+				// the rest stays with it in one font (the emoji font, or a text font for U+FE0E), so it shapes as one glyph.
+				FontDetails? clusterFont = null;
+				var emojiLength = findEmoji && MayStartEmoji(codepoint)
+					? GetEmojiClusterLength(inline, inlineText, i, codepoint, fontListener, out clusterFont)
+					: 0;
+				if (emojiLength > 0)
 				{
-					FontDetails newFontDetails;
-					var codepoint = ReadCodepoint(inlineText, i, out codepointLength);
+					codepointLength = emojiLength;
+					allAscii = false;
+				}
 
-					// ASCII shortcut: the whole ASCII range is Latin letters (USCRIPT_LATIN=25) or Script=Common (0),
-					// so the per-character ICU P/Invoke — a dominant cost of re-laying-out short labels — is skippable.
-					int newScript;
-					if (codepoint < 0x80)
-					{
-						newScript = char.IsAsciiLetter((char)codepoint) ? 25 : 0;
-					}
-					else
-					{
-						allAscii = false;
-						newScript = ICU.GetMethod<ICU.uscript_getScript>()(codepoint, out var errorCode);
-						ICU.CheckErrorCode<ICU.uscript_getScript>(errorCode);
-					}
+				// ASCII shortcut: the whole ASCII range is Latin letters (USCRIPT_LATIN=25) or Script=Common (0),
+				// so the per-character ICU P/Invoke — a dominant cost of re-laying-out short labels — is skippable.
+				int newScript;
+				if (codepoint < 0x80)
+				{
+					newScript = char.IsAsciiLetter((char)codepoint) ? 25 : 0;
+				}
+				else
+				{
+					allAscii = false;
+					newScript = ICU.GetMethod<ICU.uscript_getScript>()(codepoint, out var errorCode);
+					ICU.CheckErrorCode<ICU.uscript_getScript>(errorCode);
+				}
 
-					if (newScript != currentScript)
+				if (newScript != currentScript)
+				{
+					currentScript = newScript;
+					if (i != 0)
 					{
-						currentScript = newScript;
-						if (i != 0)
-						{
-							scriptBreaks.Add(inlineStart + i);
-						}
-					}
-
-					if (!inline.FontInfo.FontHandle.ContainsGlyph(codepoint))
-					{
-						// A character several scripts share (Common or Inherited, e.g. tatweel, the Arabic comma, combining
-						// marks) stays in the run's fallback font: a font change mid-word splits the shaping run and breaks
-						// joining. A letter of its own script still gets the fallback for that script.
-						newFontDetails = newScript is UScriptCommon or UScriptInherited
-							&& currentFontDetails != inline.FontInfo
-							&& currentFontDetails.FontHandle.ContainsGlyph(codepoint)
-							? currentFontDetails
-							: GetFallbackFont(codepoint, (float)inline.FontSize, inline.FontWeight, inline.FontStretch, inline.FontStyle, fontListener) ?? inline.FontInfo;
-					}
-					else
-					{
-						newFontDetails = inline.FontInfo;
-					}
-
-					if (newFontDetails != currentFontDetails)
-					{
-						if (i != 0)
-						{
-							fontBreaks.Add((inlineStart + i, currentFontDetails));
-						}
-						currentFontDetails = newFontDetails;
+						scriptBreaks.Add(inlineStart + i);
 					}
 				}
-			}
 
-			if (OperatingSystem.IsBrowser() && ContainsEmojiCandidate(inlineText))
-			{
-				allAscii = false;
-				var graphemeStarts = StringInfo.ParseCombiningCharacters(inlineText);
-				for (var graphemeIndex = 0; graphemeIndex < graphemeStarts.Length; graphemeIndex++)
+				if (emojiLength > 0)
 				{
-					var graphemeStart = graphemeStarts[graphemeIndex];
-					var graphemeEnd = graphemeIndex + 1 < graphemeStarts.Length
-						? graphemeStarts[graphemeIndex + 1]
-						: inlineText.Length;
-					int? emojiCodepoint = null;
-					var requestsEmojiPresentation = false;
-					var requestsTextPresentation = false;
-					var requiresEmojiFallback = false;
-					for (var i = graphemeStart; i < graphemeEnd; i += char.IsSurrogate(inlineText, i) ? 2 : 1)
-					{
-						var codepoint = char.ConvertToUtf32(inlineText, i);
-						requestsEmojiPresentation |= codepoint == 0xFE0F;
-						requestsTextPresentation |= codepoint == 0xFE0E;
-						if (NotoFontFallbackService.IsEmojiCodepoint(codepoint))
-						{
-							var needsFallback = NotoFontFallbackService.IsDefaultEmojiPresentation(codepoint)
-								&& (codepoint >= 0x1F000 || !inline.FontInfo.FontHandle.ContainsGlyph(codepoint));
-							if (emojiCodepoint is null || needsFallback && !requiresEmojiFallback)
-							{
-								emojiCodepoint = codepoint;
-							}
-							requiresEmojiFallback |= needsFallback;
-						}
-					}
-
-					var useEmojiFont = emojiCodepoint is not null
-						&& !requestsTextPresentation
-						&& (requestsEmojiPresentation || requiresEmojiFallback);
-					if (useEmojiFont)
-					{
-						var emojiFont = GetFallbackFont(
-							emojiCodepoint!.Value,
-							(float)inline.FontSize,
-							inline.FontWeight,
-							inline.FontStretch,
-							inline.FontStyle,
-							fontListener,
-							preferFallbackService: true) ?? inline.FontInfo;
-						if (emojiFont != currentFontDetails)
-						{
-							if (graphemeStart != 0)
-							{
-								fontBreaks.Add((inlineStart + graphemeStart, currentFontDetails));
-							}
-							currentFontDetails = emojiFont;
-						}
-					}
-					else
-					{
-						ProcessNormalRange(graphemeStart, graphemeEnd);
-					}
+					// Until its font has loaded, the sequence stays whole in the text's font.
+					newFontDetails = clusterFont ?? inline.FontInfo;
 				}
-			}
-			else
-			{
-				ProcessNormalRange(0, inlineText.Length);
+				else if (!inline.FontInfo.FontHandle.ContainsGlyph(codepoint))
+				{
+					// A character several scripts share (Common or Inherited, e.g. tatweel, the Arabic comma, combining
+					// marks) stays in the run's fallback font: a font change mid-word splits the shaping run and breaks
+					// joining. A letter of its own script still gets the fallback for that script.
+					newFontDetails = newScript is UScriptCommon or UScriptInherited
+						&& currentFontDetails != inline.FontInfo
+						&& currentFontDetails.FontHandle.ContainsGlyph(codepoint)
+						? currentFontDetails
+						: GetFallbackFont(codepoint, (float)inline.FontSize, inline.FontWeight, inline.FontStretch, inline.FontStyle, fontListener) ?? inline.FontInfo;
+				}
+				else
+				{
+					newFontDetails = inline.FontInfo;
+				}
+
+				if (newFontDetails != currentFontDetails)
+				{
+					if (i != 0)
+					{
+						fontBreaks.Add((inlineStart + i, currentFontDetails));
+					}
+					currentFontDetails = newFontDetails;
+				}
 			}
 
 			scriptBreaks.Add(inlineStart + inlineText.Length);
@@ -2965,20 +2917,8 @@ internal readonly partial struct UnicodeText : IParsedText
 	private const int UScriptCommon = 0;
 	private const int UScriptInherited = 1;
 
-	private static FontDetails? GetFallbackFont(
-		int codepoint,
-		float fontSize,
-		FontWeight fontWeight,
-		FontStretch fontStretch,
-		FontStyle fontStyle,
-		IFontCacheUpdateListener fontListener,
-		bool preferFallbackService = false)
+	private static FontDetails? GetFallbackFont(int codepoint, float fontSize, FontWeight fontWeight, FontStretch fontStretch, FontStyle fontStyle, IFontCacheUpdateListener fontListener)
 	{
-		if (preferFallbackService && TryGetProviderFallbackFont(codepoint, fontSize, fontWeight, fontStretch, fontStyle, fontListener) is { } preferredFallback)
-		{
-			return preferredFallback;
-		}
-
 		var symbolsFontTask = FontDetailsCache.GetFont(FeatureConfiguration.Font.SymbolsFont, fontSize, fontWeight, fontStretch, fontStyle);
 		if (symbolsFontTask.loadedTask.IsCompleted)
 		{
@@ -3006,24 +2946,29 @@ internal readonly partial struct UnicodeText : IParsedText
 			}
 		}
 
-		return preferFallbackService ? null : TryGetProviderFallbackFont(codepoint, fontSize, fontWeight, fontStretch, fontStyle, fontListener);
+		return TryGetProviderFallbackFont(codepoint, fontSize, fontWeight, fontStretch, fontStyle, fontListener);
 	}
 
 	// The provider resolves installed fonts synchronously and defers only when a fallback must be fetched (browser
 	// Noto). A synchronously-resolved font is returned immediately; a deferred one registers a listener that
 	// re-invalidates the text once it arrives.
 	private static FontDetails? TryGetProviderFallbackFont(int codepoint, float fontSize, FontWeight fontWeight, FontStretch fontStretch, FontStyle fontStyle, IFontCacheUpdateListener fontListener)
+		=> TryGetLoadedFont(FontDetailsCache.GetFontForCodepoint(codepoint, fontSize, fontWeight, fontStretch, fontStyle), codepoint, fontListener, out _);
+
+	// The font when it has loaded; otherwise null, and the listener is invalidated once it arrives. listenerKey groups the
+	// listeners waiting for the same font.
+	private static FontDetails? TryGetLoadedFont(Task<FontDetails?> fallbackFontTask, int listenerKey, IFontCacheUpdateListener fontListener, out bool pending)
 	{
-		var fallbackFontTask = FontDetailsCache.GetFontForCodepoint(codepoint, fontSize, fontWeight, fontStretch, fontStyle);
-		if (fallbackFontTask.IsCompleted)
+		pending = !fallbackFontTask.IsCompleted;
+		if (!pending)
 		{
 			return fallbackFontTask.IsCompletedSuccessfully ? fallbackFontTask.Result : null;
 		}
 
-		if (!_codepointToListeners.TryGetValue(codepoint, out var codepointListeners))
+		if (!_codepointToListeners.TryGetValue(listenerKey, out var codepointListeners))
 		{
 			codepointListeners = new();
-			_codepointToListeners[codepoint] = codepointListeners;
+			_codepointToListeners[listenerKey] = codepointListeners;
 		}
 		if (codepointListeners.Add(fontListener))
 		{
@@ -3035,27 +2980,6 @@ internal readonly partial struct UnicodeText : IParsedText
 		}
 
 		return null;
-	}
-
-	// Every emoji range starts at or above U+00A9, so plain ASCII labels skip the range lookups.
-	private const char FirstEmojiCandidate = (char)0xA9;
-
-	private static bool ContainsEmojiCandidate(string text)
-	{
-		for (var i = 0; i < text.Length; i += char.IsSurrogate(text, i) ? 2 : 1)
-		{
-			if (text[i] < FirstEmojiCandidate)
-			{
-				continue;
-			}
-
-			if (NotoFontFallbackService.IsEmojiCodepoint(char.ConvertToUtf32(text, i)))
-			{
-				return true;
-			}
-		}
-
-		return false;
 	}
 
 	// A lone surrogate shows up when an inline boundary splits a pair or a pair arrives one code unit at a time
