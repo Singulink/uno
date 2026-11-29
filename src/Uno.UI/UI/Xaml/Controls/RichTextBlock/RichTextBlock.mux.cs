@@ -37,6 +37,13 @@ namespace Microsoft.UI.Xaml.Controls
 	{
 		internal const float CaretThickness = 1;
 
+		// CRichTextBlock::m_layoutRoundingHeightAdjustment: how much layout rounding added to the desired height.
+		internal float m_layoutRoundingHeightAdjustment;
+
+		// Where the page's (0, 0) is in this element: the padding and the layout-rounding adjustment
+		// (PageNode::GetContentRenderingOffset), for drawing and hit-testing alike.
+		internal Point TextOrigin => new(Padding.Left, Padding.Top + m_layoutRoundingHeightAdjustment);
+
 		private Action? _selectionHighlightColorChanged;
 		private IDisposable? _selectionHighlightBrushChangedSubscription;
 		private readonly VirtualKeyModifiers _platformCtrlKey = Uno.UI.Helpers.DeviceTargetHelper.PlatformCommandModifier;
@@ -183,11 +190,16 @@ namespace Microsoft.UI.Xaml.Controls
 				}
 			}
 
+			m_layoutRoundingHeightAdjustment = 0;
 			if (GetUseLayoutRounding())
 			{
 				var plateauScale = RootScale.GetRasterizationScaleForElement(this);
+				var pageNodeHeight = desiredSize.Height;
 				desiredSize.Width = ((int)Math.Ceiling(desiredSize.Width * plateauScale)) / plateauScale;
 				desiredSize.Height = ((int)Math.Ceiling(desiredSize.Height * plateauScale)) / plateauScale;
+
+				// The text is drawn at the bottom of the rounded-up box (PageNode::GetContentRenderingOffset).
+				m_layoutRoundingHeightAdjustment = (float)(desiredSize.Height - pageNodeHeight);
 			}
 
 			return desiredSize;

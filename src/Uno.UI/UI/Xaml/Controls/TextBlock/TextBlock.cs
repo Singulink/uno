@@ -1453,7 +1453,7 @@ namespace Microsoft.UI.Xaml.Controls
 		{
 #if __SKIA__
 			// Most text has no link: skip resolving the character under the pointer.
-			return HasHyperlink ? ParsedText.GetHyperlinkAt(e.GetCurrentPoint(this).Position) : null;
+			return HasHyperlink ? ParsedText.GetHyperlinkAt(ToTextPoint(e.GetCurrentPoint(this).Position)) : null;
 #else
 			return null;
 #endif
@@ -1836,6 +1836,24 @@ namespace Microsoft.UI.Xaml.Controls
 			TextBandHost.Find(Visual)?.DiscardRecordings();
 		}
 
+		// CTextBlock::m_layoutRoundingHeightAdjustment: how much layout rounding added to the desired height. The text
+		// is drawn that much lower, at the bottom of the rounded-up box (CTextBlock::GetContentRenderingOffset).
+		private float _layoutRoundingHeightAdjustment;
+
+		internal float LayoutRoundingHeightAdjustment => _layoutRoundingHeightAdjustment;
+
+		/// <summary>
+		/// Where the layout's (0, 0) is in this element: the padding and the layout-rounding adjustment. Drawing, hit-testing
+		/// and every rectangle of <see cref="ParsedText"/> go through it, as WinUI's content render transform does.
+		/// </summary>
+		internal Point TextOrigin => new(Padding.Left, Padding.Top + _layoutRoundingHeightAdjustment);
+
+		private Point ToTextPoint(Point point)
+		{
+			var origin = TextOrigin;
+			return new Point(point.X - origin.X, point.Y - origin.Y);
+		}
+
 		protected override Size MeasureOverride(Size availableSize)
 		{
 			var padding = Padding;
@@ -1876,6 +1894,7 @@ namespace Microsoft.UI.Xaml.Controls
 
 			desiredSize = desiredSize.Add(padding);
 
+			_layoutRoundingHeightAdjustment = 0;
 			if (GetUseLayoutRounding())
 			{
 				// In order to prevent text clipping as a result of layout rounding at
@@ -1889,7 +1908,11 @@ namespace Microsoft.UI.Xaml.Controls
 				// However, because the height of the *block is potentionally layoutround-ed up, we should adjust the
 				// placement of text by the difference.  Horizontal adjustment is not of concern since
 				// LsTextLine uses arranged size which is already layoutround-ed.
-				//_layoutRoundingHeightAdjustment = desiredSize.Height - pageNodeSize.Height;
+				// A TextBox's text is RichEdit's on WinUI, which isn't a CTextBlock and has no such adjustment.
+				if (OwningTextBox is null)
+				{
+					_layoutRoundingHeightAdjustment = (float)(desiredSize.Height - pageNodeSize.Height);
+				}
 			}
 
 			// Like CTextBoxView::MeasureOverride, a wrapped text box asks for no more than its width: the caret and the
@@ -2062,7 +2085,7 @@ namespace Microsoft.UI.Xaml.Controls
 			var result = base.ArrangeOverride(finalSize);
 			UpdateIsTextTrimmed();
 			// Long text is recorded in bands, laid out here, outside the render walk.
-			TextBandHost.Update(this, (TextVisual)Visual, ParsedText, padding, result.Width);
+			TextBandHost.Update(this, (TextVisual)Visual, ParsedText, padding with { Top = padding.Top + _layoutRoundingHeightAdjustment }, result.Width);
 
 			return result;
 		}
@@ -2116,7 +2139,8 @@ namespace Microsoft.UI.Xaml.Controls
 			}
 
 			session.Session.Save();
-			session.Session.Translate((float)Padding.Left, (float)Padding.Top);
+			var origin = TextOrigin;
+			session.Session.Translate((float)origin.X, (float)origin.Y);
 			DrawText(session, 0, int.MaxValue, TextDrawLayers.All);
 			session.Session.Restore();
 			DrawingFinished?.Invoke(this, EventArgs.Empty);
@@ -2253,7 +2277,7 @@ namespace Microsoft.UI.Xaml.Controls
 			}
 		}
 
-		private int GetCharacterIndexAtPoint(Point point, bool extended = false) => ParsedText.GetIndexAt(point, false, extended);
+		private int GetCharacterIndexAtPoint(Point point, bool extended = false) => ParsedText.GetIndexAt(ToTextPoint(point), false, extended);
 
 		// Invalidate Inlines measure and repaint text when any IBlock properties used during measuring change:
 
@@ -2671,8 +2695,8 @@ namespace Microsoft.UI.Xaml.Controls
 				var endRect = ParsedText.GetRectForIndex(endIndex);
 				var selectionTop = Math.Min(startRect.Top, endRect.Top);
 
-				// Adjust for padding
-				position = new Point(position.X, selectionTop + Padding.Top);
+				// The layout's coordinates start at the text origin.
+				position = new Point(position.X, selectionTop + TextOrigin.Y);
 
 				if (SelectionFlyout is { } selectionFlyout)
 				{
@@ -2724,7 +2748,7 @@ namespace Microsoft.UI.Xaml.Controls
 		// selection if the tap landed inside it. The point is relative to the TextBlock.
 		private void TouchTap(Point point)
 		{
-			var textPoint = new Point(point.X - Padding.Left, point.Y - Padding.Top);
+			var textPoint = ToTextPoint(point);
 			var index = Math.Max(0, ParsedText.GetIndexAt(textPoint, true, true));
 
 			var selStart = Math.Min(Selection.start, Selection.end);
