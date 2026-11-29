@@ -13,7 +13,7 @@ static partial class CjkTables
 	[GeneratedRegex(@"CJK|Hiragana|Katakana|Kana|Hangul|Bopomofo|Kangxi|Kanbun|Ideographic|^Vertical Forms$|^Small Form Variants$|^Halfwidth and Fullwidth Forms$", RegexOptions.CultureInvariant)]
 	private static partial Regex CjkBlockName();
 
-	private static readonly HashSet<string> _scripts = new(StringComparer.Ordinal) { "Han", "Hiragana", "Katakana", "Hangul", "Bopomofo" };
+	private static bool IsCjkScript(string script) => script is "Han" or "Hiragana" or "Katakana" or "Hangul" or "Bopomofo";
 
 	public static async Task<int> GenerateAsync(TextWriter writer)
 	{
@@ -37,7 +37,7 @@ static partial class CjkTables
 
 		foreach (var (start, end, script) in ReadRanges(scripts))
 		{
-			if (_scripts.Contains(script))
+			if (IsCjkScript(script))
 			{
 				for (var c = start; c <= end; c++)
 				{

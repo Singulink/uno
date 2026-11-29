@@ -58,14 +58,8 @@ internal sealed class CoverageTableFontFallbackService : IFontFallbackService
 	private const string LargeFamily = "Noto Sans CJK";
 
 	// The fonts that cover everyday symbols and punctuation (arrows, check marks, bullets, geometric shapes, stars) besides CJK.
-	private static readonly HashSet<string> _generalFamilies = new(StringComparer.Ordinal)
-	{
-		"Noto Sans",
-		"Noto Sans Math",
-		"Noto Sans Symbols",
-		"Noto Sans Symbols 2",
-		"Noto Music",
-	};
+	private static bool IsGeneralFamily(string family)
+		=> family is "Noto Sans" or "Noto Sans Math" or "Noto Sans Symbols" or "Noto Sans Symbols 2" or "Noto Music";
 
 	/// <summary>
 	/// Creates a new fallback service backed by the given coverage table and font-stream provider.
@@ -228,7 +222,7 @@ internal sealed class CoverageTableFontFallbackService : IFontFallbackService
 		var families = GetFamiliesForCodepoint(codepoint, _coverageTable)
 			.Where(family => !_fetchedFonts.TryGetValue(family, out var bytes) || bytes is not null)
 			.ToList();
-		if (!IsLoaded(LargeFamily) && !CodepointRanges.Contains(CjkFallbackData.Ranges, codepoint) && families.Any(_generalFamilies.Contains))
+		if (!IsLoaded(LargeFamily) && !CodepointRanges.Contains(CjkFallbackData.Ranges, codepoint) && families.Any(IsGeneralFamily))
 		{
 			families.Remove(LargeFamily);
 		}
