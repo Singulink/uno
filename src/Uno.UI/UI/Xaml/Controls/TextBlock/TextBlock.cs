@@ -2329,6 +2329,11 @@ namespace Microsoft.UI.Xaml.Controls
 
 		string ISelectedTextSource.BuildSelectedText()
 		{
+			if (OwningTextBox is { DisplayBlockHoldsNoText: true })
+			{
+				return string.Empty;
+			}
+
 			var text = Text ?? string.Empty;
 			var start = Math.Min(Math.Min(Selection.start, Selection.end), text.Length);
 			var end = Math.Min(Math.Max(Selection.start, Selection.end), text.Length);
