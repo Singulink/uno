@@ -38,7 +38,9 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
+using Windows.Storage.Helpers;
 using Windows.UI.Text;
+using Uno.Foundation.Logging;
 using Uno.Helpers;
 
 namespace Uno.UI.Composition.Drawing;
@@ -99,20 +101,63 @@ internal static class NotoFontFallbackService
 	// The font is pinned by its hash, so its length is known too: its bytes go into one array of that size, and a response of
 	// any other length fails like a changed byte. The fallback service logs the failure once and doesn't fetch it again.
 	internal static Task<Stream?> FetchEmojiFontStream(CancellationToken ct)
-		=> FetchEmojiFontStream(AppDataUriEvaluator.OpenReadAsync, EmojiFontStallTimeout, ct);
+		=> FetchEmojiFontStream(StorageFileHelper.ExistsInPackage, AppDataUriEvaluator.OpenReadAsync, EmojiFontStallTimeout, ct);
+
+	// An app can serve the font from its own origin (offline, or a content security policy that blocks the download): the pinned
+	// file, packaged as this asset, is checked like the download and used instead. The package's asset list says whether it is
+	// there, so an app that doesn't ship it makes no request for it.
+	internal const string EmojiFontAsset = "Assets/Fonts/Noto-COLRv1.ttf";
 
 	// A download that stops sending fails like a wrong file, instead of leaving the emoji, and the text waiting for them,
 	// pending for the rest of the session. It is the time without a byte that counts, not the total: a slow connection that
 	// keeps sending still gets there, and no live connection goes 30 seconds without one.
 	private static readonly TimeSpan EmojiFontStallTimeout = TimeSpan.FromSeconds(30);
 
-	internal static async Task<Stream?> FetchEmojiFontStream(Func<Uri, CancellationToken, Task<Stream>> open, TimeSpan stallTimeout, CancellationToken ct)
+	internal static Task<Stream?> FetchEmojiFontStream(Func<Uri, CancellationToken, Task<Stream>> open, TimeSpan stallTimeout, CancellationToken ct)
+		=> FetchEmojiFontStream(static _ => Task.FromResult(false), open, stallTimeout, ct);
+
+	internal static async Task<Stream?> FetchEmojiFontStream(Func<string, Task<bool>> isInPackage, Func<Uri, CancellationToken, Task<Stream>> open, TimeSpan stallTimeout, CancellationToken ct)
+	{
+		if (await IsEmojiFontPackaged(isInPackage, stallTimeout, ct))
+		{
+			try
+			{
+				return await ReadEmojiFont(new Uri("ms-appx:///" + EmojiFontAsset), EmojiFontAsset, open, stallTimeout, ct);
+			}
+			catch (Exception e) when (!ct.IsCancellationRequested)
+			{
+				typeof(NotoFontFallbackService).LogWarn()?.Warn($"Not using the packaged {EmojiFontAsset} ({e.Message}); downloading {EmojiFallbackData.FontUrl} instead.", e);
+			}
+		}
+
+		return await ReadEmojiFont(new Uri(EmojiFallbackData.FontUrl), EmojiFallbackData.FontUrl, open, stallTimeout, ct);
+	}
+
+	// The asset list is the app's own: if it can't be read in time, the font is downloaded as if the app didn't ship it.
+	private static async Task<bool> IsEmojiFontPackaged(Func<string, Task<bool>> isInPackage, TimeSpan stallTimeout, CancellationToken ct)
+	{
+		var lookup = isInPackage(EmojiFontAsset);
+		try
+		{
+			return await lookup.WaitAsync(stallTimeout, ct);
+		}
+		catch (Exception e) when (!ct.IsCancellationRequested)
+		{
+			// A lookup given up on may still fail later, with no one waiting for it.
+			_ = lookup.ContinueWith(static task => _ = task.Exception, TaskContinuationOptions.OnlyOnFaulted);
+			typeof(NotoFontFallbackService).LogWarn()?.Warn($"Couldn't read the app's asset list to look for {EmojiFontAsset} ({e.Message}); downloading {EmojiFallbackData.FontUrl} instead.", e);
+			return false;
+		}
+	}
+
+	// One attempt, with its own stall timer.
+	private static async Task<Stream> ReadEmojiFont(Uri uri, string origin, Func<Uri, CancellationToken, Task<Stream>> open, TimeSpan stallTimeout, CancellationToken ct)
 	{
 		using var stall = CancellationTokenSource.CreateLinkedTokenSource(ct);
 		stall.CancelAfter(stallTimeout);
-		using var source = await open(new Uri(EmojiFallbackData.FontUrl), stall.Token);
+		using var source = await open(uri, stall.Token);
 		using var progress = new ProgressStream(source, () => stall.CancelAfter(stallTimeout));
-		return await ReadEmojiFont(progress, EmojiFallbackData.FontUrl, stall.Token);
+		return await ReadEmojiFont(progress, origin, stall.Token);
 	}
 
 	// Calls back on every read that returns bytes.

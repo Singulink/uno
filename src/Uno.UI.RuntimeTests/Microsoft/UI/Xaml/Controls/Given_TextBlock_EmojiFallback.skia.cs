@@ -327,6 +327,73 @@ public class Given_TextBlock_EmojiFallback
 		public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 	}
 
+	// The lookup in the package's asset list and the packaged copy can each fail, stall or hang without stopping the download.
+	[TestMethod]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+	[DataRow("not packaged", "https")]
+	[DataRow("packaged", "ms-appx")]
+	[DataRow("packaged, but another file", "ms-appx,https")]
+	[DataRow("packaged, but the copy stalls", "ms-appx,https")]
+	[DataRow("the lookup fails", "https")]
+	[DataRow("the lookup outlasts the stall timeout", "https")]
+	public async Task When_Emoji_Font_Fetched_Then_The_Packaged_Copy_Comes_First(string package, string expectedOpened)
+	{
+		var bytes = await Given_EmojiRendering.GetEmojiFontBytes();
+		var opened = new List<string>();
+		var asked = new List<string>();
+
+		using var stream = await NotoFontFallbackService.FetchEmojiFontStream(
+			async path =>
+			{
+				asked.Add(path);
+				switch (package)
+				{
+					case "not packaged":
+						return false;
+					case "the lookup fails":
+						throw new InvalidOperationException("The asset list couldn't be read.");
+					case "the lookup outlasts the stall timeout":
+						await Task.Delay(1500);
+						return true;
+					default:
+						return true;
+				}
+			},
+			(uri, _) =>
+			{
+				opened.Add(uri.Scheme);
+				return Task.FromResult<Stream>((uri.Scheme, package) switch
+				{
+					("ms-appx", "packaged, but another file") => new MemoryStream(new byte[bytes.Length], writable: false),
+					("ms-appx", "packaged, but the copy stalls") => new StalledStream(),
+					_ => new MemoryStream(bytes, writable: false),
+				});
+			},
+			TimeSpan.FromMilliseconds(500),
+			CancellationToken.None);
+
+		Assert.IsNotNull(stream);
+		CollectionAssert.AreEqual(new[] { NotoFontFallbackService.EmojiFontAsset }, asked);
+		CollectionAssert.AreEqual(expectedOpened.Split(','), opened);
+	}
+
+	[TestMethod]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+	public async Task When_Packaged_File_Opened_For_Reading_Then_It_Streams_Over_Http()
+	{
+		var uri = new Uri("ms-appx:///Assets/Fonts/NotoSansArabic-Regular.ttf");
+		var file = await Windows.Storage.StorageFile.GetFileFromApplicationUriAsync(uri);
+		var expected = (long)(await file.GetBasicPropertiesAsync()).Size;
+
+		using var stream = await global::Uno.Helpers.AppDataUriEvaluator.OpenReadAsync(uri, CancellationToken.None);
+		using var copy = new MemoryStream();
+		await stream.CopyToAsync(copy);
+
+		// Not a copy of the file in the local file system, which keeps the whole file in memory for the session.
+		Assert.IsNotInstanceOfType<FileStream>(stream);
+		Assert.AreEqual(expected, copy.Length);
+	}
+
 	private const string TextFamily = "Noto Sans Symbols 2";
 
 	private static NotoFontFallbackService.EmojiAwareFallbackService CreateEmojiAware(bool textLoads, bool emojiLoads, List<string> fetched)
