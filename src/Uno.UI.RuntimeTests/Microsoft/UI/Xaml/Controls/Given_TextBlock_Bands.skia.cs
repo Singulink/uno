@@ -165,10 +165,10 @@ public class Given_TextBlock_Bands
 
 			var boundary = parsed.GetVisualLine(32).Bounds.Top + textBlock.Padding.Top;
 			var window = new Windows.Foundation.Rect(0, Math.Max(0, boundary - 50), textBlock.ActualWidth, 100);
-			var padding = textBlock.Padding;
+			var origin = textBlock.TextOrigin;
 			var oneRecording = new PaintVisual(textBlock.Visual.Compositor, (in Visual.PaintingSession session) =>
 			{
-				session.Session.Translate((float)padding.Left, (float)padding.Top);
+				session.Session.Translate((float)origin.X, (float)origin.Y);
 				textBlock.DrawText(session, 0, int.MaxValue, TextDrawLayers.All);
 			});
 			oneRecording.Size = new Vector2((float)textBlock.ActualWidth, (float)textBlock.ActualHeight);
@@ -550,10 +550,10 @@ public class Given_TextBlock_Bands
 
 	private static PaintVisual CreateOneRecording(TextBlock textBlock)
 	{
-		var padding = textBlock.Padding;
+		var origin = textBlock.TextOrigin;
 		var oneRecording = new PaintVisual(textBlock.Visual.Compositor, (in Visual.PaintingSession session) =>
 		{
-			session.Session.Translate((float)padding.Left, (float)padding.Top);
+			session.Session.Translate((float)origin.X, (float)origin.Y);
 			textBlock.DrawText(session, 0, int.MaxValue, TextDrawLayers.All);
 		});
 		oneRecording.Size = new Vector2((float)textBlock.ActualWidth, (float)textBlock.ActualHeight);
@@ -929,10 +929,10 @@ public class Given_TextBlock_Bands
 			int At(int line) => parsed.GetVisualLine(line).Start;
 			var boundary = parsed.GetVisualLine(32).Bounds.Top + textBlock.Padding.Top;
 			var window = new Windows.Foundation.Rect(0, boundary - 50, textBlock.ActualWidth, 100);
-			var padding = textBlock.Padding;
+			var origin = textBlock.TextOrigin;
 			var oneRecording = new PaintVisual(textBlock.Visual.Compositor, (in Visual.PaintingSession session) =>
 			{
-				session.Session.Translate((float)padding.Left, (float)padding.Top);
+				session.Session.Translate((float)origin.X, (float)origin.Y);
 				textBlock.DrawText(session, 0, int.MaxValue, TextDrawLayers.All);
 			});
 			oneRecording.Size = new Vector2((float)textBlock.ActualWidth, (float)textBlock.ActualHeight);

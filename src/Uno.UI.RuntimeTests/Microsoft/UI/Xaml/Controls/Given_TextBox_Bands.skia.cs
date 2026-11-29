@@ -86,11 +86,11 @@ public class Given_TextBox_Bands
 	// One recording of the whole layout: the stack's own draw, layer by layer over its blocks.
 	internal static Visual OneRecording(TextBlock block)
 	{
-		var padding = block.Padding;
+		var origin = block.TextOrigin;
 		// Placed as the block's own visual is (a right-to-left box mirrors it).
 		return new PaintVisual(block.Visual.Compositor, (in Visual.PaintingSession session) =>
 		{
-			session.Session.Translate((float)padding.Left, (float)padding.Top);
+			session.Session.Translate((float)origin.X, (float)origin.Y);
 			block.DrawText(session, 0, int.MaxValue, TextDrawLayers.All);
 		})
 		{
@@ -156,7 +156,7 @@ public class Given_TextBox_Bands
 		foreach (var line in aroundLines)
 		{
 			var text = block.ParsedText;
-			var y = text.GetVisualLine(Math.Min(line, text.VisualLineCount - 1)).Bounds.Top + block.Padding.Top;
+			var y = text.GetVisualLine(Math.Min(line, text.VisualLineCount - 1)).Bounds.Top + block.TextOrigin.Y;
 			var window = new Windows.Foundation.Rect(0, Math.Max(0, y - 60), width, 120);
 			oneRecording.Size = new Vector2((float)block.ActualWidth, (float)block.ActualHeight);
 			oneRecording.TransformMatrix = block.Visual.TransformMatrix;
