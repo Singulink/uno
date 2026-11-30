@@ -180,8 +180,10 @@ public class Given_TextBlock_EmojiFallback
 	[DataRow(-1, DisplayName = "one byte short")]
 	[DataRow(1, DisplayName = "one byte long")]
 	[DataRow(2, DisplayName = "right length, wrong bytes")]
-	public async Task When_Emoji_Font_Is_Not_The_Pinned_File_Then_It_Is_Rejected(int variant)
+	public async Task When_Emoji_Font_Is_Short_Or_Not_The_Pinned_File_Then_It_Is_Rejected(int variant)
 	{
+		// A body that ends early is a download that stopped (tried again later); a complete one that isn't the pinned file is
+		// the wrong file (not asked for again).
 		var length = variant switch
 		{
 			0 => 0,
@@ -190,7 +192,15 @@ public class Given_TextBlock_EmojiFallback
 			_ => EmojiFallbackData.FontLength,
 		};
 
-		await Assert.ThrowsExactlyAsync<InvalidDataException>(() => NotoFontFallbackService.ReadEmojiFont(new MemoryStream(new byte[length]), "test", CancellationToken.None));
+		var read = NotoFontFallbackService.ReadEmojiFont(new MemoryStream(new byte[length]), "test", CancellationToken.None);
+		if (variant <= 0)
+		{
+			await Assert.ThrowsExactlyAsync<IOException>(() => read);
+		}
+		else
+		{
+			await Assert.ThrowsExactlyAsync<InvalidDataException>(() => read);
+		}
 	}
 
 	[TestMethod]
@@ -254,11 +264,11 @@ public class Given_TextBlock_EmojiFallback
 	[TestMethod]
 	public async Task When_Emoji_Font_Download_Is_Slow_But_Progressing_Then_It_Is_Not_Timed_Out()
 	{
-		// 30 chunks, 50 ms apart: 1.5 s in all, far past the 200 ms the test allows between two bytes. The bytes aren't the font,
-		// so the fetch ends on the integrity check, not on the timeout.
+		// 30 chunks, 50 ms apart: 1.5 s in all, far past the 200 ms the test allows between two bytes. The bytes are fewer than
+		// the font's, so the fetch ends on the length check, not on the timeout.
 		var fetch = NotoFontFallbackService.FetchEmojiFontStream((_, _) => Task.FromResult<Stream>(new TricklingStream(chunks: 30, delayMs: 50)), TimeSpan.FromMilliseconds(200), CancellationToken.None);
 
-		await Assert.ThrowsExactlyAsync<InvalidDataException>(() => fetch);
+		await Assert.ThrowsExactlyAsync<IOException>(() => fetch);
 	}
 
 	// A response whose body arrives slowly, a chunk at a time.
@@ -327,13 +337,14 @@ public class Given_TextBlock_EmojiFallback
 		public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 	}
 
-	// The lookup in the package's asset list and the packaged copy can each fail, stall or hang without stopping the download.
+	// The lookup in the package's asset list can fail or hang without stopping the download; a packaged copy that fails to load
+	// says so, and the fallback downloads the font next, under its pauses.
 	[TestMethod]
 	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
 	[DataRow("not packaged", "https")]
 	[DataRow("packaged", "ms-appx")]
-	[DataRow("packaged, but another file", "ms-appx,https")]
-	[DataRow("packaged, but the copy stalls", "ms-appx,https")]
+	[DataRow("packaged, but another file", "ms-appx")]
+	[DataRow("packaged, but the copy stalls", "ms-appx")]
 	[DataRow("the lookup fails", "https")]
 	[DataRow("the lookup outlasts the stall timeout", "https")]
 	public async Task When_Emoji_Font_Fetched_Then_The_Packaged_Copy_Comes_First(string package, string expectedOpened)
@@ -342,7 +353,9 @@ public class Given_TextBlock_EmojiFallback
 		var opened = new List<string>();
 		var asked = new List<string>();
 
-		using var stream = await NotoFontFallbackService.FetchEmojiFontStream(
+		var packagedFailed = false;
+		Stream? stream = null;
+		var fetch = NotoFontFallbackService.FetchEmojiFontStream(
 			async path =>
 			{
 				asked.Add(path);
@@ -370,9 +383,19 @@ public class Given_TextBlock_EmojiFallback
 				});
 			},
 			TimeSpan.FromMilliseconds(500),
-			CancellationToken.None);
+			CancellationToken.None,
+			() => packagedFailed = true);
+		try
+		{
+			stream = await fetch;
+		}
+		catch (PackagedFontException)
+		{
+		}
 
-		Assert.IsNotNull(stream);
+		using var _ = stream;
+		Assert.AreEqual(package.StartsWith("packaged, but", StringComparison.Ordinal), packagedFailed);
+		Assert.AreEqual(!packagedFailed, stream is not null);
 		CollectionAssert.AreEqual(new[] { NotoFontFallbackService.EmojiFontAsset }, asked);
 		CollectionAssert.AreEqual(expectedOpened.Split(','), opened);
 	}
@@ -452,7 +475,8 @@ public class Given_TextBlock_EmojiFallback
 	{
 		var SUT = new CoverageTableFontFallbackService(
 			[new(0x25B6, 0x25B7, ["Noto Sans Math", TextFamily])],
-			(family, _, _, _, _) => family == TextFamily ? Task.FromResult<Stream?>(new MemoryStream(new byte[] { 1 })) : throw new InvalidDataException(family));
+			// Noto Sans Math answers with an error: that file is missing, and the walk goes on to the last resort.
+			(family, _, _, _, _) => family == TextFamily ? Task.FromResult<Stream?>(new MemoryStream(new byte[] { 1 })) : throw new System.Net.Http.HttpRequestException(family, null, System.Net.HttpStatusCode.NotFound));
 
 		Assert.AreEqual(TextFamily, await SUT.GetFontFamilyForCodepoint(0x25B6));
 	}
