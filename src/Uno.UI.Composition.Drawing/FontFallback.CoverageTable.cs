@@ -102,17 +102,41 @@ internal sealed class CoverageTableFontFallbackService : IFontFallbackService
 
 	private readonly Func<string, Task<bool>> _needsHost;
 
-	private async Task<bool> AllNeedHost(IEnumerable<string> families)
+	// The families whose bytes don't come from the host (the app ships them), as far as asked: among a codepoint's candidates
+	// they come first, online too, so a page looks the same with or without the network.
+	private readonly HashSet<string> _packagedFamilies = new(StringComparer.Ordinal);
+
+	// Outcomes recorded so far: a lookup pass that records none ends rather than asking again.
+	private int _outcomes;
+
+	// The codepoint whose lookup just ended as "not available now", which isn't kept.
+	private int _notAvailableNow = -1;
+
+	private async Task<bool> NeedsHost(string family)
 	{
-		foreach (var family in families)
+		var needsHost = await _needsHost(family);
+		if (needsHost)
 		{
-			if (!await _needsHost(family))
-			{
-				return false;
-			}
+			_packagedFamilies.Remove(family);
+		}
+		else
+		{
+			_packagedFamilies.Add(family);
 		}
 
-		return true;
+		return needsHost;
+	}
+
+	// Whether all of them need the host; every one is asked, so the candidates' order knows which are packaged.
+	private async Task<bool> AllNeedHost(IEnumerable<string> families)
+	{
+		var all = true;
+		foreach (var family in families)
+		{
+			all &= await NeedsHost(family);
+		}
+
+		return all;
 	}
 
 	public Task<string?> GetFontFamilyForCodepoint(int codepoint)
@@ -124,11 +148,13 @@ internal sealed class CoverageTableFontFallbackService : IFontFallbackService
 			if (!_familyForCodepoint.TryGetValue(codepoint, out var task))
 			{
 				task = GetFontFamilyForCodepointInternal(codepoint);
-				// Nothing found because the host can't be reached isn't an answer to keep: the network may come back.
-				if (!task.IsCompleted || task.Result is not null || _reachability.CanRequest)
+				// Nothing found because the host can't be reached, or because nothing could be fetched, isn't an answer to keep.
+				if (!task.IsCompleted || task.Result is not null || (_reachability.CanRequest && _notAvailableNow != codepoint))
 				{
 					_familyForCodepoint[codepoint] = task;
 				}
+
+				_notAvailableNow = -1;
 			}
 
 			return task;
@@ -227,7 +253,7 @@ internal sealed class CoverageTableFontFallbackService : IFontFallbackService
 		if (!_handedOutFonts.TryGetValue(fontFamily, out var handedOut) || !handedOut.TryGetTarget(out bytes))
 		{
 			// A request like any other: none while downloads are paused (the caller asks again later).
-			if (!_refetches.ContainsKey(fontFamily) && !_reachability.CanRequest)
+			if (!_refetches.ContainsKey(fontFamily) && !_reachability.CanRequest && await NeedsHost(fontFamily))
 			{
 				return null;
 			}
@@ -277,7 +303,7 @@ internal sealed class CoverageTableFontFallbackService : IFontFallbackService
 			return FindFetchedFamilyForCodepoint(codepoint);
 		}
 
-		// Each fetch records an outcome for at least one untried candidate of this codepoint, so this ends.
+		// Each pass records an outcome for at least one untried candidate, or ends the lookup, so this ends.
 		while (true)
 		{
 			var family = FindFetchedFamilyForCodepoint(codepoint);
@@ -286,18 +312,19 @@ internal sealed class CoverageTableFontFallbackService : IFontFallbackService
 				return family;
 			}
 
-			// Downloads are paused: not available now, as for a family that failed, but nothing is kept, so a later lookup asks again.
-			if (!_reachability.CanRequest && await AllNeedHost(GetUntriedFamilies(codepoint).ToList()))
-			{
-				lock (_familyForCodepoint)
-				{
-					_familyForCodepoint.Remove(codepoint);
-				}
+			// Every family the table lists is asked about first, so a packaged one is known before any is filtered out (the CJK
+			// and last-resort families are, unless packaged).
+			await AllNeedHost(GetFamiliesForCodepoint(codepoint, _coverageTable));
 
-				FallbackReachability.PausedLookups++;
-				return null;
+			// Downloads are paused: not available now, as for a family that failed, but nothing is kept, so a later lookup asks again.
+			var allNeedHost = await AllNeedHost(GetUntriedFamilies(codepoint).ToList());
+			if (!_reachability.CanRequest && allNeedHost)
+			{
+				_reachability.NoteNotFetched(GetUntriedFamilies(codepoint).First());
+				return NotAvailableNow(codepoint);
 			}
 
+			var outcomes = _outcomes;
 			_missingCodepoints.Add(codepoint);
 			if (_fetchTask is null)
 			{
@@ -312,7 +339,25 @@ internal sealed class CoverageTableFontFallbackService : IFontFallbackService
 			{
 				await _fetchTask;
 			}
+
+			// Nothing could be fetched (downloads paused since): not available now, rather than asking again at once.
+			if (_outcomes == outcomes)
+			{
+				return NotAvailableNow(codepoint);
+			}
 		}
+	}
+
+	private string? NotAvailableNow(int codepoint)
+	{
+		_notAvailableNow = codepoint;
+		lock (_familyForCodepoint)
+		{
+			_familyForCodepoint.Remove(codepoint);
+		}
+
+		FallbackReachability.PausedLookups++;
+		return null;
 	}
 
 	private string? FindFetchedFamilyForCodepoint(int codepoint)
@@ -347,17 +392,29 @@ internal sealed class CoverageTableFontFallbackService : IFontFallbackService
 		var families = GetFamiliesForCodepoint(codepoint, _coverageTable)
 			.Where(family => !_fetchedFonts.TryGetValue(family, out var bytes) || bytes is not null)
 			.ToList();
-		if (!IsLoaded(LargeFamily) && !CodepointRanges.Contains(CjkFallbackData.Ranges, codepoint) && families.Any(IsGeneralFamily))
+
+		// For a symbol or punctuation, a packaged CJK or last-resort family gives way only to another packaged family; for a letter
+		// or mark, as when it isn't packaged, to any.
+		bool GivesWay(string special, Func<string, bool> other)
+			=> isText || !_packagedFamilies.Contains(special)
+				? families.Any(other)
+				: families.Any(family => other(family) && _packagedFamilies.Contains(family));
+
+		if (!IsLoaded(LargeFamily) && !CodepointRanges.Contains(CjkFallbackData.Ranges, codepoint) && GivesWay(LargeFamily, IsGeneralFamily))
 		{
 			families.Remove(LargeFamily);
 		}
 
-		if (families.Any(family => family != LastResortFamily))
+		if (GivesWay(LastResortFamily, static family => family != LastResortFamily))
 		{
 			families.Remove(LastResortFamily);
 		}
 
-		return isText ? families.OrderBy(_symbolFamilies.Contains) : families;
+		// Packaged families first; for a letter or mark, a script font still comes before a symbol font (Noto Sans Math has
+		// Arabic letters without their joining forms).
+		return isText
+			? families.OrderBy(_symbolFamilies.Contains).ThenBy(family => !_packagedFamilies.Contains(family))
+			: families.OrderBy(family => !_packagedFamilies.Contains(family));
 	}
 
 	/// <summary>
@@ -399,9 +456,10 @@ internal sealed class CoverageTableFontFallbackService : IFontFallbackService
 		foreach (var family in families)
 		{
 			// The other families are on the same host: while downloads are paused, only what a preload asked for is tried.
-			var usesHost = await _needsHost(family);
+			var usesHost = await NeedsHost(family);
 			if (usesHost && !requested.Contains(family) && !_reachability.CanRequest)
 			{
+				_reachability.NoteNotFetched(family);
 				continue;
 			}
 
@@ -441,6 +499,8 @@ internal sealed class CoverageTableFontFallbackService : IFontFallbackService
 			// mutations to the UI thread so _fetchedFonts (and other UI-thread state) stays coherent.
 			await NativeDispatcher.Main.EnqueueAsync(() =>
 			{
+				_outcomes++;
+
 				// A packaged copy that failed to load: not used again, and the family goes the remote way next. Nothing about the host.
 				if (streamError is PackagedFontException packagedError)
 				{
@@ -543,7 +603,13 @@ internal sealed class CoverageTableFontFallbackService : IFontFallbackService
 		var map = new Dictionary<string, HashSet<int>>(StringComparer.Ordinal);
 		foreach (var codepoint in requested)
 		{
-			var families = GetUntriedFamilies(codepoint);
+			// A codepoint that a packaged family covers takes one of those, even where a download would cover more of the batch.
+			var families = GetUntriedFamilies(codepoint).ToList();
+			if (families.Any(_packagedFamilies.Contains))
+			{
+				families = families.Where(_packagedFamilies.Contains).ToList();
+			}
+
 			foreach (var family in families)
 			{
 				if (!map.TryGetValue(family, out var covered))
