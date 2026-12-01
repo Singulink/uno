@@ -74,6 +74,8 @@ internal sealed class UnicodeParagraphLayout
 	// The lines vended so far, each for the page's paragraph (source) it was formatted for.
 	private UnicodeTextLine?[]? _lines;
 
+	private bool? _isContentRightToLeft;
+
 	private UnicodeParagraphLayout(
 		Key key,
 		Inline[] inlines,
@@ -130,6 +132,9 @@ internal sealed class UnicodeParagraphLayout
 
 	/// <summary>Whether the paragraph holds objects.</summary>
 	public bool HasObjects => _containers.Length > 0;
+
+	/// <summary>Whether the content reads right to left, detected once, when the layout itself doesn't detect it.</summary>
+	public bool IsContentRightToLeft => _isContentRightToLeft ??= Text.IsContentRightToLeft(LayoutKey.FlowDirection);
 
 	/// <summary>
 	/// The line at <paramref name="engineLine"/> for a page's paragraph; <paramref name="collapsedFrom"/> is the line of
@@ -209,6 +214,8 @@ internal sealed class UnicodeParagraphLayout
 			TrimmingWidth = Trimming == TextTrimming.None ? null : (float)TrimmingWidth,
 			ForcedEllipsisLine = forcedEllipsisLine,
 			InlineContainers = _containers.Length == 0 ? null : GetInlineObjectInfo,
+			// TextStore::Initialize: the paragraph reads in the flow direction unless TextReadingOrder is DetectFromContent.
+			ParagraphDirection = LayoutKey.DetectReadingOrder ? null : LayoutKey.FlowDirection,
 		};
 
 		return new UnicodeText(
