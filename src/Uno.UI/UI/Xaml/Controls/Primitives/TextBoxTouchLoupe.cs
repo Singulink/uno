@@ -135,6 +135,7 @@ internal sealed class TextBoxTouchLoupe
 		_text.FontStretch = source.FontStretch;
 		_text.CharacterSpacing = source.CharacterSpacing;
 		_text.TextWrapping = source.TextWrapping;
+		_text.LineFollowsDrawnFontsOverride = source.LineFollowsDrawnFonts;
 		// Lay the copy out as the source was: in its layout's width, wider than the TextBlock once aligned, and with the
 		// alignment it resolved, which a default-aligned TextBox takes from the text's direction.
 		if (source.ParsedText is ITextLayoutReader layout)

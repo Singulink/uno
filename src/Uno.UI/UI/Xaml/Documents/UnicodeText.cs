@@ -222,7 +222,7 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 
 	// Per-run formatting shared by every cluster of the run. RichEditBox-only state sits behind one reference, null for
 	// plain TextBlock/TextBox runs.
-	private readonly record struct RunBreak(int end, Brush? foreground, FlowDirection direction, bool directionMark, TextDecorations decorations, float characterSpacing, RichRunState? rich)
+	private readonly record struct RunBreak(int end, FontDetails lineMetricsFont, Brush? foreground, FlowDirection direction, bool directionMark, TextDecorations decorations, float characterSpacing, RichRunState? rich)
 	{
 		public global::Windows.UI.Color? background => rich?.Background;
 		public bool hidden => rich?.Hidden ?? false;
@@ -233,6 +233,23 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 		public bool smallCaps => rich?.SmallCaps ?? false;
 		public float baselineOffset => rich?.BaselineOffset ?? 0;
 		public bool outline => rich?.Outline ?? false;
+	}
+
+	// The part of a line above and below its baseline that a run asks for. LineServicesGetRunTextMetrics takes it from
+	// the run's declared family (CCompositeFontFamily), not from the face that draws it, so neither a fallback font nor
+	// a bold or italic face changes it; the line takes the largest ascent and the largest descent of its runs.
+	private readonly record struct LineExtent(float ascent, float descent)
+	{
+		public float height => ascent + descent;
+
+		public static LineExtent Of(FontDetails font, TextLineBounds textLineBounds, bool includeLineGap)
+		{
+			var (baseline, lineSpacing) = font.GetTextLineBoundsMetrics(textLineBounds, includeLineGap);
+			return new(baseline, lineSpacing - baseline);
+		}
+
+		public static LineExtent Max(LineExtent? a, LineExtent b)
+			=> a is { } x ? new(Math.Max(x.ascent, b.ascent), Math.Max(x.descent, b.descent)) : b;
 	}
 
 	private sealed record RichRunState(
@@ -315,10 +332,7 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 
 	private static readonly Brush _blackBrush = new SolidColorBrush(Colors.Black);
 	private static readonly Dictionary<int, HashSet<IFontCacheUpdateListener>> _codepointToListeners = new();
-	// Texts waiting for a family to load, held weakly: a text that goes away while it waits can be collected.
-	private static readonly Dictionary<string, ConditionalWeakTable<IFontCacheUpdateListener, object?>> _fontFamilyToListeners = new();
-	// The symbols font is a cached FontDetails shared with the text that declares it; as a fallback it is a flagged copy.
-	private static readonly global::System.Runtime.CompilerServices.ConditionalWeakTable<FontDetails, FontDetails> _symbolsFallbacks = new();
+	private static readonly Dictionary<string, HashSet<IFontCacheUpdateListener>> _fontFamilyToListeners = new();
 	private readonly string _text;
 	private readonly List<(float prefixSummedHeight, List<(float sumUntilAfterCluster, LinkedListNode<Cluster> cluster)> prefixSummedWidths, Line line)> _xyTable;
 	private readonly List<(int start, int end, LinkedListNode<Cluster> cluster)> _indexToCluster;
@@ -416,7 +430,8 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 		ShapingCache? shapingCache = null,
 		bool suppressEndingNewLineLine = false,
 		bool includeLineGap = true,
-		in UnicodeTextOptions options = default,
+		FontDetails? defaultLineMetricsFont = null, // the regular face of defaultFontDetails' family, when that is not it
+		bool lineFollowsDrawnFonts = false,
 		IParsedText? previousLayout = null) // the layout this one replaces, whose shaping is reused if made from the same inputs; null not to keep this one's
 	{
 		CI.Assert(maxLines >= 0);
@@ -425,6 +440,8 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 		var trimmingWidth = options.TrimmingWidth ?? (float)availableSize.Width;
 		var inlineContainers = options.InlineContainers;
 		_includeLineGap = includeLineGap;
+		var defaultLineExtent = LineExtent.Of(defaultLineMetricsFont ?? defaultFontDetails, textLineBounds, includeLineGap);
+		var baselineRatio = defaultLineExtent.height > 0 ? defaultLineExtent.ascent / defaultLineExtent.height : 0;
 		_endingParagraphLayout = endingParagraphLayout;
 		_endingParagraphAlignment = endingParagraphAlignment;
 		_defaultForeground = defaultForeground;
@@ -442,12 +459,12 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 		// The size of an InlineUIContainer is measured when shaping, so a shaping that holds one isn't reused.
 		if (previousLayout is not null && inlines is Inline[] inlineArray && inlineContainers is null)
 		{
-			shaped = ShapedText.GetOrCreate(previousLayout is UnicodeText previous ? previous._shapedText : null, inlineArray, flowDirection, options.IgnoreCharacterSpacing, options.ParagraphDirectionFromRuns, options.ParagraphDirection, fontListener, shapingCache, out fresh);
+			shaped = ShapedText.GetOrCreate(previousLayout is UnicodeText previous ? previous._shapedText : null, inlineArray, flowDirection, lineFollowsDrawnFonts, fontListener, shapingCache, out fresh);
 			_shapedText = shaped.IsReusable ? shaped : null;
 		}
 		else
 		{
-			shaped = ShapedText.CreateOnce(inlines, flowDirection, options.IgnoreCharacterSpacing, options.ParagraphDirectionFromRuns, options.ParagraphDirection, fontListener, shapingCache, inlineContainers, resumeIndex, out fresh);
+			shaped = ShapedText.CreateOnce(inlines, flowDirection, lineFollowsDrawnFonts, fontListener, shapingCache, out fresh);
 			_shapedText = null;
 		}
 		using var freshBiDi = fresh?.BiDi ?? default;
@@ -470,7 +487,7 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 			_defaultFontDetails = defaultFontDetails;
 			_rtl = (options.ParagraphDirection ?? flowDirection) is FlowDirection.RightToLeft && !options.ParagraphDirectionFromRuns;
 			_textAlignment = textAlignment ?? TextAlignment.Left;
-			var (naturalHeight, naturalBaseline) = GetLineHeightAndBaselineOffset(textLineBounds, lineStackingStrategy, lineHeight, defaultFontDetails, true, true);
+			var (naturalHeight, naturalBaseline) = GetLineHeightAndBaselineOffset(lineStackingStrategy, lineHeight, defaultLineExtent, baselineRatio, true, true);
 			_endingNewLineLineHeight = endingParagraphLayout is null
 				? naturalHeight
 				: ApplyLineSpacingRule(naturalHeight, endingParagraphLayout);
@@ -529,9 +546,32 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 		// Line breaking changes the clusters (tab widths, line indices, bidi order, ellipsis), so each layout has its own.
 		var clusterBreaks = fresh?.Clusters ?? shaped.CopyClusters();
 
-		if (resumeIndex > 0 && resumeIndex < _text.Length)
+		// WinUI's RichEditBox and single-line TextBox lay text out with RichEdit, whose lines follow the font that draws
+		// each character. A line break or a space drawn with a fallback font, as one the run's font has no glyph for is,
+		// counts with the run's own font.
+		// Computed for these TextLineBounds, not kept with the runs: the shaping is reused across layouts.
+		var runLineExtents = shaped.GetRunLineExtents(textLineBounds, includeLineGap);
+		LineExtent GetClusterLineExtent(in Cluster cluster)
+			=> lineFollowsDrawnFonts && !cluster.containsOnlyWhitespace
+				? LineExtent.Of(cluster.fontDetails, textLineBounds, includeLineGap)
+				: runLineExtents[cluster.runIndex];
+
+		// A trimmed line's ellipsis (no run) doesn't count, as it didn't when the line was laid out.
+		LineExtent GetLineExtent(Line line)
 		{
-			ValidateResumeIndex(_text, clusterBreaks, resumeIndex);
+			LineExtent? extent = null;
+			for (var node = line.clusterStart; ; node = node.Next!)
+			{
+				if (node.Value.runIndex >= 0)
+				{
+					extent = LineExtent.Max(extent, GetClusterLineExtent(node.Value));
+				}
+
+				if (node == line.clusterLast)
+				{
+					return extent ?? defaultLineExtent;
+				}
+			}
 		}
 
 		Dictionary<int, global::Microsoft.UI.Text.TabLeader>? tabLeaders = null;
@@ -546,12 +586,12 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 			float lineWidthWithoutTrailingSpaces = 0;
 			int currentLineEnd = -1;
 			LinkedListNode<Cluster>? currentLineClusterLast = null;
-			FontDetails? maxHeightFontDetailsInCurrentLine = null;
+			LineExtent? currentLineExtent = null;
 			// a "chunk" is a contiguous sequence of clusters with no line breaking opportunities that is being tested as a potential addition to the current line.
 			float chunkUnderTestWidth = 0;
 			float chunkUnderTestTrailingSpaceWidth = 0;
 			bool chunkUnderTestContainsOnlyWhitespace = true;
-			FontDetails? maxHeightFontDetailsInChunkUnderTest = null;
+			LineExtent? chunkUnderTestExtent = null;
 			// Paragraph layout indent tracking: effective width = availableSize.Width - indents
 			int paragraphLayoutIndex = 0;
 			bool isFirstLineOfCurrentParagraph = true;
@@ -641,7 +681,7 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 			{
 				while (currentClusterBreak?.Value.end <= lineOpportunityBreaks[lineOpportunityBreakIndex])
 				{
-					var oldValues = (chunkUnderTestWidth, chunkUnderTestTrailingSpaceWidth, maxHeightFontDetailsInChunkUnderTest, chunkUnderTestContainsOnlyWhitespace);
+					var oldValues = (chunkUnderTestWidth, chunkUnderTestTrailingSpaceWidth, chunkUnderTestExtent, chunkUnderTestContainsOnlyWhitespace);
 
 					var tabMetrics = currentClusterBreak.Value.containsTab
 						? GetTabMetrics(lineWidth + chunkUnderTestWidth, currentClusterBreak)
@@ -662,10 +702,7 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 
 					chunkUnderTestContainsOnlyWhitespace &= currentClusterBreak.Value is { containsOnlyWhitespace: true, containsTab: false };
 
-					if (maxHeightFontDetailsInChunkUnderTest is null || maxHeightFontDetailsInChunkUnderTest.GetLineHeight(includeLineGap) < currentClusterBreak.Value.fontDetails.GetLineHeight(includeLineGap))
-					{
-						maxHeightFontDetailsInChunkUnderTest = currentClusterBreak.Value.fontDetails;
-					}
+					chunkUnderTestExtent = LineExtent.Max(chunkUnderTestExtent, GetClusterLineExtent(currentClusterBreak.Value));
 
 					// The text before the resume index was laid out by a previous layout, so it never wraps here.
 					var beforeResumeIndex = resumeIndex > 0 && currentClusterBreak.Value.end <= resumeIndex;
@@ -677,21 +714,21 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 						if (currentLineEnd != -1)
 						{
 							// If anything is already committed on the current line, flush it first so the chunk starts on a fresh line.
-							var (currentLineH, currentLineB) = GetLineHeightAndBaselineOffset(textLineBounds, lineStackingStrategy, lineHeight, maxHeightFontDetailsInCurrentLine!, lines.Count == 0, false);
+							var (currentLineH, currentLineB) = GetLineHeightAndBaselineOffset(lineStackingStrategy, lineHeight, currentLineExtent!.Value, baselineRatio, lines.Count == 0, false);
 							lines.Add(new Line(lines.Count == 0 ? 0 : lines[^1].end, currentLineEnd, lines.Count == 0 ? clusterBreaks.First! : lines[^1].clusterLast.Next!, currentLineClusterLast!, lineWidth, lineWidthWithoutTrailingSpaces, currentLineH, currentLineB));
 							UpdateEffectiveWidthAfterLine(currentLineEnd);
 						}
 
 						float width;
 						float widthWithoutTrailingSpaces;
-						FontDetails fontDetails;
+						LineExtent extent;
 						int end;
 						LinkedListNode<Cluster> clusterLast;
-						if (oldValues.maxHeightFontDetailsInChunkUnderTest is null) // this cluster is the only cluster in the chunk
+						if (oldValues.chunkUnderTestExtent is null) // this cluster is the only cluster in the chunk
 						{
 							width = chunkUnderTestWidth;
 							widthWithoutTrailingSpaces = chunkUnderTestWidth - chunkUnderTestTrailingSpaceWidth;
-							fontDetails = maxHeightFontDetailsInChunkUnderTest;
+							extent = chunkUnderTestExtent.Value;
 							end = currentClusterBreak.Value.end;
 							clusterLast = currentClusterBreak;
 							if (currentClusterBreak.Value.containsTab)
@@ -708,25 +745,25 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 						{
 							width = oldValues.chunkUnderTestWidth;
 							widthWithoutTrailingSpaces = oldValues.chunkUnderTestWidth - oldValues.chunkUnderTestTrailingSpaceWidth;
-							fontDetails = oldValues.maxHeightFontDetailsInChunkUnderTest!;
+							extent = oldValues.chunkUnderTestExtent.Value;
 							end = currentClusterBreak.Value.start;
 							clusterLast = currentClusterBreak.Previous!;
 						}
 
-						var (h, b) = GetLineHeightAndBaselineOffset(textLineBounds, lineStackingStrategy, lineHeight, fontDetails, lines.Count == 0, false);
+						var (h, b) = GetLineHeightAndBaselineOffset(lineStackingStrategy, lineHeight, extent, baselineRatio, lines.Count == 0, false);
 						lines.Add(new Line(lines.Count == 0 ? 0 : lines[^1].end, end, lines.Count == 0 ? clusterBreaks.First! : lines[^1].clusterLast.Next!, clusterLast, width, widthWithoutTrailingSpaces, h, b));
 						UpdateEffectiveWidthAfterLine(end);
 						lineWidth = 0;
 						lineWidthWithoutTrailingSpaces = 0;
 						currentLineEnd = -1;
 						currentLineClusterLast = null;
-						maxHeightFontDetailsInCurrentLine = null;
+						currentLineExtent = null;
 						chunkUnderTestWidth = 0;
 						chunkUnderTestTrailingSpaceWidth = 0;
 						chunkUnderTestContainsOnlyWhitespace = true;
-						maxHeightFontDetailsInChunkUnderTest = null;
+						chunkUnderTestExtent = null;
 
-						if (oldValues.maxHeightFontDetailsInChunkUnderTest is null)
+						if (oldValues.chunkUnderTestExtent is null)
 						{
 							currentClusterBreak = currentClusterBreak.Next!;
 							continue;
@@ -746,12 +783,12 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 							&& !beforeResumeIndex
 							&& IsGreater(lineWidth + chunkUnderTestWidth - chunkUnderTestTrailingSpaceWidth, effectiveAvailableWidth, ref minWidth, ref maxWidthExclusive))
 						{
-							var (h, b) = GetLineHeightAndBaselineOffset(textLineBounds, lineStackingStrategy, lineHeight, maxHeightFontDetailsInCurrentLine!, lines.Count == 0, false);
+							var (h, b) = GetLineHeightAndBaselineOffset(lineStackingStrategy, lineHeight, currentLineExtent!.Value, baselineRatio, lines.Count == 0, false);
 							lines.Add(new Line(lines.Count == 0 ? 0 : lines[^1].end, currentLineEnd, lines.Count == 0 ? clusterBreaks.First! : lines[^1].clusterLast.Next!, currentLineClusterLast!, lineWidth, lineWidthWithoutTrailingSpaces, h, b));
 							UpdateEffectiveWidthAfterLine(currentLineEnd);
 							lineWidth = 0;
 							lineWidthWithoutTrailingSpaces = 0;
-							maxHeightFontDetailsInCurrentLine = null;
+							currentLineExtent = null;
 							currentLineEnd = -1;
 							currentLineClusterLast = null;
 							if (currentClusterBreak.Value.containsTab) // each "chunk" contains at most one tab, and always at the end
@@ -771,15 +808,12 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 						{
 							lineWidthWithoutTrailingSpaces = lineWidth - chunkUnderTestTrailingSpaceWidth;
 						}
-						if (maxHeightFontDetailsInCurrentLine is null || maxHeightFontDetailsInCurrentLine.GetLineHeight(includeLineGap) < maxHeightFontDetailsInChunkUnderTest.GetLineHeight(includeLineGap))
-						{
-							maxHeightFontDetailsInCurrentLine = maxHeightFontDetailsInChunkUnderTest;
-						}
+						currentLineExtent = LineExtent.Max(currentLineExtent, chunkUnderTestExtent!.Value);
 
 						chunkUnderTestWidth = 0;
 						chunkUnderTestTrailingSpaceWidth = 0;
 						chunkUnderTestContainsOnlyWhitespace = true;
-						maxHeightFontDetailsInChunkUnderTest = null;
+						chunkUnderTestExtent = null;
 
 						if (currentClusterBreak.Value.containsTab) // each "chunk" contains at most one tab, and always at the end
 						{
@@ -795,12 +829,12 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 						if (IsLineBreak(_text, currentClusterBreak.Value.end)
 							|| (currentClusterBreak.Value.end == resumeIndex && resumeIndex < _text.Length))
 						{
-							var (h, b) = GetLineHeightAndBaselineOffset(textLineBounds, lineStackingStrategy, lineHeight, maxHeightFontDetailsInCurrentLine, lines.Count == 0, false);
+							var (h, b) = GetLineHeightAndBaselineOffset(lineStackingStrategy, lineHeight, currentLineExtent.Value, baselineRatio, lines.Count == 0, false);
 							lines.Add(new Line(lines.Count == 0 ? 0 : lines[^1].end, currentLineEnd, lines.Count == 0 ? clusterBreaks.First! : lines[^1].clusterLast.Next!, currentLineClusterLast, lineWidth, lineWidthWithoutTrailingSpaces, h, b));
 							UpdateEffectiveWidthAfterLine(currentLineEnd);
 							lineWidth = 0;
 							lineWidthWithoutTrailingSpaces = 0;
-							maxHeightFontDetailsInCurrentLine = null;
+							currentLineExtent = null;
 							currentLineEnd = -1;
 							currentLineClusterLast = null;
 						}
@@ -808,7 +842,7 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 						if (currentClusterBreak.Value.end == _text.Length && currentLineEnd != -1)
 						{
 							// A text that ends in a line break is followed by the empty line laid out below, which is the last.
-							var (h, b) = GetLineHeightAndBaselineOffset(textLineBounds, lineStackingStrategy, lineHeight, maxHeightFontDetailsInCurrentLine ?? defaultFontDetails, lines.Count == 0, suppressEndingNewLineLine || !IsLineBreak(_text, _text.Length));
+							var (h, b) = GetLineHeightAndBaselineOffset(lineStackingStrategy, lineHeight, currentLineExtent ?? defaultLineExtent, baselineRatio, lines.Count == 0, suppressEndingNewLineLine || !IsLineBreak(_text, _text.Length));
 							lines.Add(new Line(lines.Count == 0 ? 0 : lines[^1].end, currentLineEnd, lines.Count == 0 ? clusterBreaks.First! : lines[^1].clusterLast.Next!, currentLineClusterLast!, lineWidth, lineWidthWithoutTrailingSpaces, h, b));
 						}
 					}
@@ -853,7 +887,7 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 		var textEndsInLineBreak = IsLineBreak(_text, _text.Length);
 		// Lines that do not fit the available height are dropped below, so the height only matters past one line.
 		_layoutUsesAvailableHeight = lines.Count + (textEndsInLineBreak ? 1 : 0) > 1;
-		var (terminalNaturalHeight, terminalNaturalBaseline) = GetLineHeightAndBaselineOffset(textLineBounds, lineStackingStrategy, lineHeight, defaultFontDetails, false, true);
+		var (terminalNaturalHeight, terminalNaturalBaseline) = GetLineHeightAndBaselineOffset(lineStackingStrategy, lineHeight, defaultLineExtent, baselineRatio, false, true);
 		var terminalEffectiveHeight = endingParagraphLayout is null
 			? terminalNaturalHeight
 			: ApplyLineSpacingRule(terminalNaturalHeight, endingParagraphLayout);
@@ -975,7 +1009,7 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 				lines = lines[..(lineIndex + 1)];
 				if (lineStackingStrategy is LineStackingStrategy.BaselineToBaseline && lineHeight > 0)
 				{
-					lines[^1] = TrimLastShownBaselineToBaselineLine(lines[^1], textLineBounds, lineHeight);
+					lines[^1] = TrimLastShownBaselineToBaselineLine(lines[^1], lineHeight, baselineRatio, GetLineExtent(lines[^1]));
 				}
 				endedEarly = true;
 				break;
@@ -1303,7 +1337,7 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 		inlineObjects[objectStart] = (objectStart >= resumeIndex ? measure(container) : null) ?? _emptyInlineObject;
 		scriptBreaks.Add(objectStart + 1);
 		fontBreaks.Add((objectStart + 1, container.FontInfo));
-		runBreaks.Add(new RunBreak(objectStart + 1, container.Foreground, flowDirection, TextDecorations.None, 0, null));
+		runBreaks.Add(new RunBreak(objectStart + 1, container.Foreground, flowDirection, false, TextDecorations.None, 0, null));
 		return inlineObjects;
 	}
 
@@ -4211,7 +4245,7 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 				&& symbolsFontTask.loadedTask.Result is { } symbolsFont
 				&& symbolsFont.FontHandle.ContainsGlyph(codepoint))
 			{
-				return _symbolsFallbacks.GetValue(symbolsFont, static font => font with { IsFallback = true });
+				return symbolsFont;
 			}
 		}
 		else
@@ -4760,54 +4794,31 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 		};
 
 	// CTextBlock::GetLineStackingOffset: a line cut short by MaxLines or the height is trimmed as the last line, even when also the first.
-	private Line TrimLastShownBaselineToBaselineLine(Line line, TextLineBounds textLineBounds, float lineHeight)
+	private static Line TrimLastShownBaselineToBaselineLine(Line line, float lineHeight, float baselineRatio, LineExtent extent)
+		=> line with { lineHeight = line.lineHeight - (lineHeight - extent.height) * (1 - baselineRatio) };
+
+	// ParagraphNode::ApplyLineStackingStrategy: a LineHeight line keeps its own baseline, moved by the difference
+	// between LineHeight and the line's height shared out in the proportion of the owner's font, which for a line in
+	// that font alone keeps the font's baseline-to-line-spacing ratio (CTextBlock::GetLineHeight).
+	private static (float lineHeight, float baselineOffset) GetLineHeightAndBaselineOffset(LineStackingStrategy lineStackingStrategy, float lineHeight, LineExtent extent, float baselineRatio, bool isFirstLine, bool isLastLine)
 	{
-		FontDetails? font = null;
-		for (var node = line.clusterStart; ; node = node.Next!)
-		{
-			if (font is null || font.GetLineHeight(_includeLineGap) < node.Value.fontDetails.GetLineHeight(_includeLineGap))
-			{
-				font = node.Value.fontDetails;
-			}
-
-			if (node == line.clusterLast)
-			{
-				break;
-			}
-		}
-
-		var (fontBaseline, fontLineSpacing) = font.GetTextLineBoundsMetrics(textLineBounds, _includeLineGap);
-		var topTrim = fontLineSpacing > 0 ? lineHeight * fontBaseline / fontLineSpacing - fontBaseline : 0;
-		var bottomTrim = lineHeight - fontLineSpacing - topTrim;
-		return line with { lineHeight = line.lineHeight - bottomTrim };
-	}
-
-	// This method assumes that the FontDetails with the biggest LineHeight is also the one with the biggest ascent.
-	// If that assumption is wrong, we will need an additional lazy parameter for the latter.
-	private (float lineHeight, float baselineOffset) GetLineHeightAndBaselineOffset(TextLineBounds textLineBounds, LineStackingStrategy lineStackingStrategy, float lineHeight, FontDetails fontDetailsWithMaxHeightInLine, bool isFirstLine, bool isLastLine)
-	{
-		// The font's baseline/descent are constrained by TextLineBounds before they drive line stacking.
-		var (fontBaseline, fontLineSpacing) = fontDetailsWithMaxHeightInLine.GetTextLineBoundsMetrics(textLineBounds, _includeLineGap);
-
 		if (lineStackingStrategy is LineStackingStrategy.MaxHeight || !(lineHeight > 0))
 		{
-			return (Math.Max(lineHeight, fontLineSpacing), fontBaseline);
+			return (Math.Max(lineHeight, extent.height), extent.ascent);
 		}
 
-		// CTextBlock::GetLineHeight: a LineHeight line keeps the font's baseline-to-line-spacing ratio.
-		var blockBaseline = fontLineSpacing > 0 ? lineHeight * fontBaseline / fontLineSpacing : 0;
+		var offset = (lineHeight - extent.height) * baselineRatio;
 		if (lineStackingStrategy is LineStackingStrategy.BaselineToBaseline)
 		{
-			// CTextBlock::GetLineStackingOffset: lines are LineHeight apart, but the first line's top is trimmed so its
-			// baseline sits at the font's own, and the last line's bottom by the rest of the difference.
-			var topTrim = blockBaseline - fontBaseline;
-			var bottomTrim = lineHeight - fontLineSpacing - topTrim;
-			var height = lineHeight - (isFirstLine ? topTrim : 0) - (isLastLine && !isFirstLine ? bottomTrim : 0);
-			return (height, isFirstLine ? fontBaseline : blockBaseline);
+			// Lines are LineHeight apart, but the first line's top is trimmed so its baseline sits at its own, and the
+			// last line's bottom by the rest of the difference.
+			var bottomTrim = lineHeight - extent.height - offset;
+			var height = lineHeight - (isFirstLine ? offset : 0) - (isLastLine && !isFirstLine ? bottomTrim : 0);
+			return (height, isFirstLine ? extent.ascent : extent.ascent + offset);
 		}
 		else if (lineStackingStrategy is LineStackingStrategy.BlockLineHeight)
 		{
-			return (lineHeight, blockBaseline);
+			return (lineHeight, extent.ascent + offset);
 		}
 		else
 		{
