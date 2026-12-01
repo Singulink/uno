@@ -596,7 +596,7 @@ namespace Microsoft.UI.Xaml.Controls
 		}
 
 		// Most text has no link: skip resolving the text position under the pointer.
-		private Hyperlink? FindHyperlinkAt(PointerRoutedEventArgs e) => HasHyperlink ? HitTestLink(e.GetCurrentPoint(this).Position) : null;
+		private Hyperlink? FindHyperlinkAt(PointerRoutedEventArgs e) => EnsureHasHyperlinks() ? HitTestLink(e.GetCurrentPoint(this).Position) : null;
 
 		#endregion
 

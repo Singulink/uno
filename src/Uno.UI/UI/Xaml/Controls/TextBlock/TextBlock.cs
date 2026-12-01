@@ -1536,7 +1536,7 @@ namespace Microsoft.UI.Xaml.Controls
 		{
 #if __SKIA__
 			// Most text has no link: skip resolving the character under the pointer.
-			return HasHyperlink ? ParsedText.GetHyperlinkAt(ToTextPoint(e.GetCurrentPoint(this).Position)) : null;
+			return EnsureHasHyperlinks() ? ParsedText.GetHyperlinkAt(ToTextPoint(e.GetCurrentPoint(this).Position)) : null;
 #else
 			return null;
 #endif
