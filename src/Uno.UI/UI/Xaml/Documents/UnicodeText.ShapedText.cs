@@ -38,6 +38,7 @@ internal readonly partial struct UnicodeText
 		private readonly string _symbolsFont;
 		private readonly bool _allAscii;
 		private readonly Cluster[]? _clusters;
+		private (ContentAlignmentRule rule, bool rightToLeft)? _contentRightToLeft;
 		private List<int>? _lineOpportunityBreaks;
 		private List<int>? _singleLineBreaks;
 		private (TextLineBounds textLineBounds, bool includeLineGap, LineExtent[] extents)? _runLineExtents;
@@ -161,6 +162,17 @@ internal readonly partial struct UnicodeText
 		/// <summary>A copy of the clusters, for a layout to break into lines.</summary>
 		internal LinkedList<Cluster> CopyClusters()
 			=> new(_clusters ?? throw new InvalidOperationException("Text shaped once has no clusters to copy."));
+
+		/// <summary>The direction <see cref="TextAlignment.DetectFromContent"/> aligns this text to under <paramref name="rule"/>.</summary>
+		internal bool GetContentRightToLeft(ContentAlignmentRule rule)
+		{
+			if (_contentRightToLeft is not { } last || last.rule != rule)
+			{
+				_contentRightToLeft = last = (rule, IsContentRightToLeft(Text, _flowDirection, rule));
+			}
+
+			return last.rightToLeft;
+		}
 
 		internal List<int> GetLineOpportunityBreaks(TextWrapping textWrapping, TextTrimming textTrimming)
 		{
