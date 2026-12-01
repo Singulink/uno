@@ -1124,8 +1124,12 @@ public partial class Given_RichEditBox
 			for (var i = 0; i < Tracked; i++)
 			{
 				await TypeFlaggedWord();
-				// The layout is a struct, boxed in ParsedText: what a holder would keep alive is what it references.
-				layouts.Add(new WeakReference(typeof(UnicodeText).GetField("_lines", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)!.GetValue(displayBlock.ParsedText)));
+				// A whole layout is a struct, boxed in ParsedText: what a holder would keep alive is what it references. A block
+				// stack's view is a class, a snapshot of one keystroke's blocks.
+				var parsed = displayBlock.ParsedText;
+				layouts.Add(new WeakReference(parsed is UnicodeText
+					? typeof(UnicodeText).GetField("_lines", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)!.GetValue(parsed)
+					: parsed));
 			}
 			await TypeFlaggedWord();
 

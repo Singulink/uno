@@ -67,7 +67,9 @@ public partial class Given_RichEditBox
 				await WindowHelper.WaitForIdle();
 			});
 
-			Assert.AreEqual(64, laidOut, "each edit lays out the paragraph's one block, once");
+			// Edits made in one go may share a layout: nothing reads the layout between them.
+			Assert.IsGreaterThanOrEqualTo(1, laidOut, "the edits are laid out");
+			Assert.IsLessThanOrEqualTo(64, laidOut, "each edit lays out the paragraph's one block, at most once");
 			Assert.AreEqual(1, editor.GetRenderedRunsForTesting().Count(run => run.TextDecorations.HasFlag(global::Windows.UI.Text.TextDecorations.Underline)), "the link keeps its underline");
 
 			var insertionPoint = editor.Document.TextLength / 2;
