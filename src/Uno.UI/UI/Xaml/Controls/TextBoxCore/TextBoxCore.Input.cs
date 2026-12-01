@@ -126,6 +126,8 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
 
 	global::Windows.UI.Text.FontWeight ITextBoxViewHost.FontWeight => Owner.FontWeight;
 
+	int ITextBoxViewHost.CharacterSpacing => Owner.CharacterSpacing;
+
 	FlowDirection ITextBoxViewHost.FlowDirection => FlowDirection;
 
 	TextWrapping ITextBoxViewHost.TextWrapping => TextWrapping;
