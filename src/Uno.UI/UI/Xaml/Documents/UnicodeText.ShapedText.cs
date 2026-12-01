@@ -337,6 +337,10 @@ internal readonly partial struct UnicodeText
 					if (codepoint < 0x80)
 					{
 						newScript = char.IsAsciiLetter((char)codepoint) ? 25 : 0;
+						if (codepoint == '\r' || codepoint == '\n' && (i == 0 || inlineText[i - 1] != '\r'))
+						{
+							hardLineBreaks++;
+						}
 					}
 					else
 					{
@@ -365,10 +369,11 @@ internal readonly partial struct UnicodeText
 						// marks) stays in the run's fallback font: a font change mid-word splits the shaping run and breaks
 						// joining. A letter of its own script still gets the fallback for that script, and an emoji that
 						// defaults to text doesn't stay in the emoji font after an emoji (it would draw in colour).
-						if (newScript is UScriptCommon or UScriptInherited
-							&& currentFontDetails != state.FontInfo
-							&& currentFontDetails.FontHandle.ContainsGlyph(codepoint)
-							&& !(findEmoji && IsTextDefaultEmojiInEmojiFont(codepoint, currentFontDetails)))
+						if (IsDefaultIgnorable(codepoint)
+							|| (newScript is UScriptCommon or UScriptInherited
+								&& currentFontDetails != state.FontInfo
+								&& currentFontDetails.FontHandle.ContainsGlyph(codepoint)
+								&& !(findEmoji && IsTextDefaultEmojiInEmojiFont(codepoint, currentFontDetails))))
 						{
 							newFontDetails = currentFontDetails;
 						}
