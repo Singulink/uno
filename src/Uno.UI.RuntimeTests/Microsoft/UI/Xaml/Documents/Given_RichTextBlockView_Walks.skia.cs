@@ -307,8 +307,8 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Documents
 				var view = SUT._pTextView!;
 				var end = (int)(view.GetContentStartPosition() + view.GetContentLength());
 				var chars = "first".Length + 2 + nested.Text.Length + top.Text.Length;
-				Assert.AreEqual(chars, view.GetCharacterIndex(end), $"After setting \"{text}\": the character index of the end");
-				Assert.AreEqual(end, view.GetAdjustedPosition(chars), $"After setting \"{text}\": the position of the last character index");
+				Assert.AreEqual(chars, view.GetFlatCharacterIndex(end), $"After setting \"{text}\": the character index of the end");
+				Assert.AreEqual(end, view.GetFlatAdjustedPosition(chars), $"After setting \"{text}\": the position of the last character index");
 			}
 		}
 

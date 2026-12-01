@@ -29,8 +29,8 @@ internal sealed class RichTextBlockView : ITextView
 	private const int PlaceHolderPositionsForInlines = 2;
 
 	// Uno-specific: RichTextBlock's flat char-index space (Selection / GetPlainText / TextHighlighter
-	// ranges) inserts a "\r\n" between paragraphs, unlike WinUI's
-	// char-index space. The container<->flat conversion adjusts charCount by this between paragraphs.
+	// ranges) inserts a "\r\n" between paragraphs, unlike WinUI's char-index space, which GetCharacterIndex
+	// and GetAdjustedPosition keep: the word breaker matches them against the text without separators.
 	internal const int InterParagraphSeparatorLength = 2;
 
 	// The position walks the views have made, for tests.
@@ -350,7 +350,12 @@ internal sealed class RichTextBlockView : ITextView
 		&& mapping.Map(this, iTextPosition) + 1 >= m_pPageNode.GetStartPosition() + m_pPageNode.GetContentLength()
 		&& iTextPosition == GetContentEndPosition();
 
-	public int GetAdjustedPosition(int charIndex)
+	public int GetAdjustedPosition(int charIndex) => GetAdjustedPosition(charIndex, separatorLength: 0);
+
+	// Uno: GetAdjustedPosition from an index in the flat text, which has a "\r\n" between paragraphs.
+	internal int GetFlatAdjustedPosition(int flatIndex) => GetAdjustedPosition(flatIndex, InterParagraphSeparatorLength);
+
+	private int GetAdjustedPosition(int charIndex, int separatorLength)
 	{
 		Walks++;
 		int charCount = charIndex;
@@ -384,7 +389,7 @@ internal sealed class RichTextBlockView : ITextView
 				if (previousBlock)
 				{
 					adjustedPosition += PlaceHolderPositionsForInlines;
-					charCount -= InterParagraphSeparatorLength;
+					charCount -= separatorLength;
 				}
 				// Go through each inline to see if the position we're looking for is in it
 				var inlines = paragraph.Inlines;
@@ -415,7 +420,12 @@ internal sealed class RichTextBlockView : ITextView
 		return adjustedPosition;
 	}
 
-	public int GetCharacterIndex(int position)
+	public int GetCharacterIndex(int position) => GetCharacterIndex(position, separatorLength: 0);
+
+	// Uno: the index in the flat text (Selection, SelectedText), which has a "\r\n" between paragraphs.
+	internal int GetFlatCharacterIndex(int position) => GetCharacterIndex(position, InterParagraphSeparatorLength);
+
+	private int GetCharacterIndex(int position, int separatorLength)
 	{
 		Walks++;
 		int adjustedPosition = position;
@@ -443,7 +453,7 @@ internal sealed class RichTextBlockView : ITextView
 				if (previousBlock)
 				{
 					adjustedPosition -= PlaceHolderPositionsForInlines;
-					charIndex += InterParagraphSeparatorLength;
+					charIndex += separatorLength;
 				}
 				// Go through each inline to see if the position we're looking for is in it
 				var inlines = paragraph.Inlines;
@@ -522,8 +532,8 @@ internal sealed class RichTextBlockView : ITextView
 		}
 	}
 
-	// Uno bridge: container offset -> flat node position. The GetCharacterIndex walk without the Uno-only "\r\n"
-	// between paragraphs, which the node space doesn't have; an empty paragraph still formats one position.
+	// Uno bridge: container offset -> flat node position. GetCharacterIndex's walk, except that an empty paragraph still
+	// formats one position.
 	private uint ContainerToNodePosition(uint position)
 	{
 		Walks++;

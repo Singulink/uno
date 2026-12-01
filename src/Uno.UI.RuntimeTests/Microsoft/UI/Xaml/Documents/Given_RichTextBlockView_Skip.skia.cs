@@ -117,7 +117,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Documents
 			Assert.AreEqual(reference.ContentEnd(), end, $"[{name}] content end");
 			for (var position = -2; position <= end + 3; position++)
 			{
-				Assert.AreEqual(reference.GetCharacterIndex(position), view.GetCharacterIndex(position), $"[{name}] GetCharacterIndex({position})");
+				Assert.AreEqual(reference.GetCharacterIndex(position), view.GetFlatCharacterIndex(position), $"[{name}] GetCharacterIndex({position})");
 				if (position >= 0)
 				{
 					var p = (uint)position;
@@ -163,7 +163,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Documents
 			var chars = rtb.GetPlainText().Length;
 			for (var index = -2; index <= chars + 3; index++)
 			{
-				Assert.AreEqual(reference.GetAdjustedPosition(index), view.GetAdjustedPosition(index), $"[{name}] GetAdjustedPosition({index})");
+				Assert.AreEqual(reference.GetAdjustedPosition(index), view.GetFlatAdjustedPosition(index), $"[{name}] GetAdjustedPosition({index})");
 			}
 
 			var nodeEnd = (int)(page.GetStartPosition() + page.GetContentLength());
