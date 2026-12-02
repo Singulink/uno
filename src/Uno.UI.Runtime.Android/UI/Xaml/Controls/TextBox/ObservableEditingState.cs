@@ -6,7 +6,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using Android.OS;
 using Android.Runtime;
 using Android.Text;
@@ -30,14 +29,20 @@ internal class ObservableEditingState : SpannableStringBuilder
 	private int _changeNotificationDepth;
 	private List<DidChangeEditingStateHandler> _listeners = [];
 	private List<DidChangeEditingStateHandler> _pendingListeners = [];
-	private List<TextEditingDelta> _batchTextEditingDeltas = [];
 
 	private string? _toStringCache;
 
-	private string? _textWhenBeginBatchEdit;
+	// What the text-changing edits of the current batch touched, so that its end can tell whether the text differs
+	// from its start without copying the whole text: the lengths of the prefix and the suffix no edit touched, and
+	// the original text between them.
+	private bool _batchChangedText;
+	private int _batchUntouchedPrefix;
+	private int _batchUntouchedSuffix;
+	private string _batchOriginalMiddle = "";
 
-	/// <summary>The text when the last outermost batch edit began.</summary>
-	internal string? TextWhenBeginBatchEdit => _textWhenBeginBatchEdit;
+	/// <summary>Whether the last outermost batch edit changed the text.</summary>
+	internal bool BatchChangedText => BatchTextDiffers();
+
 	private int _selectionStartWhenBeginBatchEdit;
 	private int _selectionEndWhenBeginBatchEdit;
 	private int _composingStartWhenBeginBatchEdit;
@@ -62,19 +67,6 @@ internal class ObservableEditingState : SpannableStringBuilder
 		}
 	}
 
-	public List<TextEditingDelta> ExtractBatchTextEditingDeltas()
-	{
-		var currentBatchDeltas = _batchTextEditingDeltas.ToList();
-
-		_batchTextEditingDeltas.Clear();
-		return currentBatchDeltas;
-	}
-
-	public void ClearBatchDeltas()
-	{
-		_batchTextEditingDeltas.Clear();
-	}
-
 	/// Starts a new batch edit during which change notifications will be put on hold until all batch
 	/// edits end.
 	///
@@ -86,9 +78,13 @@ internal class ObservableEditingState : SpannableStringBuilder
 		{
 			this.LogDebug()?.Debug("editing state should not be changed in a listener callback");
 		}
+		if (_batchEditNestDepth == 1)
+		{
+			_batchChangedText = false;
+			_batchOriginalMiddle = "";
+		}
 		if (_batchEditNestDepth == 1 && !_listeners.Empty())
 		{
-			_textWhenBeginBatchEdit = ToString();
 			_selectionStartWhenBeginBatchEdit = SelectionStart;
 			_selectionEndWhenBeginBatchEdit = SelectionEnd;
 			_composingStartWhenBeginBatchEdit = ComposingStart;
@@ -117,7 +113,7 @@ internal class ObservableEditingState : SpannableStringBuilder
 			{
 				this.LogDebug()?.Debug($"didFinishBatchEdit with {_listeners.Count} listeners");
 
-				bool textChanged = !ToString().Equals(_textWhenBeginBatchEdit);
+				bool textChanged = BatchTextDiffers();
 				bool selectionChanged =
 					_selectionStartWhenBeginBatchEdit != SelectionStart
 						|| _selectionEndWhenBeginBatchEdit != SelectionEnd;
@@ -168,10 +164,6 @@ internal class ObservableEditingState : SpannableStringBuilder
 
 		SetComposingRange(newState.composingStart, newState.composingEnd);
 
-		// Updates from the framework should not have a delta created for it as they have already been
-		// applied on the framework side.
-		ClearBatchDeltas();
-
 		EndBatchEdit();
 	}
 
@@ -216,8 +208,6 @@ internal class ObservableEditingState : SpannableStringBuilder
 			this.LogDebug()?.Debug("editing state should not be changed in a listener callback");
 		}
 
-		string oldText = ToString();
-
 		bool textChanged = end - start != tbend - tbstart;
 
 		if (tb is not null)
@@ -231,6 +221,11 @@ internal class ObservableEditingState : SpannableStringBuilder
 		if (textChanged)
 		{
 			_toStringCache = null;
+
+			if (_batchEditNestDepth > 0)
+			{
+				RecordBatchEdit(start, end);
+			}
 		}
 
 		int selectionStart = SelectionStart;
@@ -239,17 +234,6 @@ internal class ObservableEditingState : SpannableStringBuilder
 		int composingEnd = ComposingEnd;
 
 		var editable = base.Replace(start, end, tb, tbstart, tbend);
-
-		_batchTextEditingDeltas.Add(
-			new TextEditingDelta(
-				oldText,
-				start,
-				end,
-				tb?.ToString() ?? "",
-				SelectionStart,
-				SelectionEnd,
-				ComposingStart,
-				ComposingEnd));
 
 		if (_batchEditNestDepth > 0)
 		{
@@ -263,6 +247,59 @@ internal class ObservableEditingState : SpannableStringBuilder
 		NotifyListenersIfNeeded(textChanged, selectionChanged, composingRegionChanged);
 
 		return editable;
+	}
+
+	// Called before a text-changing edit is applied, so the text it replaces is still there.
+	private void RecordBatchEdit(int start, int end)
+	{
+		var length = Length();
+		if (start < 0 || start > end || end > length)
+		{
+			// base.Replace rejects it.
+			return;
+		}
+
+		if (!_batchChangedText)
+		{
+			_batchChangedText = true;
+			_batchUntouchedPrefix = start;
+			_batchUntouchedSuffix = length - end;
+			_batchOriginalMiddle = TextUtils.Substring(this, start, end) ?? "";
+			return;
+		}
+
+		// Outside the middle, the text is still the original: widen the middle over what this edit touches there.
+		var middleEnd = length - _batchUntouchedSuffix;
+		if (start < _batchUntouchedPrefix)
+		{
+			_batchOriginalMiddle = TextUtils.Substring(this, start, _batchUntouchedPrefix) + _batchOriginalMiddle;
+			_batchUntouchedPrefix = start;
+		}
+		if (end > middleEnd)
+		{
+			_batchOriginalMiddle += TextUtils.Substring(this, middleEnd, end);
+			_batchUntouchedSuffix = length - end;
+		}
+	}
+
+	private bool BatchTextDiffers()
+	{
+		if (!_batchChangedText)
+		{
+			return false;
+		}
+
+		var middleLength = Length() - _batchUntouchedPrefix - _batchUntouchedSuffix;
+		if (middleLength != _batchOriginalMiddle.Length)
+		{
+			return true;
+		}
+
+		// When the edits touched the whole text, the listeners copy it next: copy it once, through the cache.
+		var middle = _batchUntouchedPrefix == 0 && _batchUntouchedSuffix == 0
+			? ToString()
+			: TextUtils.Substring(this, _batchUntouchedPrefix, _batchUntouchedPrefix + middleLength);
+		return !string.Equals(middle, _batchOriginalMiddle, StringComparison.Ordinal);
 	}
 
 	private void NotifyListener(
@@ -295,21 +332,6 @@ internal class ObservableEditingState : SpannableStringBuilder
 	public int ComposingStart => BaseInputConnection.GetComposingSpanStart(this);
 
 	public int ComposingEnd => BaseInputConnection.GetComposingSpanEnd(this);
-
-	public override void SetSpan(Java.Lang.Object? what, int start, int end, SpanTypes flags)
-	{
-		base.SetSpan(what, start, end, flags);
-
-		// Setting a span does not involve mutating the text value in the editing state. Here we create
-		// a non text update delta with any updated selection and composing regions.
-		_batchTextEditingDeltas.Add(
-			new TextEditingDelta(
-				ToString(),
-				SelectionStart,
-				SelectionEnd,
-				ComposingStart,
-				ComposingEnd));
-	}
 
 	public override string ToString()
 		=> _toStringCache != null ? _toStringCache : (_toStringCache = base.ToString());

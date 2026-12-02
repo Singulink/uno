@@ -198,8 +198,7 @@ class TextInputConnection : BaseInputConnection
 			if (ActiveHost is { } host && !_duringHostStateUpdate)
 			{
 				var nativeText = _editable.ToString();
-				var nativeTextBefore = _editable.TextWhenBeginBatchEdit;
-				var imeChangedText = nativeTextBefore is not null && !string.Equals(nativeTextBefore, nativeText, StringComparison.Ordinal);
+				var imeChangedText = _editable.BatchChangedText;
 				var compositionStart = GetComposingRange()?.Start ?? -1;
 				// A difference the host kept during the composition (MaxLength) goes back once it ends.
 				var compositionEnded = compositionStart < 0 && _editable.ComposingStartWhenBeginBatchEdit >= 0;
