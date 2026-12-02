@@ -59,6 +59,19 @@
 		// the semantic input. A notification queued for the UI thread carries the count it was taken at, so the TextBox
 		// can tell it is behind one of them (see getSelectionState).
 		private static pushGeneration: number = 0;
+		// The presses of Enter that are down, by the code of their key ("" for an event that has none, as a
+		// soft keyboard's), so that each is raised once: those whose keydown was seen as Enter's (the ones
+		// BrowserKeyboardInputSource tells the key of are raised by it), and those the line break raised,
+		// release included. A press can outlive the input it started on (a handler moving focus off it),
+		// so an entry lasts until the keyup of its key, wherever that goes, or its next keydown. A keyup that
+		// never comes (the page losing focus while the key is down) leaves the entry until that keydown; a
+		// keyup of the key that comes before it, with no keydown of its own, is taken for the lost one.
+		private static enterKeyDowns = new Set<string>();
+		private static enterLineBreaks = new Set<string>();
+		// The code of the last keydown when it can be Enter's: the line break that follows is that key's.
+		private static lastKeyDownEnterCode: string = "";
+		// Whether BrowserKeyboardInputSource raised the last keydown as Enter's by its key, as it has no code.
+		private static lastKeyDownNamedEnter: boolean;
 		// The value the TextBox was last told the input holds, and its version: a keystroke travels as an edit of that value
 		// only (see applyEdit and syncEditFromInput). Any other change of the value goes through the whole text.
 		private static managedValue: string | null = null;
@@ -67,12 +80,10 @@
 		private static isWritingEdit: boolean;
 		// Longer edits (a word replaced by a TextChanging handler, say) are written whole.
 		private static readonly maxEditLength = 256;
-		// Chromium's editing lays out just around an edit and applies no text substitutions on its typing path; other engines
-		// keep the whole write (see isChromium).
-		public static readonly writesEdits: boolean = BrowserInvisibleTextBoxViewExtension.isChromium(
+		// Whether this engine writes a keystroke as an edit (see writesEditsFor).
+		public static readonly writesEdits: boolean = BrowserInvisibleTextBoxViewExtension.writesEditsFor(
 			navigator.userAgent,
 			((navigator as any).userAgentData?.brands as { brand: string }[] | undefined)?.map(b => b.brand) ?? null);
-		private static enterHandledByKeyDown: boolean;
 		private static compositionGeneration: number = 0;
 
 		private static waitingAsyncOnSelectionChange: boolean;
@@ -90,18 +101,22 @@
 		// Text changes are synced via the oninput handler instead.
 		private static readonly ANDROID_IME_KEYCODE = 229;
 
-		// Whether the engine is Blink. userAgentData names it, but exists only on HTTPS and localhost. Elsewhere the user agent:
-		// every Blink browser (Chrome, Edge, Opera, Samsung Internet, Chrome on Android) carries a "Chrome/" token, which
-		// Safari and Firefox don't. On iOS every browser is WebKit, and its Chrome and Edge say "CriOS/" and "EdgiOS/" instead;
-		// iPhone, iPad and iPod are excluded too, in case one says "Chrome/". A browser forging Chrome's user agent passes,
-		// and still can't corrupt text: applyEdit checks the result of every edit it writes.
-		public static isChromium(userAgent: string, brands: string[] | null): boolean {
+		// The engines whose editing (execCommand) writes an edit exactly and lays out only around it, so a keystroke is
+		// cheaper as an edit than as a whole value; any other engine keeps the whole write:
+		// - Blink (Chrome, Edge, Opera, Samsung Internet): about 25 ms against 1.7 ms per keystroke at 200,000 characters.
+		// - Gecko (Firefox): about 8 ms against 0.7 ms; its execCommand raises input synchronously and keeps \n line breaks.
+		// userAgentData names Blink, but exists only on HTTPS and localhost; elsewhere the user agent decides: a "Chrome/"
+		// token for Blink, "Gecko/" with "Firefox/" for Gecko. Every iOS browser is WebKit, whatever its token. A forged user
+		// agent can't corrupt text: applyEdit checks the result of every edit it writes.
+		public static writesEditsFor(userAgent: string, brands: string[] | null): boolean {
+			if (/\b(iPhone|iPad|iPod|CriOS|EdgiOS|FxiOS|OPiOS)\b/.test(userAgent)) {
+				return false;
+			}
 			if (brands !== null) {
 				return brands.includes("Chromium");
 			}
 			return /\bChrom(e|ium)\/\d/.test(userAgent)
-				&& !/\b(iPhone|iPad|iPod|CriOS|EdgiOS|FxiOS|OPiOS)\b/.test(userAgent)
-				&& !/\bFirefox\//.test(userAgent);
+				|| /\bGecko\/\d.*\bFirefox\/\d/.test(userAgent);
 		}
 
 		public static getNativePasteSourceLimit(): number {
@@ -1170,6 +1185,9 @@
 		private static detachCore() {
 			BrowserInvisibleTextBoxViewExtension.detachGeneration++;
 			BrowserInvisibleTextBoxViewExtension.currentHandle = 0;
+			// Focus left the text inputs: a line break that comes after this is not the last keydown's.
+			BrowserInvisibleTextBoxViewExtension.lastKeyDownEnterCode = "";
+			BrowserInvisibleTextBoxViewExtension.lastKeyDownNamedEnter = false;
 			const wasComposing = BrowserInvisibleTextBoxViewExtension.isCompositionReported;
 			// Blur explicitly before removing: the .blur() method dispatches synchronously, so it
 			// lands inside the suppression window. WebKit can otherwise defer the implicit blur that

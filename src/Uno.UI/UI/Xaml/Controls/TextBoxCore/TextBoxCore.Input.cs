@@ -152,18 +152,26 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
 		{
 			// Pending so the text change itself lands the caret here instead of passing through 0.
 			SetPendingSelection(selectionStart, selectionLength);
-			TextBoxView.UpdateTextFromNative(text);
+			var applied = TextBoxView.UpdateTextFromNative(text);
 			refused = Text == textBefore && text != textBefore;
 			if (refused)
 			{
+				// The next text change mustn't land on the refused edit's caret.
+				_pendingSelection = null;
+
 				// Back where the edit started right away: the next key the browser applies lands at the input's caret. The
 				// input got the TextBox's text back, which moved its caret, so it gets the selection even when unchanged.
 				SelectInternal(selectionStartBefore, selectionLengthBefore);
 				TextBoxView.Select(SelectionStart, SelectionLength);
 			}
-			else
+			else if (applied)
 			{
 				SelectInternal(selectionStart, selectionLength);
+			}
+			else
+			{
+				// The native caret belongs to the native text, so a refused edit keeps the TextBox's own selection.
+				_pendingSelection = null;
 			}
 		}
 		finally
@@ -181,6 +189,7 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
 	{
 		if (IsReadOnly)
 		{
+			applied = false;
 			_textInputRefused = true;
 			return Text;
 		}
@@ -1290,8 +1299,6 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
 
 		_pendingSelection = (start + 1, 0);
 		ProcessKeystroke(text);
-		_clearHistoryOnTextChanged = true;
-		_suppressCurrentlyTyping = false;
 	}
 
 	private void OnKeyDownSkia(KeyRoutedEventArgs args)
@@ -1481,9 +1488,9 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
 			_pendingSelection = (selectionStart, selectionLength);
 		}
 
-		ProcessKeystroke(text);
-		_clearHistoryOnTextChanged = true;
-		_suppressCurrentlyTyping = false;
+		var record = _pendingHistoryRecord;
+		_pendingHistoryRecord = null;
+		ProcessKeystroke(text, record);
 
 		// don't change the caret offset when moving up and down
 		if (args.Key is VirtualKey.Up or VirtualKey.Down)
@@ -1494,13 +1501,13 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
 		}
 	}
 
-	private void ProcessKeystroke(string text)
+	private void ProcessKeystroke(string text, HistoryRecord? record = null)
 	{
 		var wasApplyingKeystroke = _isApplyingKeystroke;
 		_isApplyingKeystroke = true;
 		try
 		{
-			ProcessTextInput(text);
+			ProcessTextInputKeepingHistory(text, record);
 		}
 		finally
 		{

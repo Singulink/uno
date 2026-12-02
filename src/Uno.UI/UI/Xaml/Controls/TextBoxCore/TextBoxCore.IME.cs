@@ -97,19 +97,23 @@ internal sealed partial class TextBoxCore : IImeSessionHost
 		// Pending so the text change itself lands the caret here instead of passing through 0.
 		SetPendingSelection(selectionStart, selectionLength);
 		_textInputRefused = false;
-		ProcessTextInput(text);
+		ProcessTextInput(text, out var applied);
 		var refused = !isTextEcho && Text == textBefore;
 
 		// The native caret belongs to the native text: a refused edit leaves the caret where the edit started, which the
-		// platform takes back with the text.
+		// platform takes back with the text. An edit refused without changing the text keeps the TextBox's own selection.
 		if (refused)
 		{
 			_pendingSelection = null;
 			Select(selectionStartBefore, selectionLengthBefore);
 		}
-		else
+		else if (applied)
 		{
 			Select(selectionStart, selectionLength);
+		}
+		else
+		{
+			_pendingSelection = null;
 		}
 
 		OnPlatformTextSynced(refused);
@@ -339,15 +343,19 @@ internal sealed partial class TextBoxCore : IImeSessionHost
 		}
 
 		TrySetCurrentlyTyping(true);
-		if (!textAlreadyApplied)
+		var startIndex = _compositionStartIndex;
+		var committedLength = committedText.Length;
+		if (textAlreadyApplied ? _wasPlatformSyncRefused : !ReplaceCompositionText(committedText))
 		{
-			ReplaceCompositionText(committedText);
+			// A refused commit leaves the composition text that was already there, so report that range.
+			startIndex = Math.Min(startIndex, Text.Length);
+			committedLength = Math.Min(_compositionLength, Text.Length - startIndex);
 		}
 
-		var (startIndex, _) = ResetComposition();
+		ResetComposition();
 
 		// The committed text's own range, not clamped: Skia Android raises this before syncing that text.
-		_host.RaiseTextCompositionEnded(new TextCompositionEndedEventArgs(startIndex, committedText.Length));
+		_host.RaiseTextCompositionEnded(new TextCompositionEndedEventArgs(startIndex, committedLength));
 		InvalidateTextBoxRender();
 	}
 
