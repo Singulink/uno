@@ -221,12 +221,7 @@ internal sealed class TextSelectionGripperPresenter
 				}
 			}
 
-			var rect = surface.ParsedText.GetRectForIndex(index);
-			rect.Width = TextBlock.CaretThickness;
-			// ParsedText rects are relative to the text origin, which the surface draws at.
-			var origin = surface.TextOrigin;
-			rect.X += origin.X;
-			rect.Y += origin.Y;
+			var rect = surface.LayoutView.GetCaretRect(index, TextBlock.CaretThickness);
 			gripper.Height = rect.Height + CaretWithStemAndThumb.ThumbSize;
 			var transform = surface.TransformToVisual(null);
 			// Cull on the point the thumb hangs from - the bottom-center of the caret line - rather than on the
@@ -291,8 +286,8 @@ internal sealed class TextSelectionGripperPresenter
 		// to the end of that line — on a single-line box, the end of the whole text.
 		var surface = _host.GripperTextSurface;
 		var gripperIndex = gripper == _startGripper ? _host.SelectionLowerIndex : _host.SelectionUpperIndex;
-		var lineRect = surface.ParsedText.GetRectForIndex(gripperIndex);
-		var lineCenterSurfaceY = surface.TextOrigin.Y + lineRect.Y + lineRect.Height / 2;
+		var lineRect = surface.LayoutView.GetRectForIndex(gripperIndex);
+		var lineCenterSurfaceY = lineRect.Y + lineRect.Height / 2;
 		gripper.GrabOffsetY = args.GetCurrentPoint(surface).Position.Y - lineCenterSurfaceY;
 	}
 
@@ -309,14 +304,13 @@ internal sealed class TextSelectionGripperPresenter
 		// Subtract the grab offset captured on press so the drag samples the caret's own line (where the finger
 		// started relative to it), not the thumb's position a line below.
 		var moveSurface = args.GetCurrentPoint(surface).Position;
-		var origin = surface.TextOrigin;
-		var sampleY = moveSurface.Y - gripper.GrabOffsetY - origin.Y;
+		var view = surface.LayoutView;
+		var sampleY = moveSurface.Y - gripper.GrabOffsetY;
 
 		// A finger drifting above or below the text still moves the caret along the nearest line.
-		sampleY = surface.ParsedText.ClampYToLines(sampleY);
+		sampleY = view.ClampYToLines(sampleY);
 
-		var point = new Point(moveSurface.X - origin.X, sampleY);
-		var index = Math.Max(0, surface.ParsedText.GetIndexAt(point, false, true));
+		var index = Math.Max(0, view.GetIndexAt(new Point(moveSurface.X, sampleY), false, true));
 
 		if (_host.GripperMode == GripperMode.EndOnly)
 		{
