@@ -121,31 +121,33 @@ internal readonly partial struct UnicodeText
 			ShapedText? previous,
 			Inline[] inlines,
 			FlowDirection flowDirection,
+			bool ignoreCharacterSpacing,
 			bool paragraphDirectionFromRuns,
 			IFontCacheUpdateListener fontListener,
 			ShapingCache? shapingCache,
 			out FreshShaping? fresh)
 		{
-			if (previous is not null && previous.Matches(inlines, flowDirection, paragraphDirectionFromRuns))
+			if (previous is not null && previous.Matches(inlines, flowDirection, ignoreCharacterSpacing, paragraphDirectionFromRuns))
 			{
 				fresh = null;
 				return previous;
 			}
 
-			return Create(inlines, inlines.Length, flowDirection, paragraphDirectionFromRuns, fontListener, shapingCache, inlineContainers: null, resumeIndex: 0, out fresh);
+			return Create(inlines, inlines.Length, flowDirection, ignoreCharacterSpacing, paragraphDirectionFromRuns, fontListener, shapingCache, inlineContainers: null, resumeIndex: 0, out fresh);
 		}
 
 		/// <summary>Shapes text that won't be reused (the inlines may be streamed).</summary>
 		internal static ShapedText CreateOnce(
 			IEnumerable<Inline> inlines,
 			FlowDirection flowDirection,
+			bool ignoreCharacterSpacing,
 			bool paragraphDirectionFromRuns,
 			IFontCacheUpdateListener fontListener,
 			ShapingCache? shapingCache,
 			Func<InlineUIContainer, InlineObjectInfo?>? inlineContainers,
 			int resumeIndex,
 			out FreshShaping? fresh)
-			=> Create(inlines, reusableInlineCount: -1, flowDirection, paragraphDirectionFromRuns, fontListener, shapingCache, inlineContainers, resumeIndex, out fresh);
+			=> Create(inlines, reusableInlineCount: -1, flowDirection, ignoreCharacterSpacing, paragraphDirectionFromRuns, fontListener, shapingCache, inlineContainers, resumeIndex, out fresh);
 
 		/// <summary>A copy of the clusters, for a layout to break into lines.</summary>
 		internal LinkedList<Cluster> CopyClusters()
@@ -176,7 +178,7 @@ internal readonly partial struct UnicodeText
 			return _lineOpportunityBreaks;
 		}
 
-		private bool Matches(Inline[] inlines, FlowDirection flowDirection, bool paragraphDirectionFromRuns)
+		private bool Matches(Inline[] inlines, FlowDirection flowDirection, bool ignoreCharacterSpacing, bool paragraphDirectionFromRuns)
 		{
 			if (_inlineStates is null
 				|| _flowDirection != flowDirection
@@ -206,6 +208,7 @@ internal readonly partial struct UnicodeText
 			IEnumerable<Inline> inlines,
 			int reusableInlineCount,
 			FlowDirection flowDirection,
+			bool ignoreCharacterSpacing,
 			bool paragraphDirectionFromRuns,
 			IFontCacheUpdateListener fontListener,
 			ShapingCache? shapingCache,

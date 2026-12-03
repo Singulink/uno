@@ -54,6 +54,11 @@ internal readonly record struct UnicodeTextOptions
 	public bool? BaseRightToLeft { get; init; }
 
 	/// <summary>
+	/// Lays the inlines out without their character spacing.
+	/// </summary>
+	public bool IgnoreCharacterSpacing { get; init; }
+
+	/// <summary>
 	/// Whether each paragraph takes its base direction from the direction of its runs (all the runs of a paragraph share
 	/// one), as a RichEditBox paragraph does from its right-to-left flag, rather than detecting it from its text and
 	/// embedding the runs whose direction differs from the element's.
