@@ -29,6 +29,8 @@ internal readonly partial struct UnicodeText
 		// Null when the result can't be reused (see IsReusable).
 		private readonly InlineState[]? _inlineStates;
 		private readonly FlowDirection _flowDirection;
+		// Whether each paragraph takes its base direction from its runs (a RichEditBox's right-to-left flags).
+		private readonly bool _paragraphDirectionFromRuns;
 		// A paragraph direction the layout gives (RichTextBlock.TextReadingOrder), or null to detect it from the text.
 		private readonly FlowDirection? _paragraphDirection;
 		// ICU's line and word boundaries depend on the UI culture, and font fallback tries the symbols font first.
@@ -65,6 +67,7 @@ internal readonly partial struct UnicodeText
 		private ShapedText(
 			InlineState[]? inlineStates,
 			FlowDirection flowDirection,
+			bool paragraphDirectionFromRuns,
 			FlowDirection? paragraphDirection,
 			string cultureName,
 			string symbolsFont,
@@ -86,6 +89,7 @@ internal readonly partial struct UnicodeText
 		{
 			_inlineStates = inlineStates;
 			_flowDirection = flowDirection;
+			_paragraphDirectionFromRuns = paragraphDirectionFromRuns;
 			_paragraphDirection = paragraphDirection;
 			_cultureName = cultureName;
 			_symbolsFont = symbolsFont;
@@ -121,31 +125,35 @@ internal readonly partial struct UnicodeText
 			ShapedText? previous,
 			Inline[] inlines,
 			FlowDirection flowDirection,
+			bool ignoreCharacterSpacing,
+			bool paragraphDirectionFromRuns,
 			FlowDirection? paragraphDirection,
 			IFontCacheUpdateListener fontListener,
 			ShapingCache? shapingCache,
 			out FreshShaping? fresh)
 		{
-			if (previous is not null && previous.Matches(inlines, flowDirection, paragraphDirection))
+			if (previous is not null && previous.Matches(inlines, flowDirection, ignoreCharacterSpacing, paragraphDirectionFromRuns, paragraphDirection))
 			{
 				fresh = null;
 				return previous;
 			}
 
-			return Create(inlines, inlines.Length, flowDirection, paragraphDirection, fontListener, shapingCache, inlineContainers: null, resumeIndex: 0, out fresh);
+			return Create(inlines, inlines.Length, flowDirection, ignoreCharacterSpacing, paragraphDirectionFromRuns, paragraphDirection, fontListener, shapingCache, inlineContainers: null, resumeIndex: 0, out fresh);
 		}
 
 		/// <summary>Shapes text that won't be reused (the inlines may be streamed).</summary>
 		internal static ShapedText CreateOnce(
 			IEnumerable<Inline> inlines,
 			FlowDirection flowDirection,
+			bool ignoreCharacterSpacing,
+			bool paragraphDirectionFromRuns,
 			FlowDirection? paragraphDirection,
 			IFontCacheUpdateListener fontListener,
 			ShapingCache? shapingCache,
 			Func<InlineUIContainer, InlineObjectInfo?>? inlineContainers,
 			int resumeIndex,
 			out FreshShaping? fresh)
-			=> Create(inlines, reusableInlineCount: -1, flowDirection, paragraphDirection, fontListener, shapingCache, inlineContainers, resumeIndex, out fresh);
+			=> Create(inlines, reusableInlineCount: -1, flowDirection, ignoreCharacterSpacing, paragraphDirectionFromRuns, paragraphDirection, fontListener, shapingCache, inlineContainers, resumeIndex, out fresh);
 
 		/// <summary>A copy of the clusters, for a layout to break into lines.</summary>
 		internal LinkedList<Cluster> CopyClusters()
@@ -176,10 +184,11 @@ internal readonly partial struct UnicodeText
 			return _lineOpportunityBreaks;
 		}
 
-		private bool Matches(Inline[] inlines, FlowDirection flowDirection, FlowDirection? paragraphDirection)
+		private bool Matches(Inline[] inlines, FlowDirection flowDirection, bool ignoreCharacterSpacing, bool paragraphDirectionFromRuns, FlowDirection? paragraphDirection)
 		{
 			if (_inlineStates is null
 				|| _flowDirection != flowDirection
+				|| _paragraphDirectionFromRuns != paragraphDirectionFromRuns
 				|| _paragraphDirection != paragraphDirection
 				|| inlines.Length != _inlineStates.Length
 				|| !string.Equals(_cultureName, CultureInfo.CurrentUICulture.Name, StringComparison.Ordinal)
@@ -206,6 +215,8 @@ internal readonly partial struct UnicodeText
 			IEnumerable<Inline> inlines,
 			int reusableInlineCount,
 			FlowDirection flowDirection,
+			bool ignoreCharacterSpacing,
+			bool paragraphDirectionFromRuns,
 			FlowDirection? paragraphDirection,
 			IFontCacheUpdateListener fontListener,
 			ShapingCache? shapingCache,
@@ -387,11 +398,11 @@ internal readonly partial struct UnicodeText
 			var text = singleInlineText ?? stringBuilder?.ToString() ?? "";
 			var bidiBreaks = new List<(int end, FlowDirection direction)>();
 			var glyphs = new LinkedList<Glyph>();
-			var trivialLtr = allAscii && allRunsLtr && flowDirection is FlowDirection.LeftToRight && paragraphLayouts is null && paragraphDirection is null or FlowDirection.LeftToRight;
+			var trivialLtr = allAscii && allRunsLtr && (flowDirection is FlowDirection.LeftToRight || paragraphDirectionFromRuns) && paragraphLayouts is null && paragraphDirection is null or FlowDirection.LeftToRight;
 			if (text.Length == 0)
 			{
 				return new ShapedText(
-					inlineStates, flowDirection, paragraphDirection, cultureName, symbolsFont, allAscii, [], text, hyperlinkRanges, runBreaks, inlineObjects, paragraphAlignments, paragraphLayouts, hasBaselineOffsets,
+					inlineStates, flowDirection, paragraphDirectionFromRuns, paragraphDirection, cultureName, symbolsFont, allAscii, [], text, hyperlinkRanges, runBreaks, inlineObjects, paragraphAlignments, paragraphLayouts, hasBaselineOffsets, hardLineBreaks,
 					trivialLtr, flowDirection is FlowDirection.RightToLeft, bidiBreaks, TextAlignment.Left, glyphs);
 			}
 
@@ -412,7 +423,7 @@ internal readonly partial struct UnicodeText
 				}
 				else
 				{
-					paragraphBiDi = ParagraphBiDi.Create(text, runBreaks, flowDirection, paragraphDirection);
+					paragraphBiDi = ParagraphBiDi.Create(text, runBreaks, flowDirection, paragraphDirectionFromRuns, paragraphDirection);
 					var bidi = paragraphBiDi.Handle;
 					var runCount = ICU.GetMethod<ICU.ubidi_countRuns>()(bidi, out var countRunsErrorCode);
 					ICU.CheckErrorCode<ICU.ubidi_countRuns>(countRunsErrorCode);
@@ -560,7 +571,7 @@ internal readonly partial struct UnicodeText
 				fresh = new FreshShaping(paragraphBiDi, clusterBreaks);
 				handedOver = true;
 				return new ShapedText(
-					inlineStates, flowDirection, paragraphDirection, cultureName, symbolsFont, allAscii, reusableClusters, text, hyperlinkRanges, runBreaks, inlineObjects, paragraphAlignments, paragraphLayouts, hasBaselineOffsets,
+					inlineStates, flowDirection, paragraphDirectionFromRuns, paragraphDirection, cultureName, symbolsFont, allAscii, reusableClusters, text, hyperlinkRanges, runBreaks, inlineObjects, paragraphAlignments, paragraphLayouts, hasBaselineOffsets, hardLineBreaks,
 					trivialLtr, rtl, bidiBreaks, alignmentFromText ?? (rtl != (flowDirection is FlowDirection.RightToLeft) ? TextAlignment.Right : TextAlignment.Left), glyphs);
 			}
 			finally
@@ -687,8 +698,13 @@ internal readonly partial struct UnicodeText
 		/// <summary>Rented from the pool, possibly longer than the text's length + 1; null when ICU reads the text itself.</summary>
 		internal int[]? TextToBidi { get; }
 
-		internal static ParagraphBiDi Create(string text, List<RunBreak> runBreaks, FlowDirection flowDirection, FlowDirection? paragraphDirection)
+		internal static ParagraphBiDi Create(string text, List<RunBreak> runBreaks, FlowDirection flowDirection, bool paragraphDirectionFromRuns, FlowDirection? paragraphDirection)
 		{
+			if (paragraphDirectionFromRuns)
+			{
+				return CreateRunDirected(text, runBreaks);
+			}
+
 			var paraLevel = paragraphDirection switch
 			{
 				FlowDirection.LeftToRight => (byte)UBIDI_LTR,

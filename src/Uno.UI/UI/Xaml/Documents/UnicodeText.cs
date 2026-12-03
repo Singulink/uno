@@ -62,6 +62,25 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 		return ICU.GetMethod<ICU.ubidi_getParaLevel>()(bidi) is UBIDI_RTL;
 	}
 
+	// The direction of the first strong character of the text's first paragraph, or null when it has none: ICU's
+	// detection agrees with itself whatever its default only when a strong character decides.
+	internal static bool? GetFirstStrongRightToLeft(string text)
+	{
+		if (text.Length == 0)
+		{
+			return null;
+		}
+
+		var fromLeftToRight = GetParaLevel(text, UBIDI_DEFAULT_LTR);
+		return fromLeftToRight == GetParaLevel(text, UBIDI_DEFAULT_RTL) ? fromLeftToRight is UBIDI_RTL : null;
+
+		static byte GetParaLevel(string text, byte paraLevel)
+		{
+			using var _ = ICU.CreateBiDiAndSetPara(text, 0, text.Length, paraLevel, out var bidi);
+			return ICU.GetMethod<ICU.ubidi_getParaLevel>()(bidi);
+		}
+	}
+
 	// The direction the content reads in, for a layout given an explicit ParagraphDirection.
 	internal bool IsContentRightToLeft(FlowDirection flowDirection) => GetContentDirection(_text, flowDirection) is FlowDirection.RightToLeft;
 
@@ -415,12 +434,12 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 		// The size of an InlineUIContainer is measured when shaping, so a shaping that holds one isn't reused.
 		if (previousLayout is not null && inlines is Inline[] inlineArray && inlineContainers is null)
 		{
-			shaped = ShapedText.GetOrCreate(previousLayout is UnicodeText previous ? previous._shapedText : null, inlineArray, flowDirection, options.ParagraphDirection, fontListener, shapingCache, out fresh);
+			shaped = ShapedText.GetOrCreate(previousLayout is UnicodeText previous ? previous._shapedText : null, inlineArray, flowDirection, options.IgnoreCharacterSpacing, options.ParagraphDirectionFromRuns, options.ParagraphDirection, fontListener, shapingCache, out fresh);
 			_shapedText = shaped.IsReusable ? shaped : null;
 		}
 		else
 		{
-			shaped = ShapedText.CreateOnce(inlines, flowDirection, options.ParagraphDirection, fontListener, shapingCache, inlineContainers, resumeIndex, out fresh);
+			shaped = ShapedText.CreateOnce(inlines, flowDirection, options.IgnoreCharacterSpacing, options.ParagraphDirectionFromRuns, options.ParagraphDirection, fontListener, shapingCache, inlineContainers, resumeIndex, out fresh);
 			_shapedText = null;
 		}
 		using var freshBiDi = fresh?.BiDi ?? default;
@@ -441,7 +460,7 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 			_lines = [];
 			_firstResumedLine = 0;
 			_defaultFontDetails = defaultFontDetails;
-			_rtl = (options.ParagraphDirection ?? flowDirection) is FlowDirection.RightToLeft;
+			_rtl = (options.ParagraphDirection ?? flowDirection) is FlowDirection.RightToLeft && !options.ParagraphDirectionFromRuns;
 			_textAlignment = textAlignment ?? TextAlignment.Left;
 			var (naturalHeight, naturalBaseline) = GetLineHeightAndBaselineOffset(textLineBounds, lineStackingStrategy, lineHeight, defaultFontDetails, false, true);
 			_endingNewLineLineHeight = endingParagraphLayout is null
@@ -486,7 +505,7 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 		textAlignment ??= shaped.AlignmentFromText;
 		// The per-line reordering below reads the paragraph bidi, which isn't kept with the shaping (it's native): a fresh
 		// shaping has just opened one, otherwise it is opened again here.
-		using var reusedShapingBiDi = trivialLtr || fresh is not null ? default : ParagraphBiDi.Create(_text, _runBreaks, flowDirection, options.ParagraphDirection);
+		using var reusedShapingBiDi = trivialLtr || fresh is not null ? default : ParagraphBiDi.Create(_text, _runBreaks, flowDirection, options.ParagraphDirectionFromRuns, options.ParagraphDirection);
 		var bidi = fresh is not null ? freshBiDi.Handle : reusedShapingBiDi.Handle;
 		// Null when ICU reads _text itself; otherwise the index in ICU's text of each index in _text (see ParagraphBiDi.Create).
 		var textToBidi = fresh is not null ? freshBiDi.TextToBidi : reusedShapingBiDi.TextToBidi;
