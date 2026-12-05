@@ -174,9 +174,10 @@ partial class RichEditBox
 					block.AlignmentIncludesTrailingWhitespace,
 					block.IgnoreTrailingCharacterSpacing,
 					out size,
-					_shapingCache,
+					shapingCache: _shapingCache ??= new(),
 					includeLineGap: false,
-					lineFollowsDrawnFonts: true);
+					lineFollowsDrawnFonts: true,
+					options: new UnicodeTextOptions { ParagraphDirectionFromRuns = true });
 			}
 
 			var layoutKey = new RichParagraphLayoutKey(
@@ -231,6 +232,8 @@ partial class RichEditBox
 					block.AlignmentIncludesTrailingWhitespace,
 					block.IgnoreTrailingCharacterSpacing,
 					out size,
+					includeLineGap: false,
+					lineFollowsDrawnFonts: true,
 					options: new UnicodeTextOptions { ParagraphDirectionFromRuns = true });
 			}
 
@@ -353,14 +356,12 @@ partial class RichEditBox
 					source._layoutForeground,
 					block.AlignmentIncludesTrailingWhitespace,
 					block.IgnoreTrailingCharacterSpacing,
-					out var paragraphSize,
-					_shapingCache,
-					suppressEndingNewLineLine,
+					out size,
+					shapingCache: source.BlockShapingCache,
+					suppressEndingNewLineLine: !request.IsLast,
 					includeLineGap: false,
-					lineFollowsDrawnFonts: true);
-				paragraph.StoreLayout(layoutKey, parsedText, paragraphSize);
-				_paragraphLayoutRebuildCount++;
-				layoutChanged = true;
+					lineFollowsDrawnFonts: true,
+					options: new UnicodeTextOptions { BaseRightToLeft = request.BaseRightToLeft, ParagraphDirectionFromRuns = true });
 			}
 		}
 

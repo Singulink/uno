@@ -84,6 +84,7 @@ namespace Microsoft.UI.Xaml.Controls
 			Brush? Foreground,
 			bool AlignmentIncludesTrailingWhitespace,
 			bool IgnoreTrailingCharacterSpacing,
+			bool LineFollowsDrawnFonts,
 			int FontGeneration,
 			double TextScale,
 			bool IgnoreTextScaleFactor,
@@ -151,6 +152,7 @@ namespace Microsoft.UI.Xaml.Controls
 				defaultForeground,
 				block.AlignmentIncludesTrailingWhitespace,
 				block.IgnoreTrailingCharacterSpacing,
+				block.LineFollowsDrawnFonts,
 				_stack.FontGeneration,
 				Uno.UI.Xaml.Core.CoreServices.Instance.FontScale,
 				Uno.UI.FeatureConfiguration.Font.IgnoreTextScaleFactor,
@@ -251,7 +253,11 @@ namespace Microsoft.UI.Xaml.Controls
 				out size,
 				_shapingCache,
 				suppressEndingNewLineLine: !request.IsLast,
-				new UnicodeTextOptions { BaseRightToLeft = request.BaseRightToLeft });
+				// As the display block lays out a TextBox's whole text (TextBlock.ParseText).
+				includeLineGap: false,
+				defaultLineMetricsFont: block.LineFollowsDrawnFonts ? null : block.GetDefaultLineMetricsFont(),
+				lineFollowsDrawnFonts: block.LineFollowsDrawnFonts,
+				options: new UnicodeTextOptions { BaseRightToLeft = request.BaseRightToLeft });
 		}
 	}
 }

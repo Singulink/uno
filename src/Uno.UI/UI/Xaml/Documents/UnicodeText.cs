@@ -332,7 +332,8 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 
 	private static readonly Brush _blackBrush = new SolidColorBrush(Colors.Black);
 	private static readonly Dictionary<int, HashSet<IFontCacheUpdateListener>> _codepointToListeners = new();
-	private static readonly Dictionary<string, HashSet<IFontCacheUpdateListener>> _fontFamilyToListeners = new();
+	// Texts waiting for a family to load, held weakly: a text that goes away while it waits can be collected.
+	private static readonly Dictionary<string, ConditionalWeakTable<IFontCacheUpdateListener, object?>> _fontFamilyToListeners = new();
 	private readonly string _text;
 	private readonly List<(float prefixSummedHeight, List<(float sumUntilAfterCluster, LinkedListNode<Cluster> cluster)> prefixSummedWidths, Line line)> _xyTable;
 	private readonly List<(int start, int end, LinkedListNode<Cluster> cluster)> _indexToCluster;
@@ -432,6 +433,7 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 		bool includeLineGap = true,
 		FontDetails? defaultLineMetricsFont = null, // the regular face of defaultFontDetails' family, when that is not it
 		bool lineFollowsDrawnFonts = false,
+		in UnicodeTextOptions options = default,
 		IParsedText? previousLayout = null) // the layout this one replaces, whose shaping is reused if made from the same inputs; null not to keep this one's
 	{
 		CI.Assert(maxLines >= 0);
@@ -459,12 +461,12 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 		// The size of an InlineUIContainer is measured when shaping, so a shaping that holds one isn't reused.
 		if (previousLayout is not null && inlines is Inline[] inlineArray && inlineContainers is null)
 		{
-			shaped = ShapedText.GetOrCreate(previousLayout is UnicodeText previous ? previous._shapedText : null, inlineArray, flowDirection, lineFollowsDrawnFonts, fontListener, shapingCache, out fresh);
+			shaped = ShapedText.GetOrCreate(previousLayout is UnicodeText previous ? previous._shapedText : null, inlineArray, flowDirection, options.IgnoreCharacterSpacing, options.ParagraphDirectionFromRuns, options.ParagraphDirection, lineFollowsDrawnFonts, fontListener, shapingCache, out fresh);
 			_shapedText = shaped.IsReusable ? shaped : null;
 		}
 		else
 		{
-			shaped = ShapedText.CreateOnce(inlines, flowDirection, lineFollowsDrawnFonts, fontListener, shapingCache, out fresh);
+			shaped = ShapedText.CreateOnce(inlines, flowDirection, options.IgnoreCharacterSpacing, options.ParagraphDirectionFromRuns, options.ParagraphDirection, lineFollowsDrawnFonts, fontListener, shapingCache, inlineContainers, resumeIndex, out fresh);
 			_shapedText = null;
 		}
 		using var freshBiDi = fresh?.BiDi ?? default;
@@ -545,6 +547,11 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 		_glyphs = shaped.Glyphs;
 		// Line breaking changes the clusters (tab widths, line indices, bidi order, ellipsis), so each layout has its own.
 		var clusterBreaks = fresh?.Clusters ?? shaped.CopyClusters();
+
+		if (resumeIndex > 0 && resumeIndex < _text.Length)
+		{
+			ValidateResumeIndex(_text, clusterBreaks, resumeIndex);
+		}
 
 		// WinUI's RichEditBox and single-line TextBox lay text out with RichEdit, whose lines follow the font that draws
 		// each character. A line break or a space drawn with a fallback font, as one the run's font has no glyph for is,
@@ -1337,7 +1344,7 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 		inlineObjects[objectStart] = (objectStart >= resumeIndex ? measure(container) : null) ?? _emptyInlineObject;
 		scriptBreaks.Add(objectStart + 1);
 		fontBreaks.Add((objectStart + 1, container.FontInfo));
-		runBreaks.Add(new RunBreak(objectStart + 1, container.Foreground, flowDirection, false, TextDecorations.None, 0, null));
+		runBreaks.Add(new RunBreak(objectStart + 1, container.LineMetricsFontInfo, container.Foreground, flowDirection, false, TextDecorations.None, 0, null));
 		return inlineObjects;
 	}
 
@@ -1512,8 +1519,8 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 	// Whether this layout kept its shaping and the inlines still read as they did for it, by the shaping's own comparison: it
 	// sees what changes without invalidating the block (a Run's rich formatting, the UI culture, the symbols font).
 	// A TextBlock's layout: its paragraphs take their direction from the text.
-	internal bool IsShapingCurrentFor(Inline[] inlines, FlowDirection flowDirection, bool ignoreCharacterSpacing)
-		=> _shapedText is { } shaped && shaped.Matches(inlines, flowDirection, ignoreCharacterSpacing, paragraphDirectionFromRuns: false, paragraphDirection: null);
+	internal bool IsShapingCurrentFor(Inline[] inlines, FlowDirection flowDirection, bool ignoreCharacterSpacing, bool lineFollowsDrawnFonts)
+		=> _shapedText is { } shaped && shaped.Matches(inlines, flowDirection, ignoreCharacterSpacing, paragraphDirectionFromRuns: false, paragraphDirection: null, lineFollowsDrawnFonts);
 
 	// Printable ASCII (plus tab) has no mandatory line breaks and needs no ICU break analysis for NoWrap text.
 	private static bool IsAsciiWithoutLineBreaks(string text)

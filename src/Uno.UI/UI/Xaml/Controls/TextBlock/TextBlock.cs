@@ -1845,7 +1845,7 @@ namespace Microsoft.UI.Xaml.Controls
 			// TextBox's display block is told of every change to its text.
 			Size desiredSize;
 			if (ParsedText is UnicodeText { HasInlineObjects: false } parsed
-				&& (OwningTextBox is not null || parsed.IsShapingCurrentFor(Inlines.TraversedTree.leafTree, FlowDirection, IgnoresInheritedCharacterSpacing()))
+				&& (OwningTextBox is not null || parsed.IsShapingCurrentFor(Inlines.TraversedTree.leafTree, FlowDirection, IgnoresInheritedCharacterSpacing(), LineFollowsDrawnFonts))
 				&& IsTextLayoutValidFor(availableSizeWithoutPadding, exact: true))
 			{
 				desiredSize = _lastParsedTextCreationValues.outSize;
@@ -2230,7 +2230,7 @@ namespace Microsoft.UI.Xaml.Controls
 		private FontDetails GetDefaultFontDetails() => GetDefaultFontDetails(FontWeight, FontStretch, FontStyle);
 
 		// The regular face of the block's family, or null when the block's own face already is it (as Inline.LineMetricsFontInfo).
-		private FontDetails? GetDefaultLineMetricsFont()
+		internal FontDetails? GetDefaultLineMetricsFont()
 			=> FontWeight.Weight == FontWeights.Normal.Weight && FontStretch == FontStretch.Normal && FontStyle == FontStyle.Normal
 				? null
 				: GetDefaultFontDetails(FontWeights.Normal, FontStretch.Normal, FontStyle.Normal);
