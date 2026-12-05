@@ -1584,6 +1584,12 @@ namespace Microsoft.UI.Xaml
 				return;
 			}
 
+			// Checked before anything is detached, so an invalid index leaves every visual where it was.
+			if (index is { } i && (uint)i > (uint)_children.Count)
+			{
+				throw new ArgumentOutOfRangeException(nameof(index));
+			}
+
 			var currentParent = child.GetParent() as UIElement;
 
 			// Already ours, or set as ours by a caller (UIElementCollection.Insert) while still listed by another parent.
