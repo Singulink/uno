@@ -109,13 +109,11 @@ internal partial class TextBoxView
 		_squiggleVisual = null;
 	}
 
-	// The template's own visuals are added after the layer when the host is first templated; re-adding the layer
-	// puts it back on top of them.
+	// Loaded again, a text box draws the strokes it let go of when it was unloaded.
 	private void OnSquiggleHostLoaded(object sender, RoutedEventArgs e)
 	{
-		if (_squiggleHost is { } host && _squiggleVisual is { } layer)
+		if (_squiggleHost is not null && _squiggleVisual is { } layer)
 		{
-			ElementCompositionPreview.SetElementChildVisual(host, layer);
 			UpdateSquiggleTransform();
 			layer.InvalidateSquiggles();
 		}
