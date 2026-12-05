@@ -347,6 +347,7 @@ partial class RichEditBox
 					block.TextLineBounds,
 					block.FlowDirection,
 					request.Alignment,
+					ContentAlignmentRule.FirstRun,
 					block.TextWrapping,
 					block.TextTrimming,
 					block.IsSpellCheckEnabled,

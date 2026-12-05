@@ -246,6 +246,7 @@ internal sealed class UnicodeParagraphLayout
 			LayoutKey.FlowDirection,
 			// The layout tree places each line; the engine only justifies.
 			LayoutKey.Justify ? TextAlignment.Justify : TextAlignment.Left,
+			ContentAlignmentRule.FirstRun, // the alignment is given
 			LayoutKey.Wrapping,
 			Trimming,
 			isSpellCheckEnabled: false,

@@ -80,6 +80,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 				options.Bounds,
 				flowDirection,
 				alignment,
+				ContentAlignmentRule.FirstRun,
 				wrapping,
 				trimming,
 				spellCheck,

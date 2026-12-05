@@ -49,7 +49,7 @@ internal sealed partial class TextBoxCore
 	private void UpdateCaretParagraphDirection()
 	{
 		if (IsReadOnly
-			|| (IsTextAlignmentExplicitlySet && TextAlignment is not TextAlignment.DetectFromContent)
+			|| TextAlignment is not TextAlignment.DetectFromContent
 			|| !string.IsNullOrEmpty(Text))
 		{
 			return;

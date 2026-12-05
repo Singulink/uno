@@ -2031,6 +2031,16 @@ namespace Microsoft.UI.Xaml.Controls
 			return desiredSize;
 		}
 
+		// Which text decides the edge TextAlignment.DetectFromContent aligns to (a block stack's blocks use it too).
+		internal ContentAlignmentRule ContentAlignmentRule => OwningTextBox switch
+		{
+			null => UsesPlainTextPath ? ContentAlignmentRule.FirstParagraph : ContentAlignmentRule.WholeText,
+			// A PasswordBox has no TextAlignment on WinUI; its masked text keeps its place.
+			TextBoxCore { Owner: PasswordBox } => ContentAlignmentRule.FirstRun,
+			TextBoxCore => _textBoxContentRightToLeft ? ContentAlignmentRule.TextBoxRightToLeft : ContentAlignmentRule.TextBox,
+			_ => ContentAlignmentRule.FirstRun,
+		};
+
 		private IParsedText ParseText(Size availableSizeWithoutPadding, out Size size)
 		{
 			_textLayoutObserverForTesting?.Invoke(this, availableSizeWithoutPadding.Width);
@@ -2059,14 +2069,7 @@ namespace Microsoft.UI.Xaml.Controls
 					TextLineBounds,
 					FlowDirection,
 					adjustedTextAlignment,
-					OwningTextBox switch
-					{
-						null => UsesPlainTextPath ? ContentAlignmentRule.FirstParagraph : ContentAlignmentRule.WholeText,
-						// A PasswordBox has no TextAlignment on WinUI; its masked text keeps its place.
-						TextBoxCore { Owner: PasswordBox } => ContentAlignmentRule.FirstRun,
-						TextBoxCore => _textBoxContentRightToLeft ? ContentAlignmentRule.TextBoxRightToLeft : ContentAlignmentRule.TextBox,
-						_ => ContentAlignmentRule.FirstRun,
-					},
+					ContentAlignmentRule,
 					TextWrapping,
 					TextTrimming,
 					IsSpellCheckEnabled,

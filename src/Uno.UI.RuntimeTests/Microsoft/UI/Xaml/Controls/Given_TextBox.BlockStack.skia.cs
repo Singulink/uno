@@ -747,7 +747,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 			{
 				(new[] { "FontFamily" }, () => box.FontFamily = new FontFamily("Courier New"), () => box.ClearValue(Control.FontFamilyProperty)),
 				(new[] { "FontSize", "DefaultFontDetails", "DefaultFontSize", "defaultFontDetails" }, () => box.FontSize = 21, () => box.ClearValue(Control.FontSizeProperty)),
-				(new[] { "FontWeight" }, () => box.FontWeight = FontWeights.Bold, () => box.ClearValue(Control.FontWeightProperty)),
+				(new[] { "FontWeight", "defaultLineMetricsFont" }, () => box.FontWeight = FontWeights.Bold, () => box.ClearValue(Control.FontWeightProperty)),
 				(new[] { "FontStyle" }, () => box.FontStyle = Windows.UI.Text.FontStyle.Italic, () => box.ClearValue(Control.FontStyleProperty)),
 				(new[] { "FontStretch", "DefaultFontScaleX" }, () => box.FontStretch = Windows.UI.Text.FontStretch.Condensed, () => box.ClearValue(Control.FontStretchProperty)),
 				(new[] { "CharacterSpacing" }, () => block.CharacterSpacing = 50, () => block.CharacterSpacing = 0),
@@ -768,12 +768,13 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 				(new[] { "AlignmentIncludesTrailingWhitespace", "alignmentIncludesTrailingWhitespace" }, () => block.AlignmentIncludesTrailingWhitespace = true, () => block.AlignmentIncludesTrailingWhitespace = false),
 				(new[] { "IgnoreTrailingCharacterSpacing", "ignoreTrailingCharacterSpacing" }, () => block.IgnoreTrailingCharacterSpacing = true, () => block.IgnoreTrailingCharacterSpacing = false),
 				(new[] { "FontGeneration", "fontListener" }, () => { stack.Invalidate(); block.InvalidateMeasure(); }, () => { stack.Invalidate(); block.InvalidateMeasure(); }),
+				(new[] { "LineFollowsDrawnFonts", "lineFollowsDrawnFonts" }, () => block.LineFollowsDrawnFontsOverride = true, () => block.LineFollowsDrawnFontsOverride = null),
 				(new[] { "UICulture" }, () => { CultureInfo.CurrentUICulture = new CultureInfo("ja-JP"); block.InvalidateMeasure(); }, () => { CultureInfo.CurrentUICulture = previousCulture; block.InvalidateMeasure(); }),
 			};
 
 			// A block's inputs the stack decides, and constants for a text box's blocks. The width is the block's own: a width
 			// that keeps its lines only places them (Given_TextBox.ArrangeOtherWidth).
-			var decided = new[] { "availableSize", "inlines", "maxLines", "textTrimming", "includeTrailingWhitespaceInMeasurement", "endingParagraphLayout", "endingParagraphAlignment", "calculatedSize", "shapingCache", "suppressEndingNewLineLine", "options", "previousLayout" };
+			var decided = new[] { "availableSize", "inlines", "maxLines", "textTrimming", "includeTrailingWhitespaceInMeasurement", "endingParagraphLayout", "endingParagraphAlignment", "calculatedSize", "shapingCache", "suppressEndingNewLineLine", "options", "previousLayout", "contentAlignmentRule", "includeLineGap" };
 			var covered = rows.SelectMany(r => r.covers).Concat(decided).ToHashSet();
 			var keyMembers = typeof(TextBoxBlockFeed.Key).GetProperties(BindingFlags.Instance | BindingFlags.Public).Select(p => p.Name);
 			var parameters = typeof(UnicodeText).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single(c => c.GetParameters().Length > 20).GetParameters().Select(p => p.Name!);

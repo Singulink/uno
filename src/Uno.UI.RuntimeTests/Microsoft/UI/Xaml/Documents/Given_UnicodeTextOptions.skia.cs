@@ -63,6 +63,7 @@ public partial class Given_UnicodeTextOptions
 			TextLineBounds.Full,
 			flowDirection,
 			null,
+			ContentAlignmentRule.FirstRun,
 			wrapping,
 			trimming,
 			spellCheck,

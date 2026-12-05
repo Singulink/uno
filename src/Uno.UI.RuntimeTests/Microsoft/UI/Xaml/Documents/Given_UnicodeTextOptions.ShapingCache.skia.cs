@@ -26,6 +26,7 @@ public partial class Given_UnicodeTextOptions
 			TextLineBounds.Full,
 			FlowDirection.LeftToRight,
 			null,
+			ContentAlignmentRule.FirstRun,
 			TextWrapping.Wrap,
 			TextTrimming.None,
 			false,

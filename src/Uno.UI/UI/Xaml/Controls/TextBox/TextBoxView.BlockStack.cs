@@ -239,6 +239,7 @@ namespace Microsoft.UI.Xaml.Controls
 				block.TextLineBounds,
 				block.FlowDirection,
 				request.Alignment,
+				block.ContentAlignmentRule,
 				block.TextWrapping,
 				TextTrimming.None,
 				block.IsSpellCheckEnabled,
