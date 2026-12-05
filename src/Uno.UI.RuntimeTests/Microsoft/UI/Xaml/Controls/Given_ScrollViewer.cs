@@ -3527,6 +3527,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// where the view still is replaces the scroll.
 		[TestMethod]
 		[RequiresScaling(1f)]
+		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/27044")]
 		public async Task When_ChangeView_Back_To_Start_Before_Scroll_Moves()
 		{
 			var (sv, _, _, _) = await LoadRetargetScroller();
@@ -3548,6 +3549,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		[RequiresScaling(1f)]
 		[DataRow(false)]
 		[DataRow(true)]
+		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/27044")]
 		public async Task When_ChangeView_Repeats_Pending_Target(bool disableAnimation)
 		{
 			var (sv, _, _, _) = await LoadRetargetScroller();
@@ -3567,6 +3569,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// Another target replaces a pending scroll (before and after this comparison changed).
 		[TestMethod]
 		[RequiresScaling(1f)]
+		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/27044")]
 		public async Task When_ChangeView_Retargets_Pending_Scroll()
 		{
 			var (sv, _, _, _) = await LoadRetargetScroller();
@@ -3587,6 +3590,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// replaces the scroll (on WinUI the first ViewChanged has moved already, and the start is a change from there too).
 		[TestMethod]
 		[RequiresScaling(1f)]
+		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/27044")]
 		public async Task When_ChangeView_Back_To_Start_At_First_ViewChanged()
 		{
 			var (sv, _, _, _) = await LoadRetargetScroller();
@@ -3616,6 +3620,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// change, and the scroll goes on to its target.
 		[TestMethod]
 		[RequiresScaling(1f)]
+		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/27044")]
 		public async Task When_ChangeView_To_Current_Offset_While_Scrolling()
 		{
 			var (sv, _, _, _) = await LoadRetargetScroller();
@@ -3644,6 +3649,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		[DataRow(false, true)]
 		[DataRow(false, false)]
 		[DataRow(true, true)]
+		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/27044")]
 		public async Task When_ChangeView_To_Current_Offset_Then_Content_Regrows(bool vertical, bool disableAnimation)
 		{
 			var panel = new Canvas { Width = vertical ? 100 : 3000, Height = vertical ? 3000 : 100, Background = new SolidColorBrush(Microsoft.UI.Colors.LightGray) };
@@ -3694,6 +3700,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// WinUI: the element at x 20 lands at the left edge of the target view (20), rather than keeping the view at 1000.
 		[TestMethod]
 		[RequiresScaling(1f)]
+		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/27044")]
 		public async Task When_BringIntoView_Before_Scroll_Moves()
 		{
 			var (sv, near, _, _) = await LoadRetargetScroller();
@@ -3713,6 +3720,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// An element already visible at the pending scroll's target needs no change: the scroll goes on to it (WinUI).
 		[TestMethod]
 		[RequiresScaling(1f)]
+		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/27044")]
 		public async Task When_BringIntoView_Visible_At_Pending_Target()
 		{
 			var (sv, _, middle, _) = await LoadRetargetScroller();
@@ -3753,6 +3761,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// And during a scroll that has moved: the element is brought into view (before and after this change).
 		[TestMethod]
 		[RequiresScaling(1f)]
+		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/27044")]
 		public async Task When_BringIntoView_While_Scrolling()
 		{
 			var (sv, _, _, far) = await LoadRetargetScroller();
@@ -3777,6 +3786,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// scroll asks for offset 0, where the view still is while the first scroll hasn't moved it.
 		[TestMethod]
 		[RequiresScaling(1f)]
+		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/27044")]
 		public async Task When_TextBox_Selects_End_Then_Start()
 		{
 			const string text = "The quick brown fox jumps over the lazy dog, again and again, until the end";
