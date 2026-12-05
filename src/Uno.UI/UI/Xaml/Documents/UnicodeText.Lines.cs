@@ -81,7 +81,7 @@ internal readonly partial struct UnicodeText
 			0,
 			0,
 			_endingLineContentTop,
-			_endingNewLineLineHeight ?? _defaultFontDetails.LineHeight,
+			_endingNewLineLineHeight ?? _defaultFontDetails.GetLineHeight(_includeLineGap),
 			_endingLineBaselineOffset,
 			IsLineRightToLeft(null),
 			0,

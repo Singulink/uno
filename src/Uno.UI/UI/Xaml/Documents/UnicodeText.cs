@@ -315,7 +315,8 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 
 	private static readonly Brush _blackBrush = new SolidColorBrush(Colors.Black);
 	private static readonly Dictionary<int, HashSet<IFontCacheUpdateListener>> _codepointToListeners = new();
-	private static readonly Dictionary<string, HashSet<IFontCacheUpdateListener>> _fontFamilyToListeners = new();
+	// Texts waiting for a family to load, held weakly: a text that goes away while it waits can be collected.
+	private static readonly Dictionary<string, ConditionalWeakTable<IFontCacheUpdateListener, object?>> _fontFamilyToListeners = new();
 	// The symbols font is a cached FontDetails shared with the text that declares it; as a fallback it is a flagged copy.
 	private static readonly global::System.Runtime.CompilerServices.ConditionalWeakTable<FontDetails, FontDetails> _symbolsFallbacks = new();
 	private readonly string _text;
@@ -415,9 +416,14 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 		ShapingCache? shapingCache = null,
 		bool suppressEndingNewLineLine = false,
 		bool includeLineGap = true,
+		in UnicodeTextOptions options = default,
 		IParsedText? previousLayout = null) // the layout this one replaces, whose shaping is reused if made from the same inputs; null not to keep this one's
 	{
 		CI.Assert(maxLines >= 0);
+		var resumeIndex = options.ResumeIndex;
+		var forcedEllipsisLine = options.ForcedEllipsisLine ?? -1;
+		var trimmingWidth = options.TrimmingWidth ?? (float)availableSize.Width;
+		var inlineContainers = options.InlineContainers;
 		_includeLineGap = includeLineGap;
 		_endingParagraphLayout = endingParagraphLayout;
 		_endingParagraphAlignment = endingParagraphAlignment;
@@ -2198,7 +2204,7 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 	internal LineDraw GetLineDrawAt(int lineIndex, float top)
 		=> lineIndex < _lines.Count
 			? new LineDraw(lineIndex, new Vector2(0, top), GetLineContentTop(lineIndex) + top, CollectionsMarshal.AsSpan(_lines)[lineIndex].lineHeight)
-			: new LineDraw(lineIndex, new Vector2(0, top), _endingLineContentTop + top, _endingNewLineLineHeight ?? _defaultFontDetails.LineHeight);
+			: new LineDraw(lineIndex, new Vector2(0, top), _endingLineContentTop + top, _endingNewLineLineHeight ?? _defaultFontDetails.GetLineHeight(_includeLineGap));
 
 	/// <summary>The layers this layout has something to draw in, apart from the glyphs, a selection and the caret.</summary>
 	internal TextDrawLayers GetContentLayers()
@@ -2902,9 +2908,9 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 
 		if (caretRect is null && caret?.index == _text.Length && (lines is null || endingLineDraw is not null)) // ending new line or empty text
 		{
-			var alignmentOffset = GetAlignmentOffsetForLine(null);
-			var top = _endingLineContentTop;
-			var height = _endingNewLineLineHeight ?? _defaultFontDetails.GetLineHeight(_includeLineGap);
+			var (alignmentOffset, top, height) = endingLineDraw is { } ending
+				? (GetAlignmentOffsetForLine(null) + ending.Translation.X, ending.BandTop, ending.BandHeight)
+				: (GetAlignmentOffsetForLine(null), _endingLineContentTop, _endingNewLineLineHeight ?? _defaultFontDetails.GetLineHeight(_includeLineGap));
 			caretRect = IsLineRightToLeft(null)
 				? new Rect(new Point(alignmentOffset - caret.Value.thickness, top), new Point(alignmentOffset, top + height))
 				: new Rect(new Point(alignmentOffset, top), new Point(alignmentOffset + caret.Value.thickness, top + height));
