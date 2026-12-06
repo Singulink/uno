@@ -152,7 +152,7 @@ partial class TextElement
 
 	private RichTextServices.TextFormatting BuildTextFormatting()
 	{
-		var resolvedLanguage = CultureInfo.CurrentUICulture.Name;
+		var resolvedLanguage = CultureInfo.CurrentCulture.Name;
 
 		return new RichTextServices.TextFormatting
 		{

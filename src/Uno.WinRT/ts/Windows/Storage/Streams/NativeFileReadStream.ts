@@ -29,7 +29,9 @@
 
 				var chunk = await streamReader.read();
 				while (!chunk.done && chunk.value) {
-					Module.HEAPU8.set(chunk.value, targetArrayPointer + offset + totalRead);
+					for (var i = 0; i < chunk.value.length; i++) {
+						Module.HEAPU8[targetArrayPointer + offset + totalRead + i] = chunk.value[i];
+					}
 					totalRead += chunk.value.length;
 
 					chunk = await streamReader.read();

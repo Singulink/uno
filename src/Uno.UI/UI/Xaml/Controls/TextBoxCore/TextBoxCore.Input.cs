@@ -69,23 +69,12 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
 	private bool _currentlyTyping;
 	private bool _suppressCurrentlyTyping;
 	private bool _isApplyingNativeInput;
-	// Whether IsReadOnly or a BeforeTextChanging handler refused the text input being processed, as opposed to a limit
-	// (MaxLength) or a TextChanging handler keeping other text.
-	private bool _textInputRefused;
-
-	internal bool IsApplyingNativeInput => _isApplyingNativeInput;
-
 	private SelectionDetails _selectionWhenTypingStarted;
 	private string _textWhenTypingStarted;
-	// Whether the open typing run has changed the text; a run whose keys were all refused or cancelled is no undo step.
-	private bool _hasTypingRunChangedText;
 
 	private int _historyIndex;
 	private (int start, int length, bool isBackward) _lastNotifiedSelection = (-1, -1, false);
 	private readonly List<HistoryRecord> _history = new(); // the selection of an action is what was selected right before it happened. Might turn out to be unnecessary.
-
-	// The undo step of the deletion that OnKeyDownSkia is applying, recorded only once the deletion is applied.
-	private HistoryRecord? _pendingHistoryRecord;
 
 	private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(0.5) };
 	private ScrollViewer _imeScrollViewer;
@@ -134,68 +123,38 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
 
 	// An edit the platform's input field already applied, with the caret it left there. Like a key the TextBox handles,
 	// it extends the current typing run: its own caret move doesn't end the run, so undo takes back the whole of it.
-	// Returns false when the TextBox refused the edit (BeforeTextChanging, IsReadOnly).
-	internal bool ApplyNativeInput(string text, int selectionStart, int selectionLength)
+	internal void ApplyNativeInput(string text, int selectionStart, int selectionLength)
 	{
-		var textBefore = Text;
-		var (selectionStartBefore, selectionLengthBefore) = (SelectionStart, SelectionLength);
-		bool refused;
 		_isApplyingNativeInput = true;
-		_textInputRefused = false;
 		try
 		{
 			// Pending so the text change itself lands the caret here instead of passing through 0.
 			SetPendingSelection(selectionStart, selectionLength);
-			var applied = TextBoxView.UpdateTextFromNative(text);
-			refused = Text == textBefore && text != textBefore;
-			if (refused)
-			{
-				// The next text change mustn't land on the refused edit's caret.
-				_pendingSelection = null;
-
-				// Back where the edit started right away: the next key the browser applies lands at the input's caret. The
-				// input got the TextBox's text back, which moved its caret, so it gets the selection even when unchanged.
-				SelectInternal(selectionStartBefore, selectionLengthBefore);
-				TextBoxView.Select(SelectionStart, SelectionLength);
-			}
-			else if (applied)
-			{
-				SelectInternal(selectionStart, selectionLength);
-			}
-			else
-			{
-				// The native caret belongs to the native text, so a refused edit keeps the TextBox's own selection.
-				_pendingSelection = null;
-			}
+			TextBoxView.UpdateTextFromNative(text);
+			SelectInternal(selectionStart, selectionLength);
 		}
 		finally
 		{
 			_isApplyingNativeInput = false;
 		}
-
-		OnPlatformTextSynced(refused);
-		return !(refused && _textInputRefused);
 	}
 
 	// The platform's input field already applied this edit. It is typing, undoable like a key the TextBox handles, and a
 	// read-only TextBox refuses it (TextBoxView then puts its text back in the field).
-	string ITextBoxViewHost.ProcessTextInput(string newText, int selectionStart, int selectionLength, out bool applied)
+	string ITextBoxViewHost.ProcessTextInput(string newText, int selectionStart, int selectionLength)
 	{
 		if (IsReadOnly)
 		{
-			applied = false;
-			_textInputRefused = true;
 			return Text;
 		}
 
 		var textBefore = Text;
 		var startsTypingRun = !_currentlyTyping;
 		TrySetCurrentlyTyping(true);
-		var clearHistoryOnTextChanged = _clearHistoryOnTextChanged;
 		_clearHistoryOnTextChanged = false;
 		try
 		{
-			var text = ProcessTextInput(newText, out applied);
+			var text = ProcessTextInput(newText);
 			if (startsTypingRun && text == textBefore)
 			{
 				// A refused edit (MaxLength, BeforeTextChanging) isn't typing: its run would record an undo step that
@@ -207,7 +166,7 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
 		}
 		finally
 		{
-			_clearHistoryOnTextChanged = clearHistoryOnTextChanged;
+			_clearHistoryOnTextChanged = true;
 		}
 	}
 
@@ -246,12 +205,9 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
 
 	void ITextViewEditorHost.TrySetCurrentlyTyping(bool value) => TrySetCurrentlyTyping(value);
 
-	// The editor works out a deletion before OnKeyDownSkia applies it, so its undo step waits for the deletion to be applied.
-	void ITextViewEditorHost.CommitReplace(string oldText, string newText, int caret)
-		=> _pendingHistoryRecord = CreateHistoryRecord(new ReplaceAction(oldText, newText, caret));
+	void ITextViewEditorHost.CommitReplace(string oldText, string newText, int caret) => CommitAction(new ReplaceAction(oldText, newText, caret));
 
-	void ITextViewEditorHost.CommitDelete(string oldText, string newText, int selectionStart, int selectionLength)
-		=> _pendingHistoryRecord = CreateHistoryRecord(new DeleteAction(oldText, newText, selectionStart, selectionLength));
+	void ITextViewEditorHost.CommitDelete(string oldText, string newText, int selectionStart, int selectionLength) => CommitAction(new DeleteAction(oldText, newText, selectionStart, selectionLength));
 
 	static TextBoxCore()
 	{
@@ -390,7 +346,7 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
 	}
 
 	// Ported from: TextBoxBase.cpp pattern for applying text replacement (similar to PasteFromClipboardPartial)
-	internal void ReplaceWithSuggestion(int replaceStart, int replaceEnd, string suggestion)
+	private void ReplaceWithSuggestion(int replaceStart, int replaceEnd, string suggestion)
 	{
 		if (IsReadOnly)
 		{
@@ -401,11 +357,13 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
 
 		var oldText = Text;
 		var newText = oldText.Remove(replaceStart, replaceEnd - replaceStart).Insert(replaceStart, suggestion);
-		var caret = replaceStart + suggestion.Length;
-		var record = CreateHistoryRecord(new ReplaceAction(oldText, newText, caret));
 
-		_pendingSelection = (caret, 0);
-		ProcessTextInputKeepingHistory(newText, record);
+		CommitAction(new ReplaceAction(oldText, newText, replaceStart + suggestion.Length));
+
+		_clearHistoryOnTextChanged = false;
+		_pendingSelection = (replaceStart + suggestion.Length, 0);
+		ProcessTextInput(newText);
+		_clearHistoryOnTextChanged = true;
 	}
 
 	private void OnClipboardContentChanged(object sender, object e)
@@ -429,17 +387,17 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
 
 		if (newValue)
 		{
-			_hasTypingRunChangedText = false;
 			_textWhenTypingStarted = Text;
 			_selectionWhenTypingStarted = (
 				_selection.start,
 				_selection.length,
 				_selection.selectionEndsAtTheStart);
 		}
-		else if (_hasTypingRunChangedText)
+		else
 		{
-			// A run whose keys MaxLength or a handler all refused changed nothing, so it is no undo step and keeps Redo.
-			CommitRecord(new HistoryRecord(
+			_historyIndex++;
+			_history.RemoveAllAt(_historyIndex);
+			_history.Add(new HistoryRecord(
 				new ReplaceAction(_textWhenTypingStarted, Text, _selection.start),
 				_selectionWhenTypingStarted.start,
 				_selectionWhenTypingStarted.length,
@@ -1255,9 +1213,6 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
 			// TODO: PageUp/Down
 			case VirtualKey.Back when !IsReadOnly:
 				KeyDownBack(args, ref text, ctrl, shift, ref selectionStart, ref selectionLength);
-
-				// This pass only works out Handled on a copy of the text; OnKeyDownSkia records the step of the deletion it applies.
-				_pendingHistoryRecord = null;
 				break;
 		}
 	}
@@ -1288,14 +1243,16 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
 		var end = Math.Max(selectionStart, selectionStart + selectionLength);
 		text = text[..start] + e.Character + text[end..];
 
+		_suppressCurrentlyTyping = true;
+		_clearHistoryOnTextChanged = false;
 		_pendingSelection = (start + 1, 0);
-		ProcessTextInputKeepingHistory(text);
+		ProcessTextInput(text);
+		_clearHistoryOnTextChanged = true;
+		_suppressCurrentlyTyping = false;
 	}
 
 	private void OnKeyDownSkia(KeyRoutedEventArgs args)
 	{
-		_pendingHistoryRecord = null;
-
 		if (SelectionFlyout?.IsOpen == true)
 		{
 			SelectionFlyout.Hide();
@@ -1474,14 +1431,16 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
 
 		var caretXOffset = _caretXOffset;
 
+		_suppressCurrentlyTyping = true;
+		_clearHistoryOnTextChanged = false;
 		if (!HasPointerCapture)
 		{
 			_pendingSelection = (selectionStart, selectionLength);
 		}
 
-		var record = _pendingHistoryRecord;
-		_pendingHistoryRecord = null;
-		ProcessTextInputKeepingHistory(text, record);
+		ProcessTextInput(text);
+		_clearHistoryOnTextChanged = true;
+		_suppressCurrentlyTyping = false;
 
 		// don't change the caret offset when moving up and down
 		if (args.Key is VirtualKey.Up or VirtualKey.Down)
@@ -1625,7 +1584,6 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
 	{
 		CancelCompositionOnExternalChange();
 		_touchMultiTapAnchor = null;
-		_hasTypingRunChangedText |= _currentlyTyping;
 
 		// Ported from: TextBoxBase.cpp TxNotify EN_CHANGE (line 3113)
 		// Close the selection flyout when text changes.
@@ -1649,14 +1607,10 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
 		ImeSessionCoordinator.UpdateSession(this, ImeSessionUpdate.TextAndSelection);
 	}
 
-	private string RemoveLF(string baseString, bool adjustPendingSelection)
+	private string RemoveLF(string baseString)
 	{
-		if (!baseString.Contains('\n'))
-		{
-			return baseString;
-		}
 
-		var builder = new StringBuilder(baseString.Length);
+		var builder = new StringBuilder();
 		for (int i = 0; i < baseString.Length; i++)
 		{
 			var c = baseString[i];
@@ -1666,7 +1620,7 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
 			}
 			else if (c == '\r' && i + 1 < baseString.Length && baseString[i + 1] == '\n')
 			{
-				if (adjustPendingSelection && _pendingSelection is { } selection)
+				if (_pendingSelection is { } selection)
 				{
 					var (start, end) = (selection.start, selection.start + selection.length);
 					if (start > i)
@@ -1695,30 +1649,33 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
 
 	partial void PasteFromClipboardPartial(string adjustedClipboardText, int selectionStart, string newText)
 	{
-		// A paste is its own undo step, as on WinUI, recorded once it is applied. Replacing a selection counts even with the same
-		// text; inserting nothing where nothing is selected doesn't.
-		TrySetCurrentlyTyping(false);
-		HistoryRecord? record = SelectionLength > 0 || adjustedClipboardText.Length > 0
-			? CreateHistoryRecord(new ReplaceAction(Text, newText, selectionStart + adjustedClipboardText.Length))
-			: null;
+		if (_currentlyTyping)
+		{
+			TrySetCurrentlyTyping(false);
+		}
+		else
+		{
+			// we only commit an action if we were not typing, because if we were typing and we now set CurrentlyTyping = false,
+			// we will already get a new action from the setter, so we don't need to commit another one here.
+			CommitAction(new ReplaceAction(Text, newText, selectionStart));
+		}
 
 		_pendingSelection = (selectionStart + adjustedClipboardText.Length, 0);
-		ProcessTextInputKeepingHistory(newText, record);
 	}
 
 	partial void CutSelectionToClipboardPartial()
 	{
-		// A cut is its own undo step, as on WinUI, recorded once it is applied. With nothing selected, it only ends the typing run.
-		TrySetCurrentlyTyping(false);
-		if (SelectionLength == 0)
+		if (_currentlyTyping)
 		{
-			return;
+			TrySetCurrentlyTyping(false);
 		}
-
-		var newText = Text.Remove(SelectionStart, SelectionLength);
-		var record = CreateHistoryRecord(new ReplaceAction(Text, newText, SelectionStart));
+		else
+		{
+			// we only commit an action if we were not typing, because if we were typing and we now set CurrentlyTyping = false,
+			// we will already get a new action from the setter, so we don't need to commit another one here.
+			CommitAction(new ReplaceAction(Text, Text.Remove(SelectionStart, SelectionLength), SelectionStart + SelectionLength));
+		}
 		_pendingSelection = (_selection.start, 0);
-		ProcessTextInputKeepingHistory(newText, record);
 	}
 
 	private void EnsureHistory()
@@ -1738,53 +1695,17 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
 	}
 
 	/// <summary>
-	/// The undo step of <paramref name="action"/>, with the selection from before the action.
+	/// Adds a new Action at the present point in history and deletes the old "future"
 	/// </summary>
-	private HistoryRecord CreateHistoryRecord(TextBoxAction action)
-		=> new(action, _selection.start, _selection.length, _selection.selectionEndsAtTheStart);
-
-	/// <summary>
-	/// Adds <paramref name="record"/> at the present point in history and deletes the old "future".
-	/// </summary>
-	private void CommitRecord(HistoryRecord record)
+	private void CommitAction(TextBoxAction action)
 	{
 		_historyIndex++;
 		_history.RemoveAllAt(_historyIndex);
-		_history.Add(record);
-	}
-
-	/// <summary>
-	/// Applies user input whose undo step the caller or a typing run records: the text change neither clears the history nor
-	/// ends the typing run, and an IME composition doesn't take it for an outside change.
-	/// </summary>
-	/// <param name="record">The edit's own undo step, recorded only if the edit is applied, or null when a typing run records
-	/// the edit.</param>
-	/// <returns>Whether the edit was applied: MaxLength or a BeforeTextChanging handler can refuse it.</returns>
-	private bool ProcessTextInputKeepingHistory(string newText, HistoryRecord? record = null)
-	{
-		var (clearHistoryOnTextChanged, suppressCurrentlyTyping) = (_clearHistoryOnTextChanged, _suppressCurrentlyTyping);
-		_clearHistoryOnTextChanged = false;
-		_suppressCurrentlyTyping = true;
-		try
-		{
-			ProcessTextInput(newText, out var applied);
-			if (applied && record is { } appliedRecord)
-			{
-				CommitRecord(appliedRecord);
-			}
-
-			return applied;
-		}
-		finally
-		{
-			_clearHistoryOnTextChanged = clearHistoryOnTextChanged;
-			_suppressCurrentlyTyping = suppressCurrentlyTyping;
-		}
+		_history.Add(new HistoryRecord(action, _selection.start, _selection.length, _selection.selectionEndsAtTheStart));
 	}
 
 	internal void Undo()
 	{
-		_pendingHistoryRecord = null;
 		TrySetCurrentlyTyping(false);
 		if (_historyIndex == 0 || HasPointerCapture)
 		{
@@ -1794,80 +1715,59 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
 		var currentAction = _history[_historyIndex];
 		_historyIndex--;
 
-		var clearHistoryOnTextChanged = _clearHistoryOnTextChanged;
 		_clearHistoryOnTextChanged = false;
-		try
+		switch (currentAction.Action)
 		{
-			switch (currentAction.Action)
-			{
-				case ReplaceAction r:
-					// remember that we use the possibly-negative format in _pendingSelection
-					_pendingSelection = currentAction.SelectionEndsAtTheStart ?
-						(currentAction.SelectionStart + currentAction.SelectionLength, -currentAction.SelectionLength) :
-						(currentAction.SelectionStart, currentAction.SelectionLength);
-					ProcessTextInput(r.OldText, limitToMaxLength: false);
-					break;
-				case DeleteAction d:
-					_pendingSelection = (d.UndoSelectionStart, d.UndoSelectionLength);
-					ProcessTextInput(d.OldText, limitToMaxLength: false);
-					break;
-				case SentinelAction:
-					break;
-				default:
-					global::System.Diagnostics.CI.Assert(false, "TextBoxActions are not exhaustively switch-matched.");
-					break;
-			}
+			case ReplaceAction r:
+				// remember that we use the possibly-negative format in _pendingSelection
+				_pendingSelection = currentAction.SelectionEndsAtTheStart ?
+					(currentAction.SelectionStart + currentAction.SelectionLength, -currentAction.SelectionLength) :
+					(currentAction.SelectionStart, currentAction.SelectionLength);
+				ProcessTextInput(r.OldText);
+				break;
+			case DeleteAction d:
+				_pendingSelection = (d.UndoSelectionStart, d.UndoSelectionLength);
+				ProcessTextInput(d.OldText);
+				break;
+			case SentinelAction:
+				break;
+			default:
+				global::System.Diagnostics.CI.Assert(false, "TextBoxActions are not exhaustively switch-matched.");
+				break;
 		}
-		finally
-		{
-			_clearHistoryOnTextChanged = clearHistoryOnTextChanged;
-		}
+		_clearHistoryOnTextChanged = true;
 	}
 
 	internal void Redo()
 	{
-		_pendingHistoryRecord = null;
 		if (_historyIndex == _history.Count - 1 || HasPointerCapture)
 		{
-			// With nothing to redo, a typing run goes on.
 			return;
 		}
 
-		// Ending an open typing run first commits it, which deletes the "future" this would redo.
 		TrySetCurrentlyTyping(false);
-		if (_historyIndex == _history.Count - 1)
-		{
-			return;
-		}
 
 		_historyIndex++;
 		var currentAction = _history[_historyIndex];
 
-		var clearHistoryOnTextChanged = _clearHistoryOnTextChanged;
 		_clearHistoryOnTextChanged = false;
-		try
+		switch (currentAction.Action)
 		{
-			switch (currentAction.Action)
-			{
-				case ReplaceAction r:
-					_pendingSelection = (r.caretIndexAfterReplacement, 0); // we always have an empty selection here.
-					ProcessTextInput(r.NewText, limitToMaxLength: false);
-					break;
-				case DeleteAction d:
-					_pendingSelection = (Math.Min(d.UndoSelectionStart, d.UndoSelectionStart + d.UndoSelectionLength), 0);
-					ProcessTextInput(d.NewText, limitToMaxLength: false);
-					break;
-				case SentinelAction:
-					break;
-				default:
-					global::System.Diagnostics.CI.Assert(false, "TextBoxActions are not exhaustively switch-matched.");
-					break;
-			}
+			case ReplaceAction r:
+				_pendingSelection = (r.caretIndexAfterReplacement, 0); // we always have an empty selection here.
+				ProcessTextInput(r.NewText);
+				break;
+			case DeleteAction d:
+				_pendingSelection = (Math.Min(d.UndoSelectionStart, d.UndoSelectionStart + d.UndoSelectionLength), 0);
+				ProcessTextInput(d.NewText);
+				break;
+			case SentinelAction:
+				break;
+			default:
+				global::System.Diagnostics.CI.Assert(false, "TextBoxActions are not exhaustively switch-matched.");
+				break;
 		}
-		finally
-		{
-			_clearHistoryOnTextChanged = clearHistoryOnTextChanged;
-		}
+		_clearHistoryOnTextChanged = true;
 	}
 
 	internal bool IsDelegatingFocusToTemplateChild()

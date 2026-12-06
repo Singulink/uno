@@ -14,22 +14,9 @@ internal sealed partial class TextBoxCore : IImeSessionHost
 	// (e.g., Android's InputConnection). In this mode, key events arrive independently
 	// from composition events and should NOT be swallowed by the IsComposing check.
 	private bool _compositionAppliedByPlatform;
-	// A platform applying the composition itself syncs its text right after reporting it (Android's EndBatchEdit, the
-	// browser's input event): TextCompositionChanged waits for that sync, so handlers see the text its range refers to.
-	private bool _compositionChangedPending;
-	// The range the last TextCompositionChanged of the composition reported, if any.
-	private (int StartIndex, int Length)? _lastCompositionChangedRange;
 	private int _compositionStartIndex;
 	private int _compositionLength;
 	private int _compositionResolvedLength;
-	// The selection that the composition's first applied text replaces. Until some composition text is applied, the composition
-	// has no text of its own (_compositionLength is 0), and an empty replacement leaves the selection alone.
-	private int _compositionSelectionLength;
-	private bool _compositionApplied;
-	// A platform that applies the text itself reports each update before syncing its text, which can still be refused: the range
-	// to go back to then, and whether the last update was refused.
-	private (int startIndex, int length, int resolvedLength) _compositionRangeBeforePlatformSync;
-	private bool _wasPlatformSyncRefused;
 
 	internal bool ShouldSwallowKeyDuringComposition => _isComposing && !_compositionAppliedByPlatform;
 
@@ -65,8 +52,6 @@ internal sealed partial class TextBoxCore : IImeSessionHost
 
 	string IImeSessionHost.Text => Text;
 
-	int IImeSessionHost.TextLength => Text.Length;
-
 	bool IImeSessionHost.AcceptsReturn => AcceptsReturn;
 
 	bool IImeSessionHost.IsSpellCheckEnabled => IsSpellCheckEnabled;
@@ -79,10 +64,10 @@ internal sealed partial class TextBoxCore : IImeSessionHost
 
 	CharacterCasing IImeSessionHost.CharacterCasing => CharacterCasing;
 
-	bool IImeSessionHost.UpdateTextFromNative(string text, int selectionStart, int selectionLength)
+	void IImeSessionHost.UpdateTextFromNative(string text, int selectionStart, int selectionLength)
 	{
-		var isTextEcho = IsNativeEchoOfCurrentText(text);
-		if (isTextEcho && IsNativeEchoOfCurrentSelection(selectionStart, selectionLength))
+		if (IsNativeEchoOfCurrentSelection(selectionStart, selectionLength)
+			&& IsNativeEchoOfCurrentText(text))
 		{
 			// ProcessTextInput is skipped, so clear what its finally would have.
 			if (!_isInputModifyingText)
@@ -90,52 +75,13 @@ internal sealed partial class TextBoxCore : IImeSessionHost
 				_platformTextApplyInProgress = false;
 			}
 
-			OnPlatformTextSynced(refused: false);
-			return true;
-		}
-
-		var textBefore = Text;
-		var (selectionStartBefore, selectionLengthBefore) = (SelectionStart, SelectionLength);
-		// Pending so the text change itself lands the caret here instead of passing through 0.
-		SetPendingSelection(selectionStart, selectionLength);
-		_textInputRefused = false;
-		ProcessTextInput(text, out var applied);
-		var refused = !isTextEcho && Text == textBefore;
-
-		// The native caret belongs to the native text: a refused edit leaves the caret where the edit started, which the
-		// platform takes back with the text. An edit refused without changing the text keeps the TextBox's own selection.
-		if (refused)
-		{
-			_pendingSelection = null;
-			Select(selectionStartBefore, selectionLengthBefore);
-		}
-		else if (applied)
-		{
-			Select(selectionStart, selectionLength);
-		}
-		else
-		{
-			_pendingSelection = null;
-		}
-
-		OnPlatformTextSynced(refused);
-		return !(refused && _textInputRefused);
-	}
-
-	// The platform's text sync has landed: raises the TextCompositionChanged it was holding, unless the TextBox refused
-	// that text, which isn't in Text then.
-	private void OnPlatformTextSynced(bool refused)
-	{
-		if (!_compositionChangedPending)
-		{
 			return;
 		}
 
-		_compositionChangedPending = false;
-		if (_isComposing && !refused)
-		{
-			RaiseTextCompositionChanged();
-		}
+		// Pending so the text change itself lands the caret here instead of passing through 0.
+		SetPendingSelection(selectionStart, selectionLength);
+		ProcessTextInput(text);
+		Select(selectionStart, selectionLength);
 	}
 
 	void IImeSessionHost.SelectFromNative(int selectionStart, int selectionLength)
@@ -219,11 +165,16 @@ internal sealed partial class TextBoxCore : IImeSessionHost
 		// _isComposing still true from a stale CompositionStarted). Without this, all
 		// subsequent key events would be swallowed at the IsComposing check in OnKeyDown.
 		_compositionAppliedByPlatform = false;
-		_compositionChangedPending = false;
 		if (_isComposing)
 		{
-			var (startIndex, length) = ResetComposition();
-			RaiseTextCompositionEnded(startIndex, length);
+			var startIndex = _compositionStartIndex;
+			var length = _compositionLength;
+			_isComposing = false;
+			_compositionLength = 0;
+			_compositionStartIndex = 0;
+			_compositionResolvedLength = 0;
+
+			_host.RaiseTextCompositionEnded(new TextCompositionEndedEventArgs(startIndex, length));
 			InvalidateTextBoxRender();
 		}
 	}
@@ -238,17 +189,13 @@ internal sealed partial class TextBoxCore : IImeSessionHost
 		_isComposing = true;
 		_compositionAppliedByPlatform = false;
 		_platformTextApplyInProgress = false;
-		_compositionChangedPending = false;
-		_lastCompositionChangedRange = null;
 		_compositionStartIndex = SelectionStart;
-		// The first ReplaceCompositionText replaces the selected range, matching normal typing behavior.
-		_compositionSelectionLength = SelectionLength;
-		_compositionLength = 0;
+		// Initialize from SelectionLength so the first ReplaceCompositionText
+		// replaces the selected range, matching normal typing behavior.
+		_compositionLength = SelectionLength;
 		_compositionResolvedLength = 0;
-		_compositionApplied = false;
-		_wasPlatformSyncRefused = false;
 
-		_host.RaiseTextCompositionStarted(new TextCompositionStartedEventArgs(_compositionStartIndex, _compositionSelectionLength));
+		_host.RaiseTextCompositionStarted(new TextCompositionStartedEventArgs(_compositionStartIndex, _compositionLength));
 	}
 
 	void IImeSessionHost.OnImeCompositionUpdated(string compositionText, int cursorPosition, int resolvedLength, bool textAlreadyApplied, int compositionStart)
@@ -267,28 +214,21 @@ internal sealed partial class TextBoxCore : IImeSessionHost
 			// Mark the session so key events aren't swallowed by the IsComposing check
 			// (Android key events are independent of composition events).
 			_compositionAppliedByPlatform = true;
-			OnPlatformCompositionUpdate();
 			if (compositionStart >= 0)
 			{
 				// An IME re-composing an existing word starts the composition before the caret.
 				_compositionStartIndex = compositionStart;
 			}
 		}
-		else if (!ReplaceCompositionText(compositionText, cursorPosition))
+		else
 		{
-			// Keep the range on the text that is really there, so clearing or cancelling the composition can't delete a neighbor.
-			return;
+			ReplaceCompositionText(compositionText, cursorPosition);
 		}
 
 		_compositionLength = compositionText.Length;
 		_compositionResolvedLength = resolvedLength;
 
-		// Text the platform applied is synced after this call (see OnPlatformTextSynced).
-		_compositionChangedPending = textAlreadyApplied;
-		if (!textAlreadyApplied)
-		{
-			RaiseTextCompositionChanged();
-		}
+		_host.RaiseTextCompositionChanged(new TextCompositionChangedEventArgs(_compositionStartIndex, _compositionLength));
 		InvalidateTextBoxRender();
 	}
 
@@ -308,7 +248,6 @@ internal sealed partial class TextBoxCore : IImeSessionHost
 		{
 			_platformTextApplyInProgress = true;
 			_compositionAppliedByPlatform = true;
-			OnPlatformCompositionUpdate();
 		}
 		else
 		{
@@ -316,25 +255,14 @@ internal sealed partial class TextBoxCore : IImeSessionHost
 			var combinedCursorPosition = cursorPosition >= 0
 				? committedText.Length + Math.Min(cursorPosition, compositionText.Length)
 				: -1;
-			if (!ReplaceCompositionText(combinedText, combinedCursorPosition))
-			{
-				// The committed part goes in on its own when it fits; the composition that follows it is dropped.
-				if (committedText.Length == 0 || !ReplaceCompositionText(committedText))
-				{
-					// Nothing was applied: the range keeps covering the text that is really there.
-					return;
-				}
-
-				compositionText = string.Empty;
-			}
+			ReplaceCompositionText(combinedText, combinedCursorPosition);
 		}
 
 		_compositionStartIndex = Math.Min(_compositionStartIndex + committedText.Length, Text.Length);
 		_compositionLength = Math.Min(compositionText.Length, Text.Length - _compositionStartIndex);
 		_compositionResolvedLength = Math.Clamp(resolvedLength, 0, _compositionLength);
 
-		_compositionChangedPending = false;
-		RaiseTextCompositionChanged();
+		_host.RaiseTextCompositionChanged(new TextCompositionChangedEventArgs(_compositionStartIndex, _compositionLength));
 		InvalidateTextBoxRender();
 	}
 
@@ -346,18 +274,19 @@ internal sealed partial class TextBoxCore : IImeSessionHost
 		}
 
 		TrySetCurrentlyTyping(true);
-		var startIndex = _compositionStartIndex;
-		var committedLength = committedText.Length;
-		if (textAlreadyApplied ? _wasPlatformSyncRefused : !ReplaceCompositionText(committedText))
+		if (!textAlreadyApplied)
 		{
-			// A refused commit leaves the composition text that was already there, so report that range.
-			startIndex = Math.Min(startIndex, Text.Length);
-			committedLength = Math.Min(_compositionLength, Text.Length - startIndex);
+			ReplaceCompositionText(committedText);
 		}
 
-		ResetComposition();
+		var startIndex = _compositionStartIndex;
+		var committedLength = committedText.Length;
+		_isComposing = false;
+		_compositionAppliedByPlatform = false;
+		_compositionLength = 0;
+		_compositionStartIndex = 0;
+		_compositionResolvedLength = 0;
 
-		// The committed text's own range, not clamped: Skia Android raises this before syncing that text.
 		_host.RaiseTextCompositionEnded(new TextCompositionEndedEventArgs(startIndex, committedLength));
 		InvalidateTextBoxRender();
 	}
@@ -368,7 +297,6 @@ internal sealed partial class TextBoxCore : IImeSessionHost
 		{
 			_compositionAppliedByPlatform = false;
 			_platformTextApplyInProgress = false;
-			_compositionChangedPending = false;
 			return;
 		}
 
@@ -378,10 +306,14 @@ internal sealed partial class TextBoxCore : IImeSessionHost
 			ReplaceCompositionText(string.Empty);
 		}
 
-		ResetComposition();
+		_isComposing = false;
+		_compositionAppliedByPlatform = false;
 		_platformTextApplyInProgress = false;
+		_compositionLength = 0;
+		_compositionStartIndex = 0;
+		_compositionResolvedLength = 0;
 
-		RaiseTextCompositionEnded(startIndex, 0);
+		_host.RaiseTextCompositionEnded(new TextCompositionEndedEventArgs(startIndex, 0));
 		InvalidateTextBoxRender();
 	}
 
@@ -390,109 +322,35 @@ internal sealed partial class TextBoxCore : IImeSessionHost
 		if (!_isComposing)
 		{
 			_compositionAppliedByPlatform = false;
-			_compositionChangedPending = false;
 			return;
 		}
 
 		// Composition ended without explicit commit — keep text as-is (matches WinUI behavior).
 		// The composition text was already inserted via ProcessTextInput during OnImeCompositionUpdated.
-		var (startIndex, length) = ResetComposition();
-		RaiseTextCompositionEnded(startIndex, length);
-		InvalidateTextBoxRender();
-	}
-
-	// Clears the composition state and returns the range it covered.
-	private (int StartIndex, int Length) ResetComposition()
-	{
-		var range = (_compositionStartIndex, _compositionLength);
+		var startIndex = _compositionStartIndex;
+		var length = _compositionLength;
 		_isComposing = false;
 		_compositionAppliedByPlatform = false;
-		_compositionChangedPending = false;
-		_lastCompositionChangedRange = null;
 		_compositionLength = 0;
 		_compositionStartIndex = 0;
 		_compositionResolvedLength = 0;
-		return range;
-	}
 
-	// The composition's range can outlast its text (a coercion or a deletion during the composition), so handlers get
-	// the part of it that is in the text.
-	private (int StartIndex, int Length) ClampToText(int startIndex, int length)
-	{
-		var textLength = Text.Length;
-		var start = Math.Clamp(startIndex, 0, textLength);
-		return (start, Math.Clamp(length, 0, textLength - start));
-	}
-
-	private void RaiseTextCompositionChanged()
-	{
-		var (start, length) = ClampToText(_compositionStartIndex, _compositionLength);
-		_lastCompositionChangedRange = (start, length);
-		_host.RaiseTextCompositionChanged(new TextCompositionChangedEventArgs(start, length));
-	}
-
-	private void RaiseTextCompositionEnded(int startIndex, int length)
-	{
-		var (start, clampedLength) = ClampToText(startIndex, length);
-		_host.RaiseTextCompositionEnded(new TextCompositionEndedEventArgs(start, clampedLength));
+		_host.RaiseTextCompositionEnded(new TextCompositionEndedEventArgs(startIndex, length));
+		InvalidateTextBoxRender();
 	}
 
 	void IImeSessionHost.OnCandidateWindowBoundsChanged(Rect bounds)
 	{
 	}
 
-	// Runs before the update changes the range.
-	private void OnPlatformCompositionUpdate()
+	private void ReplaceCompositionText(string newText, int cursorPosition = -1)
 	{
-		_compositionRangeBeforePlatformSync = (_compositionStartIndex, _compositionLength, _compositionResolvedLength);
-		_wasPlatformSyncRefused = false;
-		_compositionApplied = true;
-	}
-
-	/// <summary>
-	/// The text the platform synced after reporting a composition update was refused, so no text change ends the platform's text
-	/// apply, and the range goes back to the text that is really there.
-	/// </summary>
-	private void OnPlatformSyncRefused()
-	{
-		_platformTextApplyInProgress = false;
-		if (!_isComposing)
-		{
-			return;
-		}
-
-		(_compositionStartIndex, _compositionLength, _compositionResolvedLength) = _compositionRangeBeforePlatformSync;
-		_wasPlatformSyncRefused = true;
-
-		// The refused update's range is never raised (OnPlatformTextSynced). The range that is really there is, unless it is
-		// the one handlers last got.
-		_compositionChangedPending = false;
-		if (_lastCompositionChangedRange != ClampToText(_compositionStartIndex, _compositionLength))
-		{
-			RaiseTextCompositionChanged();
-		}
-		InvalidateTextBoxRender();
-	}
-
-	/// <summary>
-	/// Replaces the composition range with <paramref name="newText"/>, through the user-input path.
-	/// </summary>
-	/// <returns>Whether the replacement was applied: MaxLength or a BeforeTextChanging handler can refuse it, and an empty
-	/// replacement before any composition text was applied leaves the selection it would replace.</returns>
-	private bool ReplaceCompositionText(string newText, int cursorPosition = -1)
-	{
-		if (!_compositionApplied && newText.Length == 0)
-		{
-			return false;
-		}
-
 		var text = Text;
 		// Clamp indices to text bounds in case the platform modified the text
 		// out-of-band (e.g., Android IME autocorrect during a composition session)
 		// leaving _compositionStartIndex/_compositionLength stale.
 		var startIndex = Math.Min(_compositionStartIndex, text.Length);
-		var length = _compositionApplied ? _compositionLength : _compositionSelectionLength;
-		var endIndex = Math.Min(_compositionStartIndex + length, text.Length);
+		var endIndex = Math.Min(_compositionStartIndex + _compositionLength, text.Length);
 		var replaced = text[..startIndex] + newText + text[endIndex..];
 
 		// Place the caret at the IME-reported cursor position within the composition,
@@ -502,10 +360,18 @@ internal sealed partial class TextBoxCore : IImeSessionHost
 			? Math.Min(cursorPosition, newText.Length)
 			: newText.Length;
 
-		_pendingSelection = (startIndex + caretOffset, 0);
-		var applied = ProcessTextInputKeepingHistory(replaced);
-		_compositionApplied |= applied;
-		return applied;
+		_suppressCurrentlyTyping = true;
+		_clearHistoryOnTextChanged = false;
+		try
+		{
+			_pendingSelection = (startIndex + caretOffset, 0);
+			ProcessTextInput(replaced);
+		}
+		finally
+		{
+			_clearHistoryOnTextChanged = true;
+			_suppressCurrentlyTyping = false;
+		}
 	}
 
 	/// <summary>
@@ -523,8 +389,7 @@ internal sealed partial class TextBoxCore : IImeSessionHost
 		if (_platformTextApplyInProgress)
 		{
 			// The platform already applied the text (e.g., Android EndBatchEdit), so don't cancel the composition.
-			// While its text is processed, edits by TextChanging handlers belong to it too: ProcessTextInput clears the flag. The
-			// platform ends the composition afterwards if such an edit cut the text before its start (MustReturnTextToNative).
+			// While its text is processed, edits by TextChanging handlers belong to it too: ProcessTextInput clears the flag.
 			if (!_isInputModifyingText)
 			{
 				_platformTextApplyInProgress = false;
@@ -532,12 +397,18 @@ internal sealed partial class TextBoxCore : IImeSessionHost
 			return;
 		}
 
-		var (startIndex, length) = ResetComposition();
+		var startIndex = _compositionStartIndex;
+		var length = _compositionLength;
+		_isComposing = false;
+		_compositionAppliedByPlatform = false;
+		_compositionLength = 0;
+		_compositionStartIndex = 0;
+		_compositionResolvedLength = 0;
 
 		// End and restart the session so that further IME input still works
 		// while the active host reference stays in sync.
 		ImeSessionCoordinator.RestartSession(this);
-		RaiseTextCompositionEnded(startIndex, length);
+		_host.RaiseTextCompositionEnded(new TextCompositionEndedEventArgs(startIndex, length));
 		InvalidateTextBoxRender();
 	}
 

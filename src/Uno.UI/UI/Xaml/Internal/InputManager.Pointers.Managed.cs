@@ -721,7 +721,7 @@ internal partial class InputManager
 			// Finally raise the event, either on the OriginalSource or on the capture owners if any
 			result += RaiseUsingCaptures(Move, originalSource, routedArgs, setCursor: true);
 
-			AfterMoveForManipulations(routedArgs);
+			AfterMoveForManipulations(args);
 
 			args.DispatchResult = result;
 		}

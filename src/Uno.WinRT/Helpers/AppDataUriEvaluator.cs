@@ -1,7 +1,6 @@
 ﻿using System;
 using System.Globalization;
 using System.IO;
-using System.Linq;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
@@ -14,7 +13,7 @@ namespace Uno.Helpers
 	/// <summary>
 	/// Logic is based on https://docs.microsoft.com/en-us/windows/uwp/app-resources/uri-schemes#ms-appdata.
 	/// </summary>
-	internal static partial class AppDataUriEvaluator
+	internal static class AppDataUriEvaluator
 	{
 		private const string AppdataSchema = "ms-appdata";
 		private const string LocalFolderRoute = "local";
@@ -126,114 +125,6 @@ namespace Uno.Helpers
 			}
 		}
 
-		/// <summary>
-		/// Opens a uri like <see cref="ToStream"/>, except that an http or https response is read as it arrives rather than
-		/// buffered whole first, and an unsuccessful one throws. In the browser, an ms-appx uri is read over http from the app's
-		/// package folder; it isn't checked against the package's asset list, so a caller checks that first.
-		/// </summary>
-		public static async Task<Stream> OpenReadAsync(Uri uri, CancellationToken ct)
-		{
-			if (uri.Scheme.Equals("ms-appx", StringComparison.OrdinalIgnoreCase))
-			{
-				ToPackageAssetHttpUri(ref uri);
-			}
-
-			if (!uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase) && !uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
-			{
-				return await ToStream(uri, ct);
-			}
-
-			_httpClient ??= new HttpClient();
-			var request = new HttpRequestMessage(HttpMethod.Get, uri);
-			// In the browser, the body is otherwise copied whole into one managed array before the first read.
-			request.Options.Set(new HttpRequestOptionsKey<bool>("WebAssemblyEnableStreamingResponse"), true);
-			var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-			if (!response.IsSuccessStatusCode)
-			{
-				response.Dispose();
-				throw new HttpRequestException($"{uri} answered {(int)response.StatusCode} {response.ReasonPhrase}.", null, response.StatusCode);
-			}
-
-			try
-			{
-				return new ResponseStream(response, await response.Content.ReadAsStreamAsync(ct));
-			}
-			catch
-			{
-				response.Dispose();
-				throw;
-			}
-		}
-
-		// Where the platform serves its package's files over http (the browser), the uri of that file.
-		static partial void ToPackageAssetHttpUri(ref Uri uri);
-
-#nullable enable
-		/// <summary>
-		/// The http uri of the packaged file an ms-appx uri names: its path, still escaped, under <paramref name="packageRoot"/>.
-		/// Null, so the caller keeps the ms-appx uri, for an empty path, a "." or ".." segment (escaped or not), an escaped
-		/// separator, or a result outside the package folder or on another origin.
-		/// </summary>
-		internal static Uri? MapPackageAsset(Uri uri, Uri packageRoot)
-		{
-			// Uri resolves dot segments as it parses, so they are looked for in the uri as written.
-			var written = uri.OriginalString.Split('?', '#')[0];
-			var path = uri.AbsolutePath.TrimStart('/');
-			if (path.Length == 0
-				|| written.Split('/', '\\').Select(Uri.UnescapeDataString).Any(segment => segment is "." or "..")
-				|| path.Split('/').Select(Uri.UnescapeDataString).Any(segment => segment is "" or "." or ".." || segment.IndexOfAny(['/', '\\']) >= 0))
-			{
-				return null;
-			}
-
-			var mapped = new Uri(packageRoot, path);
-			return mapped.Scheme == packageRoot.Scheme
-				&& mapped.Authority == packageRoot.Authority
-				&& mapped.AbsolutePath.StartsWith(packageRoot.AbsolutePath, StringComparison.Ordinal)
-				? mapped
-				: null;
-		}
-#nullable restore
-
-		// Disposes the response with its content stream. Its length is the response's, when the response gives one.
-		private sealed class ResponseStream(HttpResponseMessage response, Stream content) : Stream
-		{
-			public override bool CanRead => true;
-			public override bool CanSeek => false;
-			public override bool CanWrite => false;
-			public override long Length => response.Content.Headers.ContentLength ?? throw new NotSupportedException();
-			public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
-
-			public override int Read(byte[] buffer, int offset, int count) => content.Read(buffer, offset, count);
-
-			public override int Read(Span<byte> buffer) => content.Read(buffer);
-
-			public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct) => content.ReadAsync(buffer, offset, count, ct);
-
-			public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default) => content.ReadAsync(buffer, ct);
-
-			public override void Flush()
-			{
-			}
-
-			public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-
-			public override void SetLength(long value) => throw new NotSupportedException();
-
-			public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-
-			protected override void Dispose(bool disposing)
-			{
-				if (disposing)
-				{
-					content.Dispose();
-					response.Dispose();
-				}
-
-				base.Dispose(disposing);
-			}
-		}
-
 		private static async Task<Stream> OpenStreamFromUriAsync(Uri uri, CancellationToken ct)
 		{
 			if (uri.IsFile)
@@ -241,70 +132,9 @@ namespace Uno.Helpers
 				return File.OpenRead(uri.LocalPath);
 			}
 
-			return (await DownloadAsync(uri, ct)).Content;
-		}
-
-		/// <summary>
-		/// Downloads an http or https uri, and tells for how long its content may be reused for it without asking the server
-		/// again (<see cref="Timeout.InfiniteTimeSpan"/> when its headers give no limit), or null when not at all: only a
-		/// successful response that was not redirected, without Cache-Control no-store or no-cache, or Pragma: no-cache
-		/// without Cache-Control, is reused, for its max-age, or else its Expires date less its Date, less its Age. Other
-		/// freshness rules are not checked.
-		/// </summary>
-		/// <remarks>
-		/// A redirect is seen through RequestMessage.RequestUri, which the browser HttpClient on WebAssembly does not update.
-		/// </remarks>
-		public static async Task<(Stream Content, TimeSpan? ReusableFor)> DownloadAsync(Uri uri, CancellationToken ct)
-		{
 			_httpClient ??= new HttpClient();
 			var response = await _httpClient.GetAsync(uri, HttpCompletionOption.ResponseContentRead, ct);
-
-			var reusableFor = response.IsSuccessStatusCode && response.RequestMessage?.RequestUri == uri
-				? GetFreshness(response)
-				: null;
-
-			return (await response.Content.ReadAsStreamAsync(), reusableFor);
-		}
-
-		private static TimeSpan? GetFreshness(HttpResponseMessage response)
-		{
-			var headers = response.Headers;
-
-			// The time the response already spent in caches counts against its lifetime.
-			var age = headers.Age ?? TimeSpan.Zero;
-			if (headers.CacheControl is { } cacheControl)
-			{
-				if (cacheControl.NoStore || cacheControl.NoCache)
-				{
-					return null;
-				}
-
-				// A max-age overrides Expires.
-				if (cacheControl.MaxAge is { } maxAge)
-				{
-					return Positive(maxAge - age);
-				}
-			}
-			else if (headers.NonValidated.Contains("Cache-Control"))
-			{
-				// One that doesn't parse may say no-store.
-				return null;
-			}
-			else if (headers.Pragma.Any(static pragma => string.Equals(pragma.Name, "no-cache", StringComparison.OrdinalIgnoreCase)))
-			{
-				return null;
-			}
-
-			var contentHeaders = response.Content.Headers;
-			if (!contentHeaders.NonValidated.Contains("Expires"))
-			{
-				return Timeout.InfiniteTimeSpan;
-			}
-
-			// An Expires that doesn't parse, such as the common "0", means already expired (RFC 9111, section 5.3).
-			return contentHeaders.Expires is { } expires ? Positive(expires - (headers.Date ?? DateTimeOffset.UtcNow) - age) : null;
-
-			static TimeSpan? Positive(TimeSpan lifetime) => lifetime > TimeSpan.Zero ? lifetime : null;
+			return await response.Content.ReadAsStreamAsync();
 		}
 	}
 }

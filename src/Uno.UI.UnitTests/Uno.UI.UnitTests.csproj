@@ -108,7 +108,6 @@
 		<Compile Include="..\Uno.UI.RemoteControl.VS\AbsolutePathComparer.cs">
 		  <Link>Helpers\AbsolutePathComparer.cs</Link>
 		</Compile>
-		<Compile Include="..\Uno.UI.RuntimeTests\Helpers\DefaultClockHelper.cs" Link="Extensions\DefaultClockHelper.cs" />
 		<Compile Include="..\Uno.UI.RuntimeTests\Helpers\SizeAssertion.cs" Link="Extensions\SizeAssertion.cs" />
 		<Compile Include="..\Uno.UI.RuntimeTests\Microsoft\UI\Xaml\Controls\Given_ListViewBase_Items.cs" Link="Windows_UI_XAML_Controls\ListViewBaseTests\Given_ListViewBase_Items.cs" />
 		<Compile Include="..\Uno.UI.RuntimeTests\Microsoft\UI\Xaml\Controls\GroupingObservableCollection.cs" Link="Windows_UI_XAML_Controls\ListViewBaseTests\GroupingObservableCollection.cs" />
@@ -136,10 +135,6 @@
 		<!-- Pure logic split out of the iOS photo picker, which needs a photo library. -->
 		<Compile Include="..\Uno.WinRT\Storage\Pickers\Internal\PhotoPickerRepresentation.iOS.cs" Link="Windows_Storage\PhotoPickerRepresentation.iOS.cs" />
 		<Compile Include="..\Uno.WinRT\Storage\Pickers\Internal\PhotoPickerType.iOS.cs" Link="Windows_Storage\PhotoPickerType.iOS.cs" />
-		<!-- Pure parsing split out of the WebAssembly WebView2 provider, so it's testable without a browser (same reason as above). -->
-		<Compile Include="..\Uno.UI.Runtime.WebAssembly.Browser\UI\Xaml\Controls\WebView\WebViewFramePermissions.cs">
-			<Link>Windows_UI_XAML_Controls\WebView2Tests\WebViewFramePermissions.cs</Link>
-		</Compile>
 	</ItemGroup>
 	<ItemGroup>
 		<!--

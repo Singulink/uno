@@ -501,24 +501,20 @@ namespace Microsoft.UI.Xaml
 		[GeneratedDependencyProperty(DefaultValue = null, ChangedCallback = true)]
 		public static DependencyProperty ProjectionProperty { get; } = CreateProjectionProperty();
 
-		private IDisposable _projectionChangedRegistration;
-
 		private void OnProjectionChanged(Media.Projection oldValue, Media.Projection newValue)
 		{
 			if (oldValue is not null)
 			{
+				oldValue.Changed -= OnProjectionPropertyChanged;
 				oldValue.Owner = null;
 			}
 
-			_projectionChangedRegistration?.Dispose();
-			_projectionChangedRegistration = null;
 			_projection = newValue;
 
 			if (newValue is not null)
 			{
 				newValue.Owner = this;
-				// Weak registration: a projection shared through a Style must not root discarded elements.
-				_projectionChangedRegistration = newValue.RegisterChanged(OnProjectionPropertyChanged);
+				newValue.Changed += OnProjectionPropertyChanged;
 			}
 
 			// Update the visual transform
@@ -1325,27 +1321,6 @@ namespace Microsoft.UI.Xaml
 			double scaleFactor = GetScaleFactorForLayoutRounding();
 
 			return LayoutRound(value, scaleFactor);
-#else
-			return value;
-#endif
-		}
-
-		// Does a layout round, except only rounds down.
-		internal double LayoutRoundFloor(double value)
-		{
-#if __SKIA__
-			if (!double.IsFinite(value))
-			{
-				return value;
-			}
-
-			// Uno: sizes are stored as floats, so a size on the pixel grid can come back a hair under it
-			// (e.g. (float)(7 / 1.25) * 1.25 < 7), which must not cost a whole pixel.
-			const double tolerance = 0.01;
-
-			double scaleFactor = GetScaleFactorForLayoutRounding();
-
-			return Math.Floor(value * scaleFactor + tolerance) / scaleFactor;
 #else
 			return value;
 #endif

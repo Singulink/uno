@@ -28,16 +28,16 @@ partial class ApplicationData
 	partial void InitializePartial() => WinRTFeatureConfiguration.ApplicationData.IsApplicationDataInitialized = true;
 
 	private string GetLocalCacheFolder() =>
-		Path.Combine(GetLocalCacheFolderRootPath(), LocalCacheFolderName);
+		EnsurePath(Path.Combine(GetLocalCacheFolderRootPath(), LocalCacheFolderName));
 
 	private string GetTemporaryFolder() =>
-		Path.Combine(GetTemporaryFolderRootPath(), TemporaryFolderName);
+		EnsurePath(Path.Combine(GetTemporaryFolderRootPath(), TemporaryFolderName));
 
 	private string GetLocalFolder() =>
-		Path.Combine(GetApplicationDataFolderRootPath(), LocalFolderName);
+		EnsurePath(Path.Combine(GetApplicationDataFolderRootPath(), LocalFolderName));
 
 	private string GetRoamingFolder() =>
-		Path.Combine(GetApplicationDataFolderRootPath(), RoamingFolderName);
+		EnsurePath(Path.Combine(GetApplicationDataFolderRootPath(), RoamingFolderName));
 
 	internal string GetSettingsFolderPath() =>
 		EnsurePath(Path.Combine(GetApplicationDataFolderRootPath(), SettingsFolderName));

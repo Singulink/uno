@@ -11,11 +11,7 @@ namespace Windows.Globalization
 	public partial class Calendar
 	{
 		#region Static id parsing helpers
-		internal static _Calendar GetCalendar(string calendar)
-			=> FindCalendar(calendar) ?? throw new ArgumentException($"Unknown calendar {calendar}.", nameof(calendar));
-
-		// Null for an unknown identifier, and for the lunar ones this doesn't map (all but Chinese).
-		internal static _Calendar? FindCalendar(string calendar)
+		private static _Calendar GetCalendar(string calendar)
 		{
 			return calendar switch
 			{
@@ -36,11 +32,11 @@ namespace Windows.Globalization
 				// case CalendarIdentifiers.TaiwanLunarValue: return new global::System.Globalization.TaiwanLunarCalendar();
 				// case CalendarIdentifiers.KoreanLunarValue: return new global::System.Globalization.KoreanLunarCalendar();
 				// case CalendarIdentifiers.JapaneseLunarValue: return new global::System.Globalization.JapaneseLunarCalendar();
-				_ => null,
+				_ => throw new ArgumentException(nameof(calendar), $"Unknown calendar {calendar}."),
 			};
 		}
 
-		internal static string GetCalendarSystem(_Calendar calendar)
+		private static string GetCalendarSystem(_Calendar calendar)
 		{
 			return calendar switch
 			{
@@ -60,18 +56,15 @@ namespace Windows.Globalization
 				global::System.Globalization.JapaneseLunisolarCalendar _ => CalendarIdentifiers.JapaneseLunar,
 				// Missing support in System.Globalization for VietnameseLunar calendar.
 				// case CalendarIdentifiers.VietnameseLunar: return new global::System.Globalization.VietnameseLunarCalendar();
-				_ => throw new ArgumentException($"Unknown calendar {calendar}.", nameof(calendar)),
+				_ => throw new ArgumentException(nameof(calendar), $"Unknown calendar {calendar}."),
 			};
 		}
 
-		internal static string GetDefaultClock(CultureInfo culture)
-			=> DeviceClock.GetClock(culture) ?? GetCultureClock(culture);
-
 		// Like Windows, decide from the culture's time format ('h' is a 12-hour clock, 'H' a 24-hour one),
 		// not from its formatted output, whose AM/PM designator varies by culture ("p.m.", "오후", ...).
-		internal static string GetCultureClock(CultureInfo culture)
+		private static string GetDefaultClock()
 		{
-			var format = culture.DateTimeFormat;
+			var format = CultureInfo.CurrentCulture.DateTimeFormat;
 			var hourSpecifier = FindHourSpecifier(format.LongTimePattern) ?? FindHourSpecifier(format.ShortTimePattern);
 
 			return hourSpecifier == 'h' ? ClockIdentifiers.TwelveHour : ClockIdentifiers.TwentyFourHour;
@@ -106,91 +99,7 @@ namespace Windows.Globalization
 			return null;
 		}
 
-		// The calendar's language culture, formatting with the calendar system in use. As in WinRT, a language
-		// that has no names for that calendar defers to one that has (Hebrew months in Hebrew for en-US).
-		// DateTimeFormatter names its dates through it too.
-		internal static CultureInfo ResolveFormatCulture(CultureInfo languageCulture, _Calendar calendar)
-		{
-			if (languageCulture.Calendar.GetType() == calendar.GetType())
-			{
-				return languageCulture;
-			}
-
-			var culture = languageCulture;
-			var optionalCalendar = FindOptionalCalendar(culture, calendar.GetType());
-			if (optionalCalendar is null && GetCalendarCultureName(calendar) is { } name)
-			{
-				try
-				{
-					culture = new CultureInfo(name);
-					optionalCalendar = FindOptionalCalendar(culture, calendar.GetType());
-				}
-				catch (CultureNotFoundException)
-				{
-				}
-			}
-
-			if (optionalCalendar is null)
-			{
-				// Calendars on the Gregorian months (Julian, Thai, Korean, Taiwan) and those no culture formats with
-				// (lunisolar) use the language's Gregorian names, as WinRT does ("January 2567" for en-US), rather
-				// than its default calendar, which may not cover the date.
-				culture = languageCulture;
-				optionalCalendar = languageCulture.Calendar is global::System.Globalization.GregorianCalendar
-					? null
-					: FindOptionalCalendar(languageCulture, typeof(global::System.Globalization.GregorianCalendar));
-
-				if (optionalCalendar is null)
-				{
-					return languageCulture;
-				}
-			}
-
-			culture = (CultureInfo)culture.Clone();
-			culture.DateTimeFormat.Calendar = optionalCalendar;
-			return culture;
-		}
-
-		// As in WinRT, a language list names at least one language. Unlike WinRT, an empty language is accepted: it's
-		// the invariant culture, which ApplicationLanguages gives under invariant globalization.
-		internal static List<string> ToLanguageList(IEnumerable<string> languages)
-		{
-			var list = languages.ToList();
-			return list.Count > 0 ? list : throw new ArgumentException("The language list is empty.", nameof(languages));
-		}
-
-		private static bool HasGregorianMonths(_Calendar calendar)
-			=> calendar is global::System.Globalization.GregorianCalendar
-				or global::System.Globalization.JulianCalendar
-				or global::System.Globalization.JapaneseCalendar
-				or global::System.Globalization.KoreanCalendar
-				or global::System.Globalization.TaiwanCalendar
-				or global::System.Globalization.ThaiBuddhistCalendar;
-
-		private static _Calendar? FindOptionalCalendar(CultureInfo culture, Type calendarType)
-		{
-			foreach (var optionalCalendar in culture.OptionalCalendars)
-			{
-				if (optionalCalendar.GetType() == calendarType)
-				{
-					return optionalCalendar;
-				}
-			}
-
-			return null;
-		}
-
-		private static string? GetCalendarCultureName(_Calendar calendar)
-			=> calendar switch
-			{
-				global::System.Globalization.HebrewCalendar => "he-IL",
-				global::System.Globalization.JapaneseCalendar => "ja-JP",
-				global::System.Globalization.UmAlQuraCalendar or global::System.Globalization.HijriCalendar => "ar-SA",
-				global::System.Globalization.PersianCalendar => "fa-IR",
-				_ => null,
-			};
-
-		internal static string GetClock(string clock)
+		private static string GetClock(string clock)
 		{
 			switch (clock)
 			{
@@ -198,14 +107,13 @@ namespace Windows.Globalization
 				case ClockIdentifiers.TwentyFourHourValue:
 					return clock;
 
-				default: throw new ArgumentException($"Unknown clock {clock}.", nameof(clock));
+				default: throw new ArgumentException(nameof(clock));
 			}
 		}
 		#endregion
 
 		private IReadOnlyList<string> _languages;
-		private CultureInfo _resolvedCulture;
-		private CultureInfo _formatCulture;
+		private readonly CultureInfo _resolvedCulture;
 		private _Calendar _calendar;
 		private TimeZoneInfo _timeZone;
 		private string _clock;
@@ -218,36 +126,31 @@ namespace Windows.Globalization
 
 		private DateTime DateTime => ((DateTimeOffset)_time).DateTime;
 
-		// As in WinRT, names, the default calendar system and the default clock follow the calendar's languages;
-		// CurrentCulture follows the user's regional format.
 		public Calendar()
 		{
 			_languages = ApplicationLanguages.Languages;
-			_resolvedCulture = ApplicationLanguages.ResolveCulture(_languages);
-			_calendar = _resolvedCulture.Calendar;
-			_formatCulture = _resolvedCulture;
+			_resolvedCulture = CultureInfo.CurrentCulture;
+			_calendar = CultureInfo.CurrentCulture.Calendar;
 			_timeZone = TimeZoneInfo.Local;
-			_clock = GetDefaultClock(_resolvedCulture);
+			_clock = GetDefaultClock();
 			_time = DateTimeOffset.Now;
 		}
 
 		public Calendar(IEnumerable<string> languages)
 		{
-			_languages = ToLanguageList(languages);
-			_resolvedCulture = ApplicationLanguages.ResolveCulture(_languages);
-			_calendar = _resolvedCulture.Calendar;
-			_formatCulture = _resolvedCulture;
+			_languages = languages.ToList();
+			_calendar = CultureInfo.CurrentCulture.Calendar;
+			_resolvedCulture = CultureInfo.CurrentCulture;
 			_timeZone = TimeZoneInfo.Local;
-			_clock = GetDefaultClock(_resolvedCulture);
+			_clock = GetDefaultClock();
 			_time = DateTimeOffset.Now;
 		}
 
 		public Calendar(IEnumerable<string> languages, string calendar, string clock)
 		{
-			_languages = ToLanguageList(languages);
-			_resolvedCulture = ApplicationLanguages.ResolveCulture(_languages);
+			_languages = languages.ToList();
+			_resolvedCulture = CultureInfo.CurrentCulture;
 			_calendar = GetCalendar(calendar);
-			_formatCulture = ResolveFormatCulture(_resolvedCulture, _calendar);
 			_timeZone = TimeZoneInfo.Local;
 			_clock = GetClock(clock);
 			_time = DateTimeOffset.Now;
@@ -267,11 +170,10 @@ namespace Windows.Globalization
 			//_time = new DateTimeOffset(DateTime.UtcNow, _timeZone.BaseUtcOffset);
 		}
 
-		private Calendar(IReadOnlyList<string> languages, CultureInfo resolvedCulture, CultureInfo formatCulture, _Calendar calendar, TimeZoneInfo timeZone, string clock, DateTimeOffset time)
+		private Calendar(IReadOnlyList<string> languages, _Calendar calendar, TimeZoneInfo timeZone, string clock, DateTimeOffset time)
 		{
 			_languages = languages;
-			_resolvedCulture = resolvedCulture;
-			_formatCulture = formatCulture;
+			_resolvedCulture = CultureInfo.CurrentCulture;
 			_calendar = calendar;
 			_timeZone = timeZone;
 			_clock = clock;
@@ -281,8 +183,6 @@ namespace Windows.Globalization
 		public void CopyTo(Calendar other)
 		{
 			other._languages = _languages;
-			other._resolvedCulture = _resolvedCulture;
-			other._formatCulture = _formatCulture;
 			other._calendar = _calendar;
 			other._timeZone = _timeZone;
 			other._clock = _clock;
@@ -290,7 +190,7 @@ namespace Windows.Globalization
 		}
 
 		public Calendar Clone()
-			=> new Calendar(_languages, _resolvedCulture, _formatCulture, _calendar, _timeZone, _clock, _time);
+			=> new Calendar(_languages, _calendar, _timeZone, _clock, _time);
 
 		#region Read / Write settings (_languages, _calendar, _clock, _timeZone)
 		public string NumeralSystem
@@ -309,10 +209,7 @@ namespace Windows.Globalization
 			=> GetCalendarSystem(_calendar);
 
 		public void ChangeCalendarSystem(string value)
-		{
-			_calendar = GetCalendar(value);
-			_formatCulture = ResolveFormatCulture(_resolvedCulture, _calendar);
-		}
+			=> _calendar = GetCalendar(value);
 
 		public string GetClock()
 			=> _clock;
@@ -585,125 +482,71 @@ namespace Windows.Globalization
 		public string EraAsString(int idealLength)
 			=> throw new global::System.NotImplementedException("The member string Calendar.EraAsString(int idealLength) is not implemented in Uno.");
 
-		// Date parts come from the calendar in use and are named through _formatCulture. Time parts read the language,
-		// whose AM/PM designators WinRT keeps when another language names the calendar.
 		public string YearAsString()
-			=> Year.ToString(_formatCulture);
+			=> _time.Year.ToString(_resolvedCulture);
 
 		public string YearAsTruncatedString(int remainingDigits)
-			=> GetTruncatedYear(Year, remainingDigits, _formatCulture);
-
-		// The last digits, zero-padded to the length as WinRT does: 2567 gives "67" and year 6 "06" for 2,
-		// 2024 gives "002024" for 6.
-		internal static string GetTruncatedYear(int year, int digits, CultureInfo culture)
-		{
-			var text = year.ToString(new string('0', digits), culture);
-			return text.Length > digits ? text.Substring(text.Length - digits) : text;
-		}
+			=> _time.ToString("yy", _resolvedCulture);
 
 		public string YearAsPaddedString(int minDigits)
-			=> Year.ToString(new string('0', minDigits), _formatCulture);
+			=> _time.Year.ToString(new string('0', minDigits), _resolvedCulture);
 
 		internal string MonthAsFullString()
 			=> MonthAsString();
 
 		public string MonthAsString()
-			=> GetMonthName();
+			=> _time.ToString("MMM", _resolvedCulture);
 
 		public string MonthAsString(int idealLength)
-			=> GetMonthName();
+			=> _time.ToString("MMM", _resolvedCulture);
 
 		public string MonthAsSoloString()
-			=> GetMonthName();
+			=> _time.ToString("MMM", _resolvedCulture);
 		public string MonthAsSoloString(int idealLength)
-			=> GetMonthName();
-
-		private string GetMonthName()
-			=> GetMonthName(DateTime, _calendar, _formatCulture, abbreviated: true);
-
-		// The month of the date in the calendar in use, named through ResolveFormatCulture's culture. Formatting
-		// the date, rather than naming its month number, keeps the Hebrew leap months (Adar I, Adar II).
-		// A date's month: in a date, the form the language gives it there ("15 января" for ru-RU), which is what
-		// DateTimeFormatter's {month.full} and {month.abbreviated} give, otherwise on its own ("январь").
-		internal static string GetMonthName(DateTime date, _Calendar calendar, CultureInfo formatCulture, bool abbreviated, bool inDate = false)
-		{
-			var format = formatCulture.DateTimeFormat;
-			if (calendar is global::System.Globalization.JulianCalendar)
-			{
-				// Julian months are the Gregorian ones, by number.
-				var names = (abbreviated, inDate) switch
-				{
-					(false, false) => format.MonthNames,
-					(true, false) => format.AbbreviatedMonthNames,
-					(false, true) => format.MonthGenitiveNames,
-					(true, true) => format.AbbreviatedMonthGenitiveNames,
-				};
-
-				return names[calendar.GetMonth(date) - 1];
-			}
-
-			if (format.Calendar.GetType() != calendar.GetType() && !HasGregorianMonths(calendar))
-			{
-				// No culture here names this calendar's months (Chinese lunar), so the culture's Gregorian names
-				// would name another month. WinRT writes the month's number too ("13月").
-				return calendar.GetMonth(date).ToString(formatCulture);
-			}
-
-			if (inDate)
-			{
-				// .NET takes the in-date form when the format has a day, and the culture's calendar keeps its own
-				// months (Hebrew leap years).
-				var text = date.ToString(abbreviated ? "d'\u0001'MMM" : "d'\u0001'MMMM", formatCulture);
-				return text.Substring(text.IndexOf('\u0001') + 1);
-			}
-
-			return date.ToString(abbreviated ? "MMM" : "MMMM", formatCulture);
-		}
+			=> _time.ToString("MMM", _resolvedCulture);
 
 		public string MonthAsNumericString()
-			=> Month.ToString(_formatCulture);
+			=> _time.Month.ToString(_resolvedCulture);
 
 		public string MonthAsPaddedNumericString(int minDigits)
-			=> Month.ToString(new string('0', minDigits), _formatCulture);
+			=> _time.Month.ToString(new string('0', minDigits), _resolvedCulture);
 
 		public string DayAsString()
-			=> Day.ToString(_formatCulture);
+			=> Day.ToString(_resolvedCulture);
 
 		public string DayAsPaddedString(int minDigits)
-			=> Day.ToString(new string('0', minDigits), _formatCulture);
+			=> Day.ToString(new string('0', minDigits), _resolvedCulture);
 
 		public string DayOfWeekAsString()
-			=> _formatCulture.DateTimeFormat.GetDayName(_calendar.GetDayOfWeek(DateTime));
+			=> _resolvedCulture.DateTimeFormat.GetDayName(_calendar.GetDayOfWeek(DateTime));
 
 		internal string DayOfWeekAsFullString()
 			=> DayOfWeekAsString();
 
 		public string DayOfWeekAsString(int idealLength)
-			=> _formatCulture.DateTimeFormat.GetAbbreviatedDayName(_calendar.GetDayOfWeek(DateTime));
+			=> _resolvedCulture.DateTimeFormat.GetAbbreviatedDayName(_calendar.GetDayOfWeek(DateTime));
 
 		public string DayOfWeekAsSoloString()
-			=> _formatCulture.DateTimeFormat.GetDayName(_calendar.GetDayOfWeek(DateTime));
+			=> _resolvedCulture.DateTimeFormat.GetDayName(_calendar.GetDayOfWeek(DateTime));
 
 		public string DayOfWeekAsSoloString(int idealLength)
-			=> _formatCulture.DateTimeFormat.GetDayName(_calendar.GetDayOfWeek(DateTime));
+			=> _resolvedCulture.DateTimeFormat.GetDayName(_calendar.GetDayOfWeek(DateTime));
 
 		public string PeriodAsString()
-			=> GetPeriodDesignator();
+			=> _time.ToString("tt", _resolvedCulture);
 
 		public string PeriodAsString(int idealLength)
-			=> GetPeriodDesignator();
+			=> _time.ToString("tt", _resolvedCulture);
 
-		// Empty with a 24-hour clock, as in WinRT.
-		private string GetPeriodDesignator()
-			=> _clock == ClockIdentifiers.TwentyFourHour
-				? string.Empty
-				: DateTime.Hour < 12 ? _resolvedCulture.DateTimeFormat.AMDesignator : _resolvedCulture.DateTimeFormat.PMDesignator;
+		public string HourAsString() =>
+			_time
+				.ToString(_clock == ClockIdentifiers.TwentyFourHour ? "HH" : "hh", _resolvedCulture)
+				.TrimStart('0');
 
-		public string HourAsString()
-			=> Hour.ToString(_resolvedCulture);
-
-		public string HourAsPaddedString(int minDigits)
-			=> Hour.ToString(new string('0', minDigits), _resolvedCulture);
+		public string HourAsPaddedString(int minDigits) =>
+			_clock == ClockIdentifiers.TwentyFourHour
+				? _time.ToString(minDigits < 2 ? "H" : "HH", _resolvedCulture)
+				: _time.ToString(minDigits < 2 ? "h" : "hh", _resolvedCulture);
 
 		public string MinuteAsString()
 			=> _time.Minute.ToString(_resolvedCulture);

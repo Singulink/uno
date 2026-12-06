@@ -395,12 +395,12 @@ namespace Microsoft.UI.Xaml
 			}
 			else // i.e. args.TapCount == 2
 			{
-				that.SafeRaiseEvent(DoubleTappedEvent, new DoubleTappedRoutedEventArgs(src, args));
+				that.SafeRaiseEvent(DoubleTappedEvent, new DoubleTappedRoutedEventArgs(src, args, that));
 			}
 		};
 
 		private void RaiseTappedAfterPointerReleased(UIElement src, TappedEventArgs args)
-			=> RaiseAfterPointerReleased(() => SafeRaiseEvent(TappedEvent, new TappedRoutedEventArgs(src, args)));
+			=> RaiseAfterPointerReleased(() => SafeRaiseEvent(TappedEvent, new TappedRoutedEventArgs(src, args, this)));
 
 		private static readonly TypedEventHandler<GestureRecognizer, RightTappedEventArgs> OnRecognizerRightTapped = (sender, args) =>
 		{
@@ -410,17 +410,22 @@ namespace Microsoft.UI.Xaml
 			// Raise ContextRequested for mouse/pen input after RightTapped.
 			// For touch input, ContextRequested is raised via Holding gesture instead.
 			// This matches WinUI behavior where right-click triggers context menu.
-			// Like WinUI, the content root is resolved before the delayed release, whose handlers might remove the element from the tree.
+			// Like WinUI, the content root and the position are resolved before the delayed release, whose handlers might remove the element from the tree.
 			var contextRequestRoot = args.PointerDeviceType is MuxPointerDeviceType.Mouse or MuxPointerDeviceType.Pen
 				? VisualTree.GetContentRootForElement(src)
 				: null;
 
-			that.RaiseAfterPointerReleased(() => RaiseRightTapped(that, src, args, contextRequestRoot));
+			// Convert element-relative position to global (app window) coordinates.
+			// args.Position is relative to 'that' (the element with the GestureRecognizer),
+			// but ContextRequestedEventArgs.TryGetPosition expects global coordinates.
+			var contextRequestPosition = contextRequestRoot is null ? default : that.TransformToVisual(null).TransformPoint(args.Position);
+
+			that.RaiseAfterPointerReleased(() => RaiseRightTapped(that, src, args, contextRequestRoot, contextRequestPosition));
 		};
 
-		private static void RaiseRightTapped(UIElement that, UIElement src, RightTappedEventArgs args, ContentRoot contextRequestRoot)
+		private static void RaiseRightTapped(UIElement that, UIElement src, RightTappedEventArgs args, ContentRoot contextRequestRoot, Point contextRequestPosition)
 		{
-			var rightTappedArgs = new RightTappedRoutedEventArgs(src, args);
+			var rightTappedArgs = new RightTappedRoutedEventArgs(src, args, that);
 			that.SafeRaiseEvent(RightTappedEvent, rightTappedArgs);
 
 			// After RightTapped, if not handled, invoke OnRightTappedUnhandled on each Control in the tree.
@@ -442,10 +447,9 @@ namespace Microsoft.UI.Xaml
 				}
 			}
 
-			// ContextRequestedEventArgs.TryGetPosition expects the position in the window, where the pointer pressed.
 			contextRequestRoot?.InputManager.ContextMenuProcessor.RaiseContextRequestedEvent(
 				src,
-				args.RawPosition,
+				contextRequestPosition,
 				isTouchInput: false);
 		}
 
@@ -465,7 +469,7 @@ namespace Microsoft.UI.Xaml
 			var that = (UIElement)sender.Owner;
 			var src = PointerRoutedEventArgs.LastPointerEvent?.OriginalSource as UIElement ?? that;
 
-			that.SafeRaiseEvent(HoldingEvent, new HoldingRoutedEventArgs(src, args));
+			that.SafeRaiseEvent(HoldingEvent, new HoldingRoutedEventArgs(src, args, that));
 
 			// Handle ContextRequested/ContextCanceled for touch input.
 			// This matches WinUI behavior where touch-and-hold triggers context menu.
@@ -476,8 +480,11 @@ namespace Microsoft.UI.Xaml
 				{
 					if (args.HoldingState == HoldingState.Started)
 					{
-						// ContextRequestedEventArgs.TryGetPosition expects the position in the window, where the pointer pressed.
-						contentRoot.InputManager.ContextMenuProcessor.SetContextMenuOnHoldingTouchPoint(args.RawPosition);
+						// Convert element-relative position to global (app window) coordinates.
+						// args.Position is relative to 'that' (the element with the GestureRecognizer),
+						// but ContextRequestedEventArgs.TryGetPosition expects global coordinates.
+						var globalPosition = that.TransformToVisual(null).TransformPoint(args.Position);
+						contentRoot.InputManager.ContextMenuProcessor.SetContextMenuOnHoldingTouchPoint(globalPosition);
 						contentRoot.InputManager.ContextMenuProcessor.ProcessContextRequestOnHoldingGesture(src);
 					}
 					else if (args.HoldingState == HoldingState.Canceled)
@@ -525,8 +532,7 @@ namespace Microsoft.UI.Xaml
 			var recognizer = new GestureRecognizer(this)
 			{
 				PatchCases = WinRTFeatureConfiguration.GestureRecognizer.PatchCasesForUiElement,
-				SuppressesTapOnHold = WinRTFeatureConfiguration.GestureRecognizer.SuppressTapOnHold,
-				MeasuresTapRangeInWindow = true
+				SuppressesTapOnHold = WinRTFeatureConfiguration.GestureRecognizer.SuppressTapOnHold
 			};
 
 			// Allow partial parts to subscribe to pointer events (WASM)

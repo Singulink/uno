@@ -251,9 +251,8 @@ internal sealed class DirectManipulation : InputManager.PointerManager.IGestureR
 	}
 
 	/// <inheritdoc />
-	public void ProcessMove(PointerRoutedEventArgs routedArgs)
+	public void ProcessMove(_PointerEventArgs args)
 	{
-		var args = routedArgs.CoreArgs;
 		if (!IsTracking(args.CurrentPoint.Pointer)) // The IGestureRecognizer is being called for all pointers of the same type, but direct-manipulation should only process the ones that are currently tracked.
 		{
 			return;

@@ -47,14 +47,6 @@
 				}
 			}
 
-			// The hidden input of a TextBox raises some presses of Enter itself, release included. It goes by
-			// which presses are raised from here, and such a release is not raised again.
-			if (evt.type === "keydown") {
-				BrowserInvisibleTextBoxViewExtension.onKeyDownAtDocument(evt);
-			} else if (BrowserInvisibleTextBoxViewExtension.onKeyUpAtDocument(evt)) {
-				return;
-			}
-
 			let result = BrowserKeyboardInputSource._exports.OnNativeKeyboardEvent(
 				BrowserKeyboardInputSource._source,
 				evt.type == "keydown",
@@ -66,18 +58,9 @@
 				evt.key
 			);
 
-			if (result == HtmlEventDispatchResult.PreventDefault && !BrowserKeyboardInputSource.isPasteShortcut(evt)) {
+			if (result == HtmlEventDispatchResult.PreventDefault) {
 				evt.preventDefault();
 			}
-		}
-
-		// The browser paste event is the only channel through which pasted files reach the
-		// clipboard API, so the paste action must never be suppressed, even when managed
-		// code handles the key (e.g. a Ctrl+V KeyboardAccelerator).
-		private static isPasteShortcut(evt: KeyboardEvent): boolean {
-			return evt.type == "keydown" &&
-				(((evt.ctrlKey || evt.metaKey) && (evt.key == "v" || evt.key == "V")) ||
-					(evt.shiftKey && evt.key == "Insert"));
 		}
 	}
 }

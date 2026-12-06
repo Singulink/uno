@@ -11,12 +11,7 @@ internal sealed class BrowserSkiaTextBoxNotificationsProviderSingleton : ITextBo
 	{
 	}
 
-	// Raised for a TextBox taking focus as well as for a tap on the one that has it.
-	public void OnFocused(TextBoxCore core)
-	{
-		SyncTextBox(core);
-		BrowserInvisibleTextBoxViewExtension.RefocusNativeInput();
-	}
+	public void OnFocused(TextBoxCore core) => SyncTextBox(core);
 
 	public void OnUnfocused(TextBoxCore core)
 	{

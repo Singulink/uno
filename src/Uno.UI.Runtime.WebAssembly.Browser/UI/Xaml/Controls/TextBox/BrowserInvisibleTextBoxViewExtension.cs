@@ -16,7 +16,6 @@ internal partial class BrowserInvisibleTextBoxViewExtension : IOverlayTextBoxVie
 {
 	private readonly TextBoxView _view;
 	private bool _isNativeInputActive;
-	private bool _isNativeInputReadOnly;
 	private bool _suppressSoftwareKeyboard;
 
 	public BrowserInvisibleTextBoxViewExtension(TextBoxView view)
@@ -72,41 +71,20 @@ internal partial class BrowserInvisibleTextBoxViewExtension : IOverlayTextBoxVie
 	private static void OnInputTextChanged(string text, int selectionStart, int selectionLength) => RunFromNative(() =>
 	{
 		var xamlRoot = WebAssemblyWindowWrapper.Instance.XamlRoot;
-		var ime = WasmImeTextBoxExtension.Instance;
 		// We are expecting this to be called only when the TextBox is focused, as it's the result of an interaction with the native HTML input.
 		switch (FocusManager.GetFocusedElement(xamlRoot!))
 		{
 			case ITextBoxHost { Core: { } core }:
 				// A multi-line TextBox's textarea breaks lines with \n where the TextBox uses \r: a text differing only
 				// by them is not an edit of the TextBox's own, which it would echo back and revert the caret for.
-				var nativeText = text.Replace('\n', '\r');
-				var refused = !core.ApplyNativeInput(nativeText, selectionStart, selectionLength);
-
-				// The TextBox refused the composition's edit, or cut its text before the composition: its text goes back to the
-				// input at once, which ends the composition, so the keyboard builds its next keystrokes and suggestions on the
-				// text the TextBox kept.
-				if (ime.IsComposing
-					&& ImeSessionCoordinator.MustReturnTextToNative(core, nativeText, refused, ime.CompositionStart)
-					&& WasmImeTextBoxExtension.EndRefusedComposition())
-				{
-					// The input got the TextBox's text back, without its caret.
-					core.TextBoxView.Select(core.SelectionStart, core.SelectionLength);
-				}
+				core.ApplyNativeInput(text.Replace('\n', '\r'), selectionStart, selectionLength);
 				break;
 			case RichEditBox richEditBox:
-				// The same for a document that refused the edit or cut its text before the composition.
-				var documentRefused = !richEditBox.TryUpdateTextFromNative(text, selectionStart, selectionLength);
-				if (ime.IsComposing
-					&& ImeSessionCoordinator.MustReturnTextToNative(richEditBox, text, documentRefused, ime.CompositionStart)
-					&& WasmImeTextBoxExtension.EndRefusedComposition())
-				{
-					richEditBox.SelectNative();
-				}
+				richEditBox.UpdateTextFromNative(text, selectionStart, selectionLength);
 				break;
 		}
 	});
 
-	/// <param name="clipboardText">The pasted text, or null when the clipboard has no text (an image, for instance).</param>
 	[JSExport]
 	private static void OnNativePaste(string clipboardText) => RunFromNative(() =>
 	{
@@ -115,15 +93,10 @@ internal partial class BrowserInvisibleTextBoxViewExtension : IOverlayTextBoxVie
 		switch (FocusManager.GetFocusedElement(xamlRoot!))
 		{
 			case ITextBoxHost { Core: { } core }:
-				// With no text to paste, the selection stays, as on WinUI.
-				if (clipboardText is not null)
-				{
-					core.PasteFromClipboard(clipboardText);
-				}
+				core.PasteFromClipboard(clipboardText);
 				break;
 			case RichEditBox richEditBox:
-				// RichEditBox still raises Paste for it.
-				richEditBox.PasteFromClipboard(clipboardText ?? string.Empty);
+				richEditBox.PasteFromClipboard(clipboardText);
 				break;
 		}
 	});
@@ -218,7 +191,6 @@ internal partial class BrowserInvisibleTextBoxViewExtension : IOverlayTextBoxVie
 	public void StartEntry(bool suppressSoftwareKeyboard = false)
 	{
 		_suppressSoftwareKeyboard = suppressSoftwareKeyboard;
-		_isNativeInputReadOnly = GetIsReadOnly();
 		var host = _view.Host;
 		_isNativeInputActive = NativeMethods.Focus(
 			host?.Owner.Visual.Handle ?? 0,
@@ -231,8 +203,7 @@ internal partial class BrowserInvisibleTextBoxViewExtension : IOverlayTextBoxVie
 				_ => false,
 			},
 			suppressSoftwareKeyboard ? "none" : GetInputModeValue(),
-			GetEnterKeyHintValue(),
-			_isNativeInputReadOnly);
+			GetEnterKeyHintValue());
 
 		if (_isNativeInputActive)
 		{
@@ -263,12 +234,6 @@ internal partial class BrowserInvisibleTextBoxViewExtension : IOverlayTextBoxVie
 	internal static void InvalidateComposition() => NativeMethods.InvalidateComposition();
 
 	internal static void RestartComposition() => NativeMethods.RestartComposition();
-
-	/// <summary>
-	/// A TextBox took focus or, having it already, was tapped: on iOS the native input is focused again, which
-	/// brings up the soft keyboard a focus set from code did not get.
-	/// </summary>
-	internal static void RefocusNativeInput() => NativeMethods.Refocus();
 
 	public void UpdateSize()
 	{
@@ -388,14 +353,6 @@ internal partial class BrowserInvisibleTextBoxViewExtension : IOverlayTextBoxVie
 			// when this TextBox is the one in focus
 			return;
 		}
-		var isReadOnly = GetIsReadOnly();
-		if (_isNativeInputActive && isReadOnly != _isNativeInputReadOnly && !WasmImeTextBoxExtension.Instance.IsComposing)
-		{
-			// A browser shows or hides the soft keyboard when its input takes focus, not when readOnly flips on the focused
-			// one: the TextBox enters a new input, as on focus. During a composition, the input it is in stays.
-			StartEntry(_suppressSoftwareKeyboard);
-			return;
-		}
 		if (GetEnterKeyHintValue() is { } enterKeyHintValue)
 		{
 			NativeMethods.SetEnterKeyHint(enterKeyHintValue);
@@ -404,8 +361,6 @@ internal partial class BrowserInvisibleTextBoxViewExtension : IOverlayTextBoxVie
 		NativeMethods.SetTextPredictionEnabled(GetTextPredictionEnabled());
 		NativeMethods.SetSpellCheckEnabled(GetSpellCheckEnabled());
 		NativeMethods.SetAcceptsReturn(GetAcceptsReturn());
-		NativeMethods.SetReadOnly(isReadOnly);
-		_isNativeInputReadOnly = isReadOnly;
 	}
 
 	public int GetSelectionStart() => 0;
@@ -439,14 +394,6 @@ internal partial class BrowserInvisibleTextBoxViewExtension : IOverlayTextBoxVie
 
 	private bool GetAcceptsReturn() => _view.Host is IImeSessionHost { AcceptsReturn: true };
 
-	// WinUI doesn't show the touch keyboard for a read-only TextBox.
-	private bool GetIsReadOnly() => _view.Host switch
-	{
-		TextBoxCore core => core.IsReadOnly,
-		RichEditBox richEditBox => richEditBox.IsReadOnly,
-		_ => false,
-	};
-
 	private static partial class NativeMethods
 	{
 		[JSImport("globalThis.Uno.UI.Runtime.BrowserInvisibleTextBoxViewExtension.initialize")]
@@ -465,16 +412,13 @@ internal partial class BrowserInvisibleTextBoxViewExtension : IOverlayTextBoxVie
 		public static partial void RestartComposition();
 
 		[JSImport("globalThis.Uno.UI.Runtime.BrowserInvisibleTextBoxViewExtension.focus")]
-		public static partial bool Focus(IntPtr handle, bool isPassword, string? text, bool acceptsReturn, string inputMode, string enterKeyHint, bool isReadOnly);
+		public static partial bool Focus(IntPtr handle, bool isPassword, string? text, bool acceptsReturn, string inputMode, string enterKeyHint);
 
 		[JSImport("globalThis.Uno.UI.Runtime.BrowserInvisibleTextBoxViewExtension.blur")]
 		public static partial void Blur(IntPtr handle);
 
 		[JSImport("globalThis.Uno.UI.Runtime.BrowserInvisibleTextBoxViewExtension.detach")]
 		public static partial void Detach();
-
-		[JSImport("globalThis.Uno.UI.Runtime.BrowserInvisibleTextBoxViewExtension.refocus")]
-		public static partial void Refocus();
 
 		[JSImport("globalThis.Uno.UI.Runtime.BrowserInvisibleTextBoxViewExtension.hasInput")]
 		public static partial bool HasInput();
@@ -490,9 +434,6 @@ internal partial class BrowserInvisibleTextBoxViewExtension : IOverlayTextBoxVie
 
 		[JSImport("globalThis.Uno.UI.Runtime.BrowserInvisibleTextBoxViewExtension.setEnterKeyHint")]
 		public static partial void SetEnterKeyHint(string setEnterKeyHint);
-
-		[JSImport("globalThis.Uno.UI.Runtime.BrowserInvisibleTextBoxViewExtension.setReadOnly")]
-		public static partial void SetReadOnly(bool isReadOnly);
 
 		[JSImport("globalThis.Uno.UI.Runtime.BrowserInvisibleTextBoxViewExtension.setInputMode")]
 		public static partial void SetInputMode(string inputMode);

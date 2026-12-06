@@ -32,12 +32,11 @@ namespace Uno.UI.Media
 			// Partial constructor
 			Initialized();
 
-			// Weak registration: a transform shared through a Style setter outlives the elements it is applied to
-			// and must not root them through this adapter.
-			_changedRegistration = Transform?.RegisterChanged(UpdateOnTransformPropertyChanged);
+			if (Transform is not null)
+			{
+				Transform.Changed += UpdateOnTransformPropertyChanged;
+			}
 		}
-
-		private IDisposable _changedRegistration;
 
 		internal NativeRenderTransformAdapter(_View owner, Transform transform, Point origin, Matrix3x2 flowDirectionTransform)
 			: this(owner, transform, origin)
@@ -107,8 +106,7 @@ namespace Uno.UI.Media
 		/// <inheritdoc />
 		public void Dispose()
 		{
-			_changedRegistration?.Dispose();
-			_changedRegistration = null;
+			Transform.Changed -= UpdateOnTransformPropertyChanged;
 			Cleanup();
 		}
 

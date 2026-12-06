@@ -5,10 +5,8 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Numerics;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Threading.Tasks;
 using Windows.Foundation;
 using Windows.UI;
 using Windows.UI.Text;
@@ -302,7 +300,6 @@ internal readonly partial struct UnicodeText : IParsedText
 		List<(int end, TextAlignment alignment)>? paragraphAlignments = null;
 		List<(int end, ParagraphLayoutInfo layout)>? paragraphLayouts = null;
 		var hasBaselineOffsets = false;
-		var findEmoji = OperatingSystem.IsBrowser();
 
 		foreach (var inline in inlines)
 		{
@@ -335,18 +332,6 @@ internal readonly partial struct UnicodeText : IParsedText
 				FontDetails newFontDetails;
 				var codepoint = ReadCodepoint(inlineText, i, out codepointLength);
 
-				// An emoji sequence (a ZWJ sequence, a modifier, a flag, a keycap) is taken whole: its base gives the script, and
-				// the rest stays with it in one font (the emoji font, or a text font for U+FE0E), so it shapes as one glyph.
-				FontDetails? clusterFont = null;
-				var emojiLength = findEmoji && StartsEmojiSequence(inlineText, i, codepoint, codepointLength)
-					? GetEmojiClusterLength(inline, inlineText, i, codepoint, fontListener, out clusterFont)
-					: 0;
-				if (emojiLength > 0)
-				{
-					codepointLength = emojiLength;
-					allAscii = false;
-				}
-
 				// ASCII shortcut: the whole ASCII range is Latin letters (USCRIPT_LATIN=25) or Script=Common (0),
 				// so the per-character ICU P/Invoke — a dominant cost of re-laying-out short labels — is skippable.
 				int newScript;
@@ -370,21 +355,14 @@ internal readonly partial struct UnicodeText : IParsedText
 					}
 				}
 
-				if (emojiLength > 0)
-				{
-					// Until its font has loaded, the sequence stays whole in the text's font.
-					newFontDetails = clusterFont ?? inline.FontInfo;
-				}
-				else if (!inline.FontInfo.FontHandle.ContainsGlyph(codepoint))
+				if (!inline.FontInfo.FontHandle.ContainsGlyph(codepoint))
 				{
 					// A character several scripts share (Common or Inherited, e.g. tatweel, the Arabic comma, combining
 					// marks) stays in the run's fallback font: a font change mid-word splits the shaping run and breaks
-					// joining. A letter of its own script still gets the fallback for that script, and an emoji that
-					// defaults to text doesn't stay in the emoji font after an emoji (it would draw in colour).
+					// joining. A letter of its own script still gets the fallback for that script.
 					newFontDetails = newScript is UScriptCommon or UScriptInherited
 						&& currentFontDetails != inline.FontInfo
 						&& currentFontDetails.FontHandle.ContainsGlyph(codepoint)
-						&& !(findEmoji && IsTextDefaultEmojiInEmojiFont(codepoint, currentFontDetails))
 						? currentFontDetails
 						: GetFallbackFont(codepoint, (float)inline.FontSize, inline.FontWeight, inline.FontStretch, inline.FontStyle, fontListener) ?? inline.FontInfo;
 				}
@@ -2949,92 +2927,19 @@ internal readonly partial struct UnicodeText : IParsedText
 			}
 		}
 
-		return TryGetProviderFallbackFont(codepoint, fontSize, fontWeight, fontStretch, fontStyle, fontListener);
-	}
-
-	// The provider resolves installed fonts synchronously and defers only when a fallback must be fetched (browser
-	// Noto). A synchronously-resolved font is returned immediately; a deferred one registers a listener that
-	// re-invalidates the text once it arrives.
-	private static FontDetails? TryGetProviderFallbackFont(int codepoint, float fontSize, FontWeight fontWeight, FontStretch fontStretch, FontStyle fontStyle, IFontCacheUpdateListener fontListener)
-	{
-		var pausedLookups = FallbackReachability.PausedLookups;
-		var font = TryGetLoadedFont(FontDetailsCache.GetFontForCodepoint(codepoint, fontSize, fontWeight, fontStretch, fontStyle), codepoint, fontListener, out var pending);
-		if (font is null && !pending && FallbackReachability.PausedLookups != pausedLookups)
-		{
-			ListenForFallbackDownloads(fontListener);
-		}
-
-		return font;
-	}
-
-	// Texts whose fallback font lookup came back empty because fallback downloads were paused, held weakly: they are laid out
-	// again, once, when the pause ends or downloads resume. Entries are at most the live texts that asked during a pause.
-	private static readonly ConditionalWeakTable<IFontCacheUpdateListener, object> _pausedFallbackListenerSet = new();
-	private static readonly List<WeakReference<IFontCacheUpdateListener>> _pausedFallbackListeners = CreatePausedFallbackListeners();
-	private static int _prunePausedFallbackListenersAt = 64;
-
-	private static List<WeakReference<IFontCacheUpdateListener>> CreatePausedFallbackListeners()
-	{
-		FallbackReachability.HasWaitingTexts = static () => _pausedFallbackListeners.Count > 0;
-		FallbackReachability.Recovered += static (_, _) => NativeDispatcher.Main.Enqueue(static () =>
-		{
-			var listeners = _pausedFallbackListeners.ToArray();
-			_pausedFallbackListeners.Clear();
-			_pausedFallbackListenerSet.Clear();
-			foreach (var listener in listeners)
-			{
-				if (listener.TryGetTarget(out var target))
-				{
-					target.Invalidate();
-				}
-			}
-		});
-
-		return new();
-	}
-
-	/// <summary>The listeners waiting for a pending fallback font. For tests.</summary>
-	internal static int CodepointListenersForTests => _codepointToListeners.Values.Sum(static listeners => listeners.Count);
-
-	/// <summary>Forgets the texts waiting for fallback downloads to resume. For tests.</summary>
-	internal static void ClearPausedFallbackListenersForTests()
-	{
-		_pausedFallbackListeners.Clear();
-		_pausedFallbackListenerSet.Clear();
-	}
-
-	internal static void ListenForFallbackDownloads(IFontCacheUpdateListener fontListener)
-	{
-		if (_pausedFallbackListenerSet.TryGetValue(fontListener, out _))
-		{
-			return;
-		}
-
-		_pausedFallbackListenerSet.Add(fontListener, fontListener);
-		_pausedFallbackListeners.Add(new WeakReference<IFontCacheUpdateListener>(fontListener));
-		if (_pausedFallbackListeners.Count >= _prunePausedFallbackListenersAt)
-		{
-			_pausedFallbackListeners.RemoveAll(static listener => !listener.TryGetTarget(out _));
-			_prunePausedFallbackListenersAt = Math.Max(64, _pausedFallbackListeners.Count * 2);
-		}
-
-		FallbackReachability.ArmPauseEnds();
-	}
-
-	// The font when it has loaded; otherwise null, and the listener is invalidated once it arrives. listenerKey groups the
-	// listeners waiting for the same font.
-	private static FontDetails? TryGetLoadedFont(Task<FontDetails?> fallbackFontTask, int listenerKey, IFontCacheUpdateListener fontListener, out bool pending)
-	{
-		pending = !fallbackFontTask.IsCompleted;
-		if (!pending)
+		// The provider resolves installed fonts synchronously and defers only when a fallback must be fetched (browser
+		// Noto). A synchronously-resolved font is returned immediately; a deferred one registers a listener that
+		// re-invalidates the text once it arrives.
+		var fallbackFontTask = FontDetailsCache.GetFontForCodepoint(codepoint, fontSize, fontWeight, fontStretch, fontStyle);
+		if (fallbackFontTask.IsCompleted)
 		{
 			return fallbackFontTask.IsCompletedSuccessfully ? fallbackFontTask.Result : null;
 		}
 
-		if (!_codepointToListeners.TryGetValue(listenerKey, out var codepointListeners))
+		if (!_codepointToListeners.TryGetValue(codepoint, out var codepointListeners))
 		{
 			codepointListeners = new();
-			_codepointToListeners[listenerKey] = codepointListeners;
+			_codepointToListeners[codepoint] = codepointListeners;
 		}
 		if (codepointListeners.Add(fontListener))
 		{
