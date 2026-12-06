@@ -65,7 +65,7 @@ internal readonly partial struct UnicodeText
 		// The alignment a layout with no explicit alignment takes from the text: the start edge of the first logical bidi
 		// run, relative to the flow direction.
 		internal readonly TextAlignment AlignmentFromText;
-		internal readonly LinkedList<Glyph> Glyphs;
+		internal readonly List<Glyph> Glyphs;
 		internal readonly StrongBox<List<int>?> WordBoundaries = new();
 
 		/// <summary>Whether a later layout can reuse this; text shaped once, or shaped while a font it needs loads, can't.</summary>
@@ -118,7 +118,7 @@ internal readonly partial struct UnicodeText
 			bool rtl,
 			List<(int end, FlowDirection direction)> bidiBreaks,
 			TextAlignment alignmentFromText,
-			LinkedList<Glyph> glyphs)
+			List<Glyph> glyphs)
 		{
 			_inlineStates = inlineStates;
 			_flowDirection = flowDirection;
@@ -530,7 +530,7 @@ internal readonly partial struct UnicodeText
 
 			var text = singleInlineText ?? stringBuilder?.ToString() ?? "";
 			var bidiBreaks = new List<(int end, FlowDirection direction)>();
-			var glyphs = new LinkedList<Glyph>();
+			var glyphs = new List<Glyph>(text.Length);
 			var trivialLtr = allAscii && allRunsLtr && (flowDirection is FlowDirection.LeftToRight || paragraphDirectionFromRuns) && paragraphLayouts is null && paragraphDirection is null or FlowDirection.LeftToRight;
 			if (text.Length == 0)
 			{
@@ -629,13 +629,13 @@ internal readonly partial struct UnicodeText
 						// Shaping can yield no glyph for a nonempty run, such as a lone joiner or variation selector that the font
 						// deletes. The run still gets a zero-width cluster, holding a placeholder that isn't drawn: every character
 						// must belong to a cluster for the line breaking to reach the end of the text.
-						glyphs.AddLast(new Glyph(NoGlyph, 0, 0, 0));
+						glyphs.Add(new Glyph(NoGlyph, 0, 0, 0));
 						clusterBreaks.AddLast(Cluster.Create(
 							text,
 							clusterBreaks.Last?.Value.end ?? 0,
 							shapingRun.end,
-							glyphs.Last!,
-							glyphs.Last!,
+							glyphs,
+							glyphs.Count - 1,
 							shapingRun.fontDetails,
 							shapingRun.runIndex,
 							run.characterSpacing,
@@ -654,14 +654,14 @@ internal readonly partial struct UnicodeText
 										text,
 										clusterBreaks.Last?.Value.end ?? 0,
 										shapingRun.start + clusters[index],
-										clusterBreaks.Last?.Value.glyphLast?.Next ?? glyphs.First!,
-										glyphs.Last!,
+										glyphs,
+										clusterBreaks.Last?.Value.glyphEnd ?? 0,
 										shapingRun.fontDetails,
 										shapingRun.runIndex,
 										run.characterSpacing,
 										run.hidden));
 								}
-								glyphs.AddLast(new Glyph(glyphRun.Glyphs[index], glyphRun.Advances[index], glyphRun.Offsets[index].X, glyphRun.Offsets[index].Y));
+								glyphs.Add(new Glyph(glyphRun.Glyphs[index], glyphRun.Advances[index], glyphRun.Offsets[index].X, glyphRun.Offsets[index].Y));
 							}
 						}
 						else
@@ -674,14 +674,14 @@ internal readonly partial struct UnicodeText
 										text,
 										clusterBreaks.Last?.Value.end ?? 0,
 										shapingRun.start + clusters[index],
-										clusterBreaks.Last?.Value.glyphLast?.Next ?? glyphs.First!,
-										glyphs.Last!,
+										glyphs,
+										clusterBreaks.Last?.Value.glyphEnd ?? 0,
 										shapingRun.fontDetails,
 										shapingRun.runIndex,
 										run.characterSpacing,
 										run.hidden));
 								}
-								glyphs.AddLast(new Glyph(glyphRun.Glyphs[index], glyphRun.Advances[index], glyphRun.Offsets[index].X, glyphRun.Offsets[index].Y));
+								glyphs.Add(new Glyph(glyphRun.Glyphs[index], glyphRun.Advances[index], glyphRun.Offsets[index].X, glyphRun.Offsets[index].Y));
 							}
 						}
 
@@ -689,8 +689,8 @@ internal readonly partial struct UnicodeText
 							text,
 							clusterBreaks.Last?.Value.end ?? 0,
 							shapingRun.end,
-							clusterBreaks.Last?.Value.glyphLast?.Next ?? glyphs.First!,
-							glyphs.Last!,
+							glyphs,
+							clusterBreaks.Last?.Value.glyphEnd ?? 0,
 							shapingRun.fontDetails,
 							shapingRun.runIndex,
 							run.characterSpacing,
