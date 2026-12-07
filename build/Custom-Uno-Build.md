@@ -1,10 +1,10 @@
 # Using the custom Uno 7 build
 
-Our apps run on a custom build of Uno Platform 7. It contains fixes they need that Uno hasn't released yet. We pack it with Uno's own packaging under our own version, `7.1.0-singulink.N`, publish it to a public NuGet feed, and the apps reference that version.
+Our apps run on a custom build of Uno Platform 7. It contains fixes they need that are still in review in Uno. We pack it with Uno's own packaging under our own version, `7.2.0-singulink.N`, publish it to a public NuGet feed, and the apps reference that version.
 
 - **Repository:** <https://github.com/Singulink/uno>, a public fork of [unoplatform/uno](https://github.com/unoplatform/uno)
 - **Branch:** `custom/7`
-- **Based on:** Uno's `master` at `46ea872727`, plus our pull requests to Uno that it hasn't merged yet.
+- **Based on:** Uno's `master` at `a74db9743f` (Dec 7, 2026), plus our pull requests to Uno that are still in review.
 - **NuGet feed:** `https://nuget.singulink.com/index.json`
 - **Pack script:** [`build/Pack-LocalFeed.ps1`](Pack-LocalFeed.ps1)
 
@@ -32,7 +32,13 @@ git log --no-merges --oneline upstream/master..custom/7
 - The workloads: `dotnet workload install android ios maccatalyst tvos wasm-tools`.
 - The Android SDK platform for API 37 (`platforms\android-37.0`), from Visual Studio's Android SDK manager.
 - JDK 21, with `JAVA_HOME` pointing at it (`winget install Microsoft.OpenJDK.21` installs one and sets it).
-- No Mac. The macOS native library can't be built on Windows, so the script takes it from the official `Uno.WinUI.Runtime.MacOS` package in the NuGet cache (`-MacNativeDir`).
+- A Mac with Xcode, for the macOS native library (`libUnoNativeMac.dylib`). It can't be built on Windows, and the official `Uno.WinUI.Runtime.MacOS` packages don't have the native changes of the pull requests this branch carries, so it is built from this tree for every pack, as Uno's CI builds it:
+
+  ```bash
+  cd src/Uno.UI.Runtime.MacOS/UnoNativeMac && ./build.sh
+  ```
+
+  Copy `build/Release/libUnoNativeMac.dylib` into a folder on the Windows machine and pass that folder as `-MacNativeDir`.
 - Clone the fork on `custom/7`:
 
   ```powershell
@@ -42,7 +48,7 @@ git log --no-merges --oneline upstream/master..custom/7
 ## Packing
 
 ```powershell
-C:\src\uno\build\Pack-LocalFeed.ps1 -Version 7.1.0-singulink.N -Feed C:\Projects\Singulink\+LocalPackages
+C:\src\uno\build\Pack-LocalFeed.ps1 -Version 7.2.0-singulink.N -Feed C:\Projects\Singulink\+LocalPackages -MacNativeDir C:\src\macnative
 ```
 
 - **Always bump `N`.** NuGet caches packages by version, so a repack under a version that was restored before is silently ignored. The script refuses a version the feed already has.
@@ -56,7 +62,7 @@ Each app's `global.json` pins our version:
 
 ```json
 "msbuild-sdks": {
-  "Uno.Sdk": "7.1.0-singulink.N"
+  "Uno.Sdk": "7.2.0-singulink.N"
 }
 ```
 
@@ -85,7 +91,7 @@ The apps restore our packages into the normal NuGet cache, like any other packag
 
 ## Catching up to a new Uno master
 
-1. **Pick the commit.** Usually a `master` commit that Uno has published as a `7.1.0-dev.*` build. Its `uno.winui.nuspec` names it in the `commit` attribute of `<repository>`: `https://api.nuget.org/v3-flatcontainer/uno.winui/<version>/uno.winui.nuspec`.
+1. **Pick the commit.** Usually a `master` commit that Uno has published as a `7.2.0-dev.*` build. Its `uno.winui.nuspec` names it in the `commit` attribute of `<repository>`: `https://api.nuget.org/v3-flatcontainer/uno.winui/<version>/uno.winui.nuspec`.
 2. **Merge it into `custom/7`.** Merge rather than rebase: a rebase gives every commit a new ID, which breaks links to them and everyone's clone of the branch.
 
    ```powershell
@@ -94,7 +100,7 @@ The apps restore our packages into the normal NuGet cache, like any other packag
    ```
 
    Fixes Uno has merged since usually merge as the same change. Resolve any conflicts, then check what upstream changed in the areas our fixes touch, for example with `git log <previous base>..<commit> -- <folder>`. A clean merge can still change behavior around a fix.
-3. **Update the "Based on" line** above, and the default of `-MacNativeDir` if that package version is gone from the cache.
+3. **Update the "Based on" line** above, and build the macOS native library again from the merged tree.
 4. **Pack under a new `N`,** then move the apps' `global.json` to it, rebuild and retest them.
 
 ## Troubleshooting
@@ -103,9 +109,11 @@ The apps restore our packages into the normal NuGet cache, like any other packag
 | --- | --- |
 | `Packing needs the .NET 11 SDK, as on CI.` | A `global.json` pins an older SDK. Install .NET 11 and check the repository's `global.json`, including a locally edited one. |
 | `<feed> already has <version> packages` | Bump `N`. |
-| Restore can't find `Uno.Sdk` or another Uno package at `7.1.0-singulink.N` (`NU1101`, `NU1102`, or an SDK resolver error) | The app's `nuget.config` doesn't list the feed, or that version isn't on it. |
+| Restore can't find `Uno.Sdk` or another Uno package at `7.2.0-singulink.N` (`NU1101`, `NU1102`, or an SDK resolver error) | The app's `nuget.config` doesn't list the feed, or that version isn't on it. |
 | `Commit or stash first` | Commit or stash your changes to tracked files. |
+| `Pass -MacNativeDir` | Build the macOS native library from this tree on a Mac (see One-time setup) and pass its folder. |
+| A macOS app throws `EntryPointNotFoundException` for a `uno_*` function | The pack took a macOS native library that wasn't built from this tree. Build it again and repack under a new `N`. |
 | `XA5207: Could not find android.jar for API level 37.0` | Install the Android SDK platform for API 37. |
 | Restore fails with `NU1902`/`NU1903` | NuGet's vulnerability audit; Uno treats its warnings as errors. Pass `-p:NuGetAudit=false` for a dev build. |
 | An app still behaves as if a fix is missing | Check the Uno version the app restored (`obj\project.assets.json`), and that the pack ran from a commit that has the fix. On Android, uninstall the app from the device, then Rebuild. |
-| An app throws `MissingMethodException` or `TypeLoadException` from Uno code | It mixes Uno packages of different versions, for example from a package reference that pins its own. Every Uno package should resolve to the same `7.1.0-singulink.N`. |
+| An app throws `MissingMethodException` or `TypeLoadException` from Uno code | It mixes Uno packages of different versions, for example from a package reference that pins its own. Every Uno package should resolve to the same `7.2.0-singulink.N`. |

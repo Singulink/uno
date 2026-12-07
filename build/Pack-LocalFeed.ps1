@@ -8,16 +8,19 @@
 	copies the packages to -Feed. Apps then set "Uno.Sdk": "<Version>" in global.json with the feed in their nuget.config.
 
 	Needs the .NET 11 SDK with the android, ios, tvos, maccatalyst and macos workloads.
-	The macOS native library can't be built on Windows: it is taken from -MacNativeDir (an official package).
+	The macOS native library can't be built on Windows. Build it from this tree on a Mac, as Uno's CI does
+	(src/Uno.UI.Runtime.MacOS/UnoNativeMac/build.sh), and pass the folder holding libUnoNativeMac.dylib as -MacNativeDir:
+	the official Uno.WinUI.Runtime.MacOS packages don't have the native changes of the pull requests this branch carries.
 
 .EXAMPLE
-	build\Pack-LocalFeed.ps1 -Version 7.1.0-singulink.1 -Feed C:\Temp\uno7\singulink-feed
+	build\Pack-LocalFeed.ps1 -Version 7.2.0-singulink.1 -Feed C:\Temp\uno7\singulink-feed -MacNativeDir C:\Temp\uno7\macnative
 #>
 [CmdletBinding()]
 param(
 	[Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+-[0-9A-Za-z.-]+$')][string]$Version,
 	[Parameter(Mandatory)][string]$Feed,
-	[string]$MacNativeDir = "$env:USERPROFILE\.nuget\packages\uno.winui.runtime.macos\7.1.0-dev.173\runtimes\osx\native",
+	# The folder holding libUnoNativeMac.dylib built from this tree. Needed unless -PackOnly.
+	[string]$MacNativeDir,
 	[switch]$PackOnly
 )
 
@@ -39,6 +42,9 @@ try {
 	if ((dotnet --version) -notlike '11.*') { throw 'Packing needs the .NET 11 SDK, as on CI.' }
 	if (git status --porcelain --untracked-files=no) { throw 'Commit or stash first: packing rewrites tracked files and restores them after.' }
 	if ((Test-Path $Feed) -and (Get-ChildItem $Feed -Filter "*.$Version.nupkg")) { throw "$Feed already has $Version packages. NuGet caches by version: bump it." }
+	if (-not $PackOnly -and -not ($MacNativeDir -and (Test-Path (Join-Path $MacNativeDir 'libUnoNativeMac.dylib')))) {
+		throw 'Pass -MacNativeDir: the folder holding libUnoNativeMac.dylib built from this tree on a Mac (see build/Custom-Uno-Build.md).'
+	}
 
 	$sha = git rev-parse HEAD
 	$branch = git rev-parse --abbrev-ref HEAD
