@@ -57,8 +57,9 @@ public class Given_TextBox_LongLineStart
 	//   RichEditBox, left to right: Hebrew 0/415 0/409 409/409 409/409; Arabic 0/378 0/373 373/373 373/373
 	//   RichEditBox, right to left: Hebrew 415/415 409/409 0/409 0/409; Arabic 378/378 373/373 0/373 0/373
 	//   RichEditBox, Hebrew first: WinUI lays the line out left to right in either box (index 0 at its left: 0/381
-	//     throughout left to right, 381/381 right to left). Uno does so only in a right-to-left box, where the first word,
-	//     read right to left, is at the line's left end and the line starts at that word's right edge.
+	//     throughout left to right, 381/381 right to left), the paragraph being left to right until it's flagged. Uno does
+	//     too; in a right-to-left box, where the first word, read right to left, is at the line's left end, it shows the line
+	//     from that word's right edge.
 	//   TextBox, right to left, Latin first: WinUI lays the line out left to right (382/382: its left end). Which end Uno
 	//     draws its start at follows the line's base direction, so these rows read it from the ink ("Drawn").
 	//   PasswordBox, revealed, varies with the state rather than the text: left to right Latin 454/454 0/454 0/454 454/454,
@@ -78,7 +79,7 @@ public class Given_TextBox_LongLineStart
 	[DataRow("RichEditBox", true, "Hebrew", "Right")]
 	[DataRow("RichEditBox", false, "Arabic", "Right")]
 	[DataRow("RichEditBox", true, "Arabic", "Right")]
-	[DataRow("RichEditBox", false, "HebrewFirst", "Right")]
+	[DataRow("RichEditBox", false, "HebrewFirst", "Left")]
 	[DataRow("RichEditBox", true, "HebrewFirst", "AfterFirstWord")]
 	[DataRow("PasswordBox", false, "Latin", "Left")]
 	[DataRow("PasswordBox", true, "Latin", "Left")]
