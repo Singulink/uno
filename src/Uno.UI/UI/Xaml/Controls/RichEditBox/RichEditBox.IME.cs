@@ -198,6 +198,7 @@ namespace Microsoft.UI.Xaml.Controls
 
 		void IImeSessionHost.OnImeCompositionStarted()
 		{
+			ClearLandAtOnce();
 			if (IsReadOnly)
 			{
 				return;
