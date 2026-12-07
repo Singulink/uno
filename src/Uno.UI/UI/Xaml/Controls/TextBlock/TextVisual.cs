@@ -48,10 +48,8 @@ namespace Microsoft.UI.Composition
 			bounds = new Rect(0, 0, Math.Max(0f, Size.X), Math.Max(0f, Size.Y));
 			if (_owner.TryGetTarget(out var owner) && owner.ParsedText is UnicodeText text)
 			{
-				var lines = text.GetLinesExtent();
-				lines.X += owner.Padding.Left;
-				lines.Y += owner.Padding.Top;
-				bounds.Union(lines);
+				// The engine's extent is physical; the block's space is padded, and mirrored when it is right to left.
+				bounds.Union(owner.LayoutView.FromEngine(text.GetLinesExtent()));
 			}
 			return true;
 		}
