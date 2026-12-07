@@ -21,6 +21,7 @@ using static Private.Infrastructure.TestServices;
 namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Documents
 {
 	[TestClass]
+	[PlatformSensitive]
 	[RunsOnUIThread]
 	public class Given_FontDetailsCache
 	{

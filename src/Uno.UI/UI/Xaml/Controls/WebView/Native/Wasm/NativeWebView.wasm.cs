@@ -7,6 +7,7 @@ using System.Runtime.InteropServices.JavaScript;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Web.WebView2.Core;
+using Uno.UI;
 using Uno.UI.Xaml.Controls;
 using Windows.Storage;
 using Windows.Storage.Helpers;
@@ -42,6 +43,11 @@ internal partial class NativeWebView : ICleanableNativeWebView, ISupportsClose
 		_elementId = elementId;
 		_removeElement = removeElement;
 
+		if (FeatureConfiguration.WebView2.Credentialless ?? Uno.Foundation.WebAssemblyThreading.IsThreadingEnabled)
+		{
+			NativeMethods.EnableCredentialless(elementId);
+		}
+
 		NativeMethods.InitializeStyling(elementId);
 		NativeMethods.SetupEvents(elementId);
 	}
@@ -69,6 +75,10 @@ internal partial class NativeWebView : ICleanableNativeWebView, ISupportsClose
 	}
 
 	[JSExport]
+	internal static Task<bool> DispatchNewWindowRequestedAsync(ElementId elementId, string targetUrl, string refererUrl)
+		=> Task.FromResult(DispatchNewWindowRequested(elementId, targetUrl, refererUrl));
+
+	[JSExport]
 	internal static void DispatchLoadEvent(ElementId elementId, string? absoluteUrl)
 	{
 		if (_elementIdToNativeWebView.TryGetValue(elementId, out var nativeWebView))
@@ -78,12 +88,11 @@ internal partial class NativeWebView : ICleanableNativeWebView, ISupportsClose
 	}
 
 	[JSExport]
-	internal static void DispatchWebMessage(ElementId elementId, string message)
+	internal static Task DispatchLoadEventAsync(ElementId elementId, string? absoluteUrl)
 	{
-		if (_elementIdToNativeWebView.TryGetValue(elementId, out var nativeWebView))
-		{
-			nativeWebView._coreWebView.RaiseWebMessageReceived(message);
-		}
+		DispatchLoadEvent(elementId, absoluteUrl);
+
+		return Task.CompletedTask;
 	}
 
 	public string DocumentTitle => NativeMethods.GetDocumentTitle(_elementId) ?? "";

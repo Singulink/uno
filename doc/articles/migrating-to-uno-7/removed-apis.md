@@ -355,8 +355,12 @@ See also: [`Microsoft.Web.WebView2` backend removed](xref:Uno.Development.Migrat
 `FindFirstDescendant`, …) were accidentally public in the WinAppSDK build of `Uno.WinUI` —
 a guard that was meant to keep them internal there always evaluated to `false`. They are
 now internal on WinAppSDK, matching the intended Skia-only public surface (they remain
-public in the Skia build). There is no known WinAppSDK consumer; if you called these from
-a WinAppSDK head, copy the extension methods into your own project.
+public in the Skia build).
+
+> [!NOTE]
+> Since Uno Platform 7.1, these helpers are public again on every target, WinAppSDK included:
+> they ship in `Uno.UI.Extras`, and `ViewExtensions` is renamed `VisualTreeExtensions`. See
+> [Visual tree helpers moved to `Uno.UI.Extras`](xref:Uno.Development.MigratingFromPreviousReleases#visual-tree-helpers-moved-to-unouiextras).
 
 ### `Windows.Media.Playback.IMediaPlaybackList`
 
@@ -406,6 +410,12 @@ is now a compile error. Set the content property instead:
 XAML is unaffected.
 
 See also: [Base classes are no longer directly constructible](xref:Uno.Development.MigratingToUno7.WinUIParity#base-classes-are-no-longer-directly-constructible).
+
+## Template factory constructors removed
+
+The `Func<View>` constructors of `DataTemplate`, `ControlTemplate`, `ItemsPanelTemplate` and `FrameworkTemplate`, and their public `(object owner, FrameworkTemplateBuilder factory)` and `(object owner, NewFrameworkTemplateBuilder factory)` constructors, are removed, as is `NewFrameworkTemplateBuilder`. WinUI has none of them. Declare the template in XAML with an `x:Key`, or load it with `XamlReader.Load`.
+
+See also: [Templates can no longer be built from a factory delegate](xref:Uno.Development.MigratingToUno7.WinUIParity#templates-can-no-longer-be-built-from-a-factory-delegate).
 
 ## Custom `IAnimatedVisualSource` implementations
 
