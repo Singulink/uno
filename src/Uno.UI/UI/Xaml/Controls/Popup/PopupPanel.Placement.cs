@@ -309,8 +309,7 @@ partial class PopupPanel
 		// Like WinUI's TestAgainstLimitsAndPlace, a flyout that fits nowhere and can't be resized (CalendarDatePicker's, which opts out as in
 		// WinUI) keeps its size and is kept within the available area, covering its target. Flyouts shown at a point are placed by
 		// UpdateTargetPosition, and a Full placement is already centered in the area.
-		// TODO Uno: the area is the window's (WinUI's CalendarDatePicker flyout is windowed), the margin isn't added after the clamp,
-		// and the presenter is measured against the window, so it still overflows an area smaller than the window.
+		// TODO Uno: the area is the window's (WinUI's CalendarDatePicker flyout is windowed), and the margin isn't added after the clamp.
 		if (!placementFits && Flyout is { AllowsPresenterResizing: false, IsTargetPositionSet: false } && preferredPlacement != FlyoutBase.MajorPlacementMode.Full)
 		{
 			finalRect.X = Math.Max(visibleBounds.X, Math.Min(finalRect.X, visibleBounds.Right - finalRect.Width));
