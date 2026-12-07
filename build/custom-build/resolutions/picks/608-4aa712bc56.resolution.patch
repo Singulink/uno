@@ -1,0 +1,369 @@
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock_IndexEdges.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock_IndexEdges.skia.cs
+index 5e67c4243e1588eab9142b0e5ae3360cd9628528..7a1b4a5189beb260cff1fdd06d6e1df08ca04067 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock_IndexEdges.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock_IndexEdges.skia.cs
+@@ -858,7 +858,9 @@ public class Given_TextBlock_IndexEdges
+ 		};
+ 		try
+ 		{
+-			var bounds = await UITestHelper.Load(textBlock);
++			await UITestHelper.Load(textBlock);
++			// The block's 300 px box, which its screenshot shows: its ActualWidth is only its text's, placed at the right edge here.
++			var bounds = textBlock.TransformToVisual(null).TransformBounds(new Rect(0, 0, textBlock.RenderSize.Width, textBlock.RenderSize.Height));
+ 			var injector = InputInjector.TryCreate() ?? throw new InvalidOperationException("Failed to init the InputInjector");
+ 			using (var finger = injector.GetFinger())
+ 			{
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock_SpellCheckSquiggles.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock_SpellCheckSquiggles.skia.cs
+index 36724589d071811966801a8d5b9465b9939da221..a41bcde92bb4e00491c4a2e306b7dc694dd509f2 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock_SpellCheckSquiggles.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock_SpellCheckSquiggles.skia.cs
+@@ -36,9 +36,9 @@ public class Given_TextBlock_SpellCheckSquiggles
+ 			await WindowHelper.WaitForIdle();
+ 
+ 			var placed = (UnicodeText)SUT.ParsedText;
+-			Assert.AreEqual(SUT.ActualWidth, placed.AvailableSize.Width, 0.01, "Precondition: the layout is placed at the arranged width.");
++			Assert.AreEqual(SUT.RenderSize.Width, placed.AvailableSize.Width, 0.01, "Precondition: the layout is placed at the arranged width.");
+ 
+-			var fresh = new TextBlock { Text = text, TextAlignment = alignment, HorizontalAlignment = HorizontalAlignment.Left, IsSpellCheckEnabled = true, Width = SUT.ActualWidth };
++			var fresh = new TextBlock { Text = text, TextAlignment = alignment, HorizontalAlignment = HorizontalAlignment.Left, IsSpellCheckEnabled = true, Width = SUT.RenderSize.Width };
+ 			panel.Children.Add(fresh);
+ 			await WindowHelper.WaitForLoaded(fresh);
+ 			await WindowHelper.WaitForIdle();
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextLayoutView.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextLayoutView.skia.cs
+index 8d59b19412ae83b12180bc86079c69ee59a05845..aac8ba4a72561fa56f3ae09c99ad6ab712e61ef9 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextLayoutView.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextLayoutView.skia.cs
+@@ -183,12 +183,16 @@ public class Given_TextLayoutView
+ 		return right < 0 ? (Rect?)null : new Rect(left, top, right - left + 1, bottom - top + 1);
+ 	}
+ 
++	// The element's own box in the window, which its screenshot shows. (A TextBlock's ActualWidth is only its text's.)
++	private static Rect RenderBoundsOf(FrameworkElement element)
++		=> element.TransformToVisual(null).TransformBounds(new Rect(0, 0, element.RenderSize.Width, element.RenderSize.Height));
++
+ 	private static async Task<Rect> InkOf(FrameworkElement element, Func<Windows.UI.Color, bool> match, string context)
+ 	{
+ 		await WindowHelper.WaitForIdle();
+ 		await UITestHelper.WaitForRender();
+ 		var bitmap = await UITestHelper.ScreenShot(element);
+-		var scale = bitmap.Width / element.ActualWidth;
++		var scale = bitmap.Width / element.RenderSize.Width;
+ 		var ink = FindInk(bitmap, match) ?? throw new AssertFailedException($"{context}: no ink found (missing font or blank render)");
+ 		return new Rect(ink.X / scale, ink.Y / scale, ink.Width / scale, ink.Height / scale);
+ 	}
+@@ -243,7 +247,7 @@ public class Given_TextLayoutView
+ 
+ 			await LoadOnWhite(textBlock);
+ 			var ink = await InkOf(textBlock, IsBlue, "the link");
+-			var origin = textBlock.GetAbsoluteBounds();
++			var origin = RenderBoundsOf(textBlock);
+ 			mouse.MoveTo(new Point(origin.X + ink.X + ink.Width / 2, origin.Y + ink.Y + ink.Height / 2));
+ 			await WindowHelper.WaitForIdle();
+ 			mouse.Press();
+@@ -280,7 +284,7 @@ public class Given_TextLayoutView
+ 		{
+ 			await LoadOnWhite(textBlock);
+ 			var ink = await InkOf(textBlock, IsBlue, "the target word");
+-			var origin = textBlock.GetAbsoluteBounds();
++			var origin = RenderBoundsOf(textBlock);
+ 			var y = origin.Y + ink.Y + ink.Height / 2;
+ 			// The word's logical start is on its right when it is right-to-left script.
+ 			var targetIsRtl = target.Any(c => c >= 0x0590 && c <= 0x06FF);
+@@ -673,7 +677,7 @@ public class Given_TextLayoutView
+ 		{
+ 			await CloseOpenPopups();
+ 			await UITestHelper.Load(textBlock);
+-			var bounds = textBlock.GetAbsoluteBounds();
++			var bounds = RenderBoundsOf(textBlock);
+ 			var injector = InputInjector.TryCreate() ?? throw new InvalidOperationException("Failed to init the InputInjector");
+ 			using var finger = injector.GetFinger();
+ 			// On the second word from the right, at three quarters of the width.
+@@ -975,7 +979,7 @@ public class Given_TextLayoutView
+ 				Assert.IsTrue(((UnicodeText)SUT.ParsedText).SharesShapingWith(shaped), "the narrower layout reuses the shaping");
+ 			}
+ 
+-			var width = SUT.ActualWidth;
++			var width = SUT.RenderSize.Width;
+ 			Assert.IsTrue(width < hostWidth - 20, $"arranged narrower than measured ({width} in {hostWidth})");
+ 			Assert.AreEqual(width - padding.Left - padding.Right, ((UnicodeText)SUT.ParsedText).AvailableSize.Width, 0.01, "the drawn layout is the one at the arranged width");
+ 
+@@ -1055,7 +1059,7 @@ public class Given_TextLayoutView
+ 				Assert.AreEqual(freshView.GetIndexAt(point, false, true), view.GetIndexAt(point, false, true), $"hit-test in {i}");
+ 			}
+ 			Assert.AreEqual(freshView.ContentTransform, view.ContentTransform, "content transform");
+-			// In the screenshots' own pixels: InkOf scales by ActualWidth, which a TextBlock reports as its desired width.
++			// In the screenshots' own pixels.
+ 			await UITestHelper.WaitForRender();
+ 			var freshInk = FindInk(await UITestHelper.ScreenShot(fresh), IsInk) ?? throw new AssertFailedException("no ink in the fresh block");
+ 			var reusedInk = FindInk(await UITestHelper.ScreenShot(SUT), IsInk) ?? throw new AssertFailedException("no ink in the reused block");
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextMirror.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextMirror.cs
+index a2f621f25c5f4f3015f9fc2dc7a42f58829c829d..e14762db195d192ff53c5e8e16bab86c6398f6f7 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextMirror.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextMirror.cs
+@@ -223,25 +223,36 @@ public class Given_TextMirror
+ 		Assert.IsTrue(content.Left >= ink.left && content.Left <= ink.right, $"{alignment}: flyout content at {content.Left}, text ink {ink.left} to {ink.right}");
+ 	}
+ 
+-	// Pins what this branch does, not WinUI's value: with a horizontal margin, the flyout of a right-to-left TextBlock starts
+-	// the margin's width left of WinUI's place, because TextBlock.ActualWidth is its DesiredSize (margin included: 162 for
+-	// a 112 px text and a 50 px margin), and under the mirror the extra width reaches left. WinUI's ActualWidth is the
+-	// text's width. Fixing ActualWidth updates this test (WinUI's x is in the last column; its text is 105 px wide).
++	// With a horizontal margin, the flyout of a right-to-left TextBlock still starts under its text: the anchor is ActualWidth
++	// wide, the text's width without the margin (CTextBlock::GetActualWidth), from the block's right edge. The text's width
++	// comes from a plain block and the presenter's inset from the same flyout on a left-to-right block, so the expectation
++	// holds with any font. WinUI's x, measured with its 105 px text, is the last column, asserted on WinUI.
+ 	[TestMethod]
+ 	[RequiresScaling(1f)]
+-	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
+-	[DataRow(HorizontalAlignment.Stretch, 50, 0, 276, 332)]
+-	[DataRow(HorizontalAlignment.Stretch, 0, 50, 226, 282)]
+-	[DataRow(HorizontalAlignment.Left, 50, 0, 38, 88)]
+-	[DataRow(HorizontalAlignment.Left, 0, 50, -12, 38)]
+-	[DataRow(HorizontalAlignment.Right, 50, 0, 276, 332)]
+-	[DataRow(HorizontalAlignment.Right, 0, 50, 226, 282)]
+-	[DataRow(HorizontalAlignment.Center, 50, 0, 157, 210)]
+-	[DataRow(HorizontalAlignment.Center, 0, 50, 107, 160)]
+-	public async Task When_Rtl_TextBlock_Flyout_With_Margin_Uses_ActualWidth(HorizontalAlignment alignment, int marginLeft, int marginRight, double expectedX, double winUIX)
++	[DataRow(HorizontalAlignment.Stretch, 50, 0, 332)]
++	[DataRow(HorizontalAlignment.Stretch, 0, 50, 282)]
++	[DataRow(HorizontalAlignment.Left, 50, 0, 88)]
++	[DataRow(HorizontalAlignment.Left, 0, 50, 38)]
++	[DataRow(HorizontalAlignment.Right, 50, 0, 332)]
++	[DataRow(HorizontalAlignment.Right, 0, 50, 282)]
++	[DataRow(HorizontalAlignment.Center, 50, 0, 210)]
++	[DataRow(HorizontalAlignment.Center, 0, 50, 160)]
++	public async Task When_Rtl_TextBlock_Flyout_With_Margin_Uses_ActualWidth(HorizontalAlignment alignment, int marginLeft, int marginRight, double winUIX)
+ 	{
+-		var (_, content, _) = await ShowFlyoutAt(FlowDirection.RightToLeft, alignment, new Thickness(marginLeft, 50, marginRight, 0), double.NaN, new FlyoutShowOptions { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft });
+-		Assert.AreEqual(expectedX, content.Left, 2, $"{alignment}, margin {marginLeft}/{marginRight}: flyout content at {content.Left} in the host (WinUI: {winUIX})");
++		var reference = new TextBlock { Text = Latin, FontSize = 20, HorizontalAlignment = HorizontalAlignment.Left };
++		await UITestHelper.Load(reference);
++		var textWidth = reference.ActualWidth;
++
++		var options = new FlyoutShowOptions { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft };
++		var (ltrBlock, ltrContent, _) = await ShowFlyoutAt(FlowDirection.LeftToRight, HorizontalAlignment.Left, new Thickness(0, 50, 0, 0), double.NaN, options);
++		var inset = ltrContent.Left - ltrBlock.Left;
++		var (block, content, _) = await ShowFlyoutAt(FlowDirection.RightToLeft, alignment, new Thickness(marginLeft, 50, marginRight, 0), double.NaN, options);
++
++		var message = $"{alignment}, margin {marginLeft}/{marginRight}: flyout content at {content.Left} in the host, block {block.Left} to {block.Right}, text {textWidth}, inset {inset} (WinUI: {winUIX})";
++		Assert.AreEqual(block.Right - textWidth + inset, content.Left, 2, message);
++#if WINAPPSDK
++		Assert.AreEqual(winUIX, content.Left, 2, message);
++#endif
+ 	}
+ 
+ 	// A TextBlock with red text in a 400 x 200 host, a flyout with a 20 x 20 content shown at it: the block's and the content's
+diff --git a/src/Uno.UI/Behaviors/VisibleBoundsPadding.cs b/src/Uno.UI/Behaviors/VisibleBoundsPadding.cs
+index 51ad0f8bbb008ca2c0b04c8c5f9c9910f700a1ea..02e06007a7e405c981527e1018767f436d26eac1 100644
+--- a/src/Uno.UI/Behaviors/VisibleBoundsPadding.cs
++++ b/src/Uno.UI/Behaviors/VisibleBoundsPadding.cs
+@@ -317,7 +317,7 @@ namespace Uno.UI.Behaviors
+ 				{
+ 					// Get the spacing already provided by the alignment of the child relative to it ancestor at the root of the scrollable hierarchy.
+ 					var controlBounds = GetRelativeBounds(Owner, scrollableRoot);
+-					var rootBounds = new Rect(0, 0, scrollableRoot.ActualWidth, scrollableRoot.ActualHeight);
++					var rootBounds = new Rect(0, 0, scrollableRoot.ActualSize.X, scrollableRoot.ActualSize.Y);
+ 
+ 					// Adjust for existing spacing
+ 					visibilityPadding.Left -= controlBounds.Left - rootBounds.Left;
+@@ -397,7 +397,7 @@ namespace Uno.UI.Behaviors
+ 			{
+ 				return boundsOf
+ 					.TransformToVisual(relativeTo)
+-					.TransformBounds(new Rect(0, 0, boundsOf.ActualWidth, boundsOf.ActualHeight));
++					.TransformBounds(new Rect(0, 0, boundsOf.ActualSize.X, boundsOf.ActualSize.Y));
+ 			}
+ 		}
+ #endif
+diff --git a/src/Uno.UI/Media/NativeRenderTransformAdapter.cs b/src/Uno.UI/Media/NativeRenderTransformAdapter.cs
+index 65cb246bf9f0f95dfbbc58a31aa70fa0b51599a1..561c3639a371e5853ff2839b293fb53a279b6d3a 100644
+--- a/src/Uno.UI/Media/NativeRenderTransformAdapter.cs
++++ b/src/Uno.UI/Media/NativeRenderTransformAdapter.cs
+@@ -25,8 +25,9 @@ namespace Uno.UI.Media
+ 			Owner = owner;
+ 			Transform = transform;
+ 			CurrentOrigin = origin;
+-			CurrentSize = owner is IFrameworkElement fwElt
+-				? new Size(fwElt.ActualWidth, fwElt.ActualHeight)
++			// The layout's size, as ActualSize reads it (CUIElement::GetActualSize): a TextBlock's ActualWidth is only its text's.
++			CurrentSize = owner is UIElement element
++				? new Size(element.ActualSize.X, element.ActualSize.Y)
+ 				: new Size(0, 0);
+ 
+ 			// Partial constructor
+diff --git a/src/Uno.UI/UI/Xaml/Automation/Peers/AutomationPeer.mux.cs b/src/Uno.UI/UI/Xaml/Automation/Peers/AutomationPeer.mux.cs
+index 22f1dde1a195ea1c3c723f70183e90ba8fff9756..fc616d82232cd8735989c7ef3f4f8c4bede0ed50 100644
+--- a/src/Uno.UI/UI/Xaml/Automation/Peers/AutomationPeer.mux.cs
++++ b/src/Uno.UI/UI/Xaml/Automation/Peers/AutomationPeer.mux.cs
+@@ -310,13 +310,10 @@ partial class AutomationPeer
+ 				return true;
+ 			}
+ 
+-			// Check if element has zero size
+-			if (owner is FrameworkElement fe)
++			// Check if element has zero size: its layout box (a TextBlock's ActualWidth is only its text's)
++			if (owner is FrameworkElement { ActualSize: { X: 0 } or { Y: 0 } })
+ 			{
+-				if (fe.ActualWidth == 0 || fe.ActualHeight == 0)
+-				{
+-					return true;
+-				}
++				return true;
+ 			}
+ 
+ 			// Check if element is in the live visual tree (WinUI: IsActive on each ancestor)
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichTextBlock/RichTextBlock.cs b/src/Uno.UI/UI/Xaml/Controls/RichTextBlock/RichTextBlock.cs
+index 7a60b5b99e2fd92067fab102f945e0b8c5a04025..e639ecf290335a54af2b64e3772893d70903bdfb 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichTextBlock/RichTextBlock.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichTextBlock/RichTextBlock.cs
+@@ -603,8 +603,8 @@ namespace Microsoft.UI.Xaml.Controls
+ 
+ 		public override string GetAccessibilityInnerText() => GetPlainText();
+ 
+-		private protected override double GetActualWidth() => GetContentSize().Width;
+-		private protected override double GetActualHeight() => GetContentSize().Height;
++		private protected override double GetActualWidthCore() => GetContentSize().Width;
++		private protected override double GetActualHeightCore() => GetContentSize().Height;
+ 
+ 		// CRichTextBlock::GetActualWidth/GetActualHeight report what the block layout engine
+ 		// measured rather than the framework's DesiredSize, so neither an explicit size on the
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichTextBlock/RichTextBlockOverflow.mux.cs b/src/Uno.UI/UI/Xaml/Controls/RichTextBlock/RichTextBlockOverflow.mux.cs
+index 595a8d2bc5c27aa0fb28d432f87e996ea1f79f4c..6c20aa4155b577473a5e7f1ce9c13def7353fbde 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichTextBlock/RichTextBlockOverflow.mux.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichTextBlock/RichTextBlockOverflow.mux.cs
+@@ -48,9 +48,9 @@ partial class RichTextBlockOverflow : ILinkedTextContainer
+ 
+ 	// Mirrors CRichTextBlockOverflow::GetActualWidth/GetActualHeight: the size reported is the
+ 	// one the block layout engine measured for the slice this element hosts, not the arrange slot.
+-	private protected override double GetActualWidth() => (_pPageNode?.GetDesiredSize() ?? DesiredSize).Width;
++	private protected override double GetActualWidthCore() => (_pPageNode?.GetDesiredSize() ?? DesiredSize).Width;
+ 
+-	private protected override double GetActualHeight() => (_pPageNode?.GetDesiredSize() ?? DesiredSize).Height;
++	private protected override double GetActualHeightCore() => (_pPageNode?.GetDesiredSize() ?? DesiredSize).Height;
+ 
+ 	// Returns the per-element TextView for just this element (no knowledge of linked layout).
+ 	internal RichTextBlockView? GetSingleElementTextView() => _pTextView;
+diff --git a/src/Uno.UI/UI/Xaml/Controls/ScrollViewer/ScrollViewer.cs b/src/Uno.UI/UI/Xaml/Controls/ScrollViewer/ScrollViewer.cs
+index 0f3f3a2e239757da5b85f8a0e822460cec9353dc..034a5d1646c07149090499452f3f780821deea98 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/ScrollViewer/ScrollViewer.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/ScrollViewer/ScrollViewer.cs
+@@ -737,9 +737,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 					var isStretchAlign = isHorizontal ? fe.HorizontalAlignment == HorizontalAlignment.Stretch : fe.VerticalAlignment == VerticalAlignment.Stretch;
+ 					var actual = isHorizontal ? fe.ActualWidth : fe.ActualHeight;
+ 					if (actual > 0 && isStretchAlign &&
+-						// Due to #2269, TextBlock ActualSize is implemented via DesiredSize
+-						// which includes the Margin already. We just let it flow to the next block
+-						// to avoid including margin twice here.
++						// A TextBlock's actual size is its text's, not its arranged size: take its desired size below.
+ 						fe is not TextBlock
+ 					)
+ 					{
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs b/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
+index 0ab971b917c8abc10b7a54e8b38d685990a4b7da..77205b9227d2adf4d8f566d9c2e47ab7451c2335 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
+@@ -1636,9 +1636,29 @@ namespace Microsoft.UI.Xaml.Controls
+ 
+ 		public override string GetAccessibilityInnerText() => Text;
+ 
+-		// This approximates UWP behavior
+-		private protected override double GetActualWidth() => DesiredSize.Width;
+-		private protected override double GetActualHeight() => DesiredSize.Height;
++		private protected override double GetActualWidthCore() => GetTextSizeWithPadding().Width;
++		private protected override double GetActualHeightCore() => GetTextSizeWithPadding().Height;
++
++		// MUX Reference TextBlock.cpp, CTextBlock::GetActualWidth/GetActualHeight: the size of the text as last laid
++		// out (in measure, or again in arrange) plus the padding. Neither the margin, the Width/MinWidth/MaxWidth, the
++		// arrange slot nor layout rounding plays a part, and it is 0 before the first measure.
++		private Size GetTextSizeWithPadding()
++		{
++			var textSize = _lastParsedTextCreationValues.outSize;
++			if (textSize.IsEmpty)
++			{
++				return default;
++			}
++
++			// MUX Reference ParagraphNode.cpp, ParagraphNode::Measure: Clip takes WinUI's block layout path, where a trimmed
++			// line counts no wider than the width it was measured at (an arrange at another width doesn't change it).
++			if (TextTrimming == TextTrimming.Clip && textSize.Width > _textLayoutWidth)
++			{
++				textSize.Width = _textLayoutWidth;
++			}
++
++			return textSize.Add(Padding);
++		}
+ 
+ 		internal override void UpdateThemeBindings(Data.ResourceUpdateReason updateReason)
+ 		{
+@@ -2320,6 +2340,17 @@ namespace Microsoft.UI.Xaml.Controls
+ 					ParsedText = reused;
+ 					_lastParsedTextCreationValues.availableSize = availableSizeWithoutPadding;
+ 				}
++				else if (CustomTextLayout is null
++					&& TextTrimming == TextTrimming.Clip
++					&& ParsedText is UnicodeText { KeepsWholeText: true } clipped)
++				{
++					// MUX Reference ParagraphNode.cpp, ParagraphNode::ArrangeCore: a clipped block keeps the lines it was measured
++					// with and places them in the arranged width; it isn't laid out again. WinUI formats each kept line again from
++					// its start at the arrange width, so the measured line ends are only WinUI's when measure dropped no line
++					// (MaxLines, the height); otherwise the text is laid out again at the arranged width.
++					ParsedText = clipped.AtSize(availableSizeWithoutPadding);
++					_lastParsedTextCreationValues.availableSize = availableSizeWithoutPadding;
++				}
+ 				else
+ 				{
+ 					ParsedText = ParseText(availableSizeWithoutPadding, out arrangedSize);
+diff --git a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
+index 4a6591e54324574a5a09d703047d16a8e4cf1079..677ec4ff3699fec2510937b3d81558682d34e338 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
+@@ -1357,6 +1357,16 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 	// measure kept still count as fitting there. WinUI never lays a text out again at its arranged height.
+ 	private const double ArrangeSizeTolerance = 0.05;
+ 
++	/// <summary>
++	/// This layout's lines placed at another available size, even one at which laying the text out again would break them
++	/// differently. A clipped TextBlock keeps the lines it was measured with when arranged at another width, as WinUI's
++	/// block layout does (ParagraphNode::ArrangeCore formats the measure's lines at the arrange width).
++	/// </summary>
++	internal UnicodeText AtSize(Size availableSize) => new UnicodeText(this, availableSize);
++
++	/// <summary>Whether this layout's lines hold the whole text: neither MaxLines nor the available height dropped any.</summary>
++	internal bool KeepsWholeText => _lines.Count == 0 || _lines[^1].end >= _text.Length;
++
+ 	// No upper bound when no comparison overflowed: an infinite size then compares the same.
+ 	private static bool IsInReuseRange(double value, double min, double maxExclusive)
+ 		=> value >= min && (value < maxExclusive || double.IsPositiveInfinity(maxExclusive));
+diff --git a/src/Uno.UI/UI/Xaml/FrameworkElement.crossruntime.cs b/src/Uno.UI/UI/Xaml/FrameworkElement.crossruntime.cs
+index f308ac7f3033fc5a4a1e4cf8c201445e81907465..531c8cd27d8555cbdf7e38f48f36717ca7118ab2 100644
+--- a/src/Uno.UI/UI/Xaml/FrameworkElement.crossruntime.cs
++++ b/src/Uno.UI/UI/Xaml/FrameworkElement.crossruntime.cs
+@@ -27,8 +27,8 @@ namespace Microsoft.UI.Xaml
+ 
+ 		internal bool WantsSizeChanged => SizeChanged != null;
+ 
+-		public double ActualWidth => GetActualWidth();
+-		public double ActualHeight => GetActualHeight();
++		public double ActualWidth => GetActualWidthCore();
++		public double ActualHeight => GetActualHeightCore();
+ 
+ 		#region HorizontalAlignment Dependency Property
+ 		[GeneratedDependencyProperty(
+diff --git a/src/Uno.UI/UI/Xaml/FrameworkElement.cs b/src/Uno.UI/UI/Xaml/FrameworkElement.cs
+index ed9c67d64c03814685c35a93392b493d0fe9c6fc..9ef34876ed37009ae457eb9f12faac5dd666bf12 100644
+--- a/src/Uno.UI/UI/Xaml/FrameworkElement.cs
++++ b/src/Uno.UI/UI/Xaml/FrameworkElement.cs
+@@ -142,6 +142,13 @@ namespace Microsoft.UI.Xaml
+ 		internal void UpdateRenderTransformSize(Size newSize)
+ 			=> _renderTransform?.UpdateSize(newSize);
+ 
++		// What the ActualWidth/ActualHeight properties report. WinUI's property getters call a virtual that TextBlock and
++		// RichTextBlock override with their text's size (CTextBlock::GetActualWidth), while ActualSize and the framework read
++		// the layout's size, GetActualWidth() below (CUIElement::GetActualSize), which they don't override.
++		private protected virtual double GetActualWidthCore() => GetActualWidth();
++
++		private protected virtual double GetActualHeightCore() => GetActualHeight();
++
+ 		private protected override double GetActualHeight()
+ 		{
+ 			var height = Height;

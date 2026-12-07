@@ -1,0 +1,22 @@
+fix(textblock): Mirror the painted bounds of right-to-left text
+
+#27291 bounds what a TextBlock paints by its lines' extent, taken from
+the text engine and moved by the padding. #27372 mirrors a
+right-to-left TextBlock as an element, as WinUI does, and mirrors its
+text back where it is drawn (TextLayoutView): the engine's extent is
+physical, the block's space is mirrored. The bounds stayed physical, so
+a highlight past a wrapped right-to-left line was outside them: left on
+screen after the selection went, and culled when the block was outside
+a clip.
+
+Map the extent through the block's text view, as the drawing does: the
+padding (and the text origin's top) where the drawing puts it, mirrored
+when right to left. Left to right, nothing changes.
+
+The highlight test gets right-to-left rows for every alignment, the
+padding and the line height, in Hebrew, Arabic and mixed text; the clip
+and culling tests get right-to-left rows.
+
+Fix-up between #27291 and #27372. Upstream it belongs in #27372, which
+mirrors the block; it needs #27291 under it.
+

@@ -1,0 +1,215 @@
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.RichTextLayout.cs b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.RichTextLayout.cs
+index 6dd58fc334..c1dabecfd3 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.RichTextLayout.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.RichTextLayout.cs
+@@ -174,8 +174,9 @@ partial class RichEditBox
+ 					block.AlignmentIncludesTrailingWhitespace,
+ 					block.IgnoreTrailingCharacterSpacing,
+ 					out size,
+-					_shapingCache,
+-					includeLineGap: false);
++					shapingCache: _shapingCache ??= new(),
++					includeLineGap: false,
++					options: new UnicodeTextOptions { ParagraphDirectionFromRuns = true });
+ 			}
+ 
+ 			var layoutKey = new RichParagraphLayoutKey(
+@@ -352,13 +353,11 @@ partial class RichEditBox
+ 					source._layoutForeground,
+ 					block.AlignmentIncludesTrailingWhitespace,
+ 					block.IgnoreTrailingCharacterSpacing,
+-					out var paragraphSize,
+-					_shapingCache,
+-					suppressEndingNewLineLine,
+-					includeLineGap: false);
+-				paragraph.StoreLayout(layoutKey, parsedText, paragraphSize);
+-				_paragraphLayoutRebuildCount++;
+-				layoutChanged = true;
++					out size,
++					shapingCache: source.BlockShapingCache,
++					suppressEndingNewLineLine: !request.IsLast,
++					includeLineGap: false,
++					options: new UnicodeTextOptions { BaseRightToLeft = request.BaseRightToLeft, ParagraphDirectionFromRuns = true });
+ 			}
+ 		}
+ 
+diff --git a/src/Uno.UI/UI/Xaml/Documents/RichTextServices/Skia/ISkiaParagraphSource.cs b/src/Uno.UI/UI/Xaml/Documents/RichTextServices/Skia/ISkiaParagraphSource.cs
+deleted file mode 100644
+index 357ec1117f..0000000000
+--- a/src/Uno.UI/UI/Xaml/Documents/RichTextServices/Skia/ISkiaParagraphSource.cs
++++ /dev/null
+@@ -1,27 +0,0 @@
+-﻿// Copyright (c) Microsoft Corporation. All rights reserved.
+-// Licensed under the MIT License. See LICENSE in the project root for license information.
+-
+-#nullable enable
+-
+-namespace Microsoft.UI.Xaml.Documents.RichTextServices;
+-
+-/// <summary>
+-/// Uno-specific bridge between a <see cref="TextSource"/> and the Skia
+-/// <see cref="ParsedText"/> engine. WinUI feeds the line formatter character
+-/// runs one at a time; Uno's ParsedText lays out a whole paragraph in a single
+-/// pass from its leaf inlines, so the Uno text source exposes that input here.
+-/// </summary>
+-internal interface ISkiaParagraphSource
+-{
+-	// The pre-order leaf inlines of the paragraph, as consumed by ParsedText.
+-	Inline[] GetLeafInlines();
+-
+-	// The default line height (the default font's size), used when the paragraph
+-	// is empty.
+-	float DefaultLineHeight { get; }
+-
+-	// Creates and formats the ObjectRun of an InlineUIContainer, measuring its child against the embedded element host.
+-	// Like WinUI's GetTextRun it is only called for objects the layout reaches, so a continuation never formats (and
+-	// re-hosts) the objects of a previous link.
+-	(ObjectRun Run, ObjectRunMetrics Metrics)? FormatInlineObject(InlineUIContainer container, float paragraphWidth);
+-}
+diff --git a/src/Uno.UI/UI/Xaml/Documents/RichTextServices/Skia/SkiaTextFormatter.cs b/src/Uno.UI/UI/Xaml/Documents/RichTextServices/Skia/SkiaTextFormatter.cs
+deleted file mode 100644
+index 33663337e0..0000000000
+--- a/src/Uno.UI/UI/Xaml/Documents/RichTextServices/Skia/SkiaTextFormatter.cs
++++ /dev/null
+@@ -1,77 +0,0 @@
+-﻿// Copyright (c) Microsoft Corporation. All rights reserved.
+-// Licensed under the MIT License. See LICENSE in the project root for license information.
+-// MUX Reference TextFormatter.h (FormatLine), tag winui3/release/2.4.0, commit e8442d07a
+-
+-#nullable enable
+-
+-using Windows.Foundation;
+-
+-namespace Microsoft.UI.Xaml.Documents.RichTextServices;
+-
+-/// <summary>
+-/// Skia implementation of <see cref="TextFormatter"/> over the Uno ParsedText
+-/// engine.
+-///
+-/// WinUI's FormatLine produces one line at a time and threads an opaque
+-/// TextLineBreak continuation token between calls. ParsedText instead lays out
+-/// the whole paragraph in a single pass into a list of RenderLines. This adapter
+-/// reconciles the two (plan "Strategy B"): a FormatLine without a previous break
+-/// runs ParseText from the current inputs, then each call vends the next
+-/// RenderLine as a <see cref="SkiaTextLine"/> and mints a
+-/// <see cref="SkiaTextLineBreak"/> carrying that layout and the following line
+-/// index (null on the last line, which terminates the caller's loop).
+-/// </summary>
+-internal sealed class SkiaTextFormatter : TextFormatter
+-{
+-	// Stateless: like Line Services, formatted lines never outlive the break chain that produced them.
+-	public static SkiaTextFormatter Instance { get; } = new();
+-
+-	public override TextLine FormatLine(
+-		TextSource textSource,
+-		uint firstCharIndex,
+-		double wrappingWidth,
+-		TextParagraphProperties textParagraphProperties,
+-		TextLineBreak? previousLineBreak,
+-		TextRunCache? textRunCache)
+-	{
+-		var previousBreak = previousLineBreak as SkiaTextLineBreak;
+-
+-		ParsedText parsed;
+-		int index;
+-		if (previousBreak is not null && ReferenceEquals(previousBreak.TextSource, textSource) && previousBreak.WrappingWidth == wrappingWidth)
+-		{
+-			// A continuation resumes its own pass.
+-			parsed = previousBreak.ParsedText;
+-			index = previousBreak.NextLineIndex;
+-		}
+-		else
+-		{
+-			// Another source (an overflow's paragraph, which also hosts its inline objects) or width re-formats.
+-			// Line ordinals don't carry across layouts, so resume at the character break as LsCreateLine does.
+-			parsed = Parse((ISkiaParagraphSource)textSource, wrappingWidth, textParagraphProperties, (int)firstCharIndex, out index);
+-		}
+-
+-		var lines = parsed.RenderLines;
+-		var renderLine = lines[index];
+-		var nextBreak = index + 1 < lines.Count ? new SkiaTextLineBreak(textSource, parsed, wrappingWidth, index + 1) : null;
+-
+-		return new SkiaTextLine(parsed, renderLine, index, nextBreak, textParagraphProperties);
+-	}
+-
+-	private static ParsedText Parse(ISkiaParagraphSource source, double wrappingWidth, TextParagraphProperties textParagraphProperties, int resumeCharIndex, out int resumeLineIndex)
+-		=> ParsedText.ParseText(
+-			new Size(wrappingWidth, double.PositiveInfinity),
+-			source.GetLeafInlines(),
+-			source.DefaultLineHeight,
+-			maxLines: 0, // Format every line; paging / MaxLines is applied by the layout tree.
+-			lineHeight: 0, // Natural lines, as Line Services formats them: ParagraphNode applies LineHeight and the strategy.
+-			LineStackingStrategy.MaxHeight,
+-			textParagraphProperties.TextLineBounds,
+-			textParagraphProperties.TextAlignment,
+-			textParagraphProperties.TextWrapping,
+-			textParagraphProperties.FlowDirection,
+-			out _,
+-			resumeCharIndex,
+-			out resumeLineIndex,
+-			container => source.FormatInlineObject(container, (float)wrappingWidth));
+-}
+diff --git a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.Lines.cs b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.Lines.cs
+index 54d412f06f..6b2294c3d2 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.Lines.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.Lines.cs
+@@ -81,7 +81,7 @@ internal readonly partial struct UnicodeText
+ 			0,
+ 			0,
+ 			_endingLineContentTop,
+-			_endingNewLineLineHeight ?? _defaultFontDetails.LineHeight,
++			_endingNewLineLineHeight ?? _defaultFontDetails.GetLineHeight(_includeLineGap),
+ 			_endingLineBaselineOffset,
+ 			IsLineRightToLeft(null),
+ 			0,
+diff --git a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
+index 876bcb5395..9f3e2df537 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
+@@ -315,7 +315,8 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 
+ 	private static readonly Brush _blackBrush = new SolidColorBrush(Colors.Black);
+ 	private static readonly Dictionary<int, HashSet<IFontCacheUpdateListener>> _codepointToListeners = new();
+-	private static readonly Dictionary<string, HashSet<IFontCacheUpdateListener>> _fontFamilyToListeners = new();
++	// Texts waiting for a family to load, held weakly: a text that goes away while it waits can be collected.
++	private static readonly Dictionary<string, ConditionalWeakTable<IFontCacheUpdateListener, object?>> _fontFamilyToListeners = new();
+ 	// The symbols font is a cached FontDetails shared with the text that declares it; as a fallback it is a flagged copy.
+ 	private static readonly global::System.Runtime.CompilerServices.ConditionalWeakTable<FontDetails, FontDetails> _symbolsFallbacks = new();
+ 	private readonly string _text;
+@@ -415,9 +416,14 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 		ShapingCache? shapingCache = null,
+ 		bool suppressEndingNewLineLine = false,
+ 		bool includeLineGap = true,
++		in UnicodeTextOptions options = default,
+ 		IParsedText? previousLayout = null) // the layout this one replaces, whose shaping is reused if made from the same inputs; null not to keep this one's
+ 	{
+ 		CI.Assert(maxLines >= 0);
++		var resumeIndex = options.ResumeIndex;
++		var forcedEllipsisLine = options.ForcedEllipsisLine ?? -1;
++		var trimmingWidth = options.TrimmingWidth ?? (float)availableSize.Width;
++		var inlineContainers = options.InlineContainers;
+ 		_includeLineGap = includeLineGap;
+ 		_endingParagraphLayout = endingParagraphLayout;
+ 		_endingParagraphAlignment = endingParagraphAlignment;
+@@ -2198,7 +2204,7 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 	internal LineDraw GetLineDrawAt(int lineIndex, float top)
+ 		=> lineIndex < _lines.Count
+ 			? new LineDraw(lineIndex, new Vector2(0, top), GetLineContentTop(lineIndex) + top, CollectionsMarshal.AsSpan(_lines)[lineIndex].lineHeight)
+-			: new LineDraw(lineIndex, new Vector2(0, top), _endingLineContentTop + top, _endingNewLineLineHeight ?? _defaultFontDetails.LineHeight);
++			: new LineDraw(lineIndex, new Vector2(0, top), _endingLineContentTop + top, _endingNewLineLineHeight ?? _defaultFontDetails.GetLineHeight(_includeLineGap));
+ 
+ 	/// <summary>The layers this layout has something to draw in, apart from the glyphs, a selection and the caret.</summary>
+ 	internal TextDrawLayers GetContentLayers()
+@@ -2902,9 +2908,9 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 
+ 		if (caretRect is null && caret?.index == _text.Length && (lines is null || endingLineDraw is not null)) // ending new line or empty text
+ 		{
+-			var alignmentOffset = GetAlignmentOffsetForLine(null);
+-			var top = _endingLineContentTop;
+-			var height = _endingNewLineLineHeight ?? _defaultFontDetails.GetLineHeight(_includeLineGap);
++			var (alignmentOffset, top, height) = endingLineDraw is { } ending
++				? (GetAlignmentOffsetForLine(null) + ending.Translation.X, ending.BandTop, ending.BandHeight)
++				: (GetAlignmentOffsetForLine(null), _endingLineContentTop, _endingNewLineLineHeight ?? _defaultFontDetails.GetLineHeight(_includeLineGap));
+ 			caretRect = IsLineRightToLeft(null)
+ 				? new Rect(new Point(alignmentOffset - caret.Value.thickness, top), new Point(alignmentOffset, top + height))
+ 				: new Rect(new Point(alignmentOffset, top), new Point(alignmentOffset + caret.Value.thickness, top + height));

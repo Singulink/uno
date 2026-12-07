@@ -1,0 +1,15 @@
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextLayoutView.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextLayoutView.skia.cs
+index f3efe91670..aac8ba4a72 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextLayoutView.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextLayoutView.skia.cs
+@@ -855,8 +855,8 @@ public class Given_TextLayoutView
+ 			var inRoot = new Point(PhysicalX(displayBlock, engineRect.Left + 2), displayBlock.TransformToVisual(null).TransformPoint(new Point(0, engineRect.Top + engineRect.Height / 2)).Y);
+ 			var inBox = box.TransformToVisual(null).Inverse!.TransformPoint(inRoot);
+ 
+-			var holding = new Microsoft.UI.Input.HoldingEventArgs(1, Microsoft.UI.Input.PointerDeviceType.Touch, inBox, Microsoft.UI.Input.HoldingState.Started);
+-			box.SafeRaiseEvent(UIElement.HoldingEvent, new HoldingRoutedEventArgs(box, holding, box));
++			var holding = new Microsoft.UI.Input.HoldingEventArgs(1, Microsoft.UI.Input.PointerDeviceType.Touch, inBox, inRoot, Microsoft.UI.Input.HoldingState.Started);
++			box.SafeRaiseEvent(UIElement.HoldingEvent, new HoldingRoutedEventArgs(box, holding));
+ 			await WindowHelper.WaitForIdle();
+ 
+ 			var expected = displayBlock.ParsedText.GetIndexAt(new Point(engineRect.Left + 2, engineRect.Top + engineRect.Height / 2), true, true);

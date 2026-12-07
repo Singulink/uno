@@ -1,0 +1,721 @@
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock.cs
+index 34175d3b3801d6f9c464b10c0e89c977e8c99f98..8d1add2ae9ae981f751ae914033e91f1c81d3a1f 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock.cs
+@@ -1535,7 +1535,9 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 		[GitHubWorkItem("https://github.com/unoplatform/uno.hotdesign/issues/4327")]
+ 		public async Task When_Bound_To_TextBox_Text()
+ 		{
+-			var textblock = new TextBlock { Foreground = new SolidColorBrush(Colors.Red) };
++			// A TextBox draws its text at the top of its line box; a rounded TextBlock at the bottom of its rounded-up box
++			// (CTextBlock::GetContentRenderingOffset). Without layout rounding a TextBlock draws at the top too.
++			var textblock = new TextBlock { Foreground = new SolidColorBrush(Colors.Red), UseLayoutRounding = false };
+ 			var textbox = new TextBox { Text = "0", Foreground = new SolidColorBrush(Colors.Red) };
+ 
+ 			textblock.SetBinding(TextBlock.TextProperty,
+@@ -1556,7 +1558,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 				await UITestHelper.WaitForIdle();
+ 				var tb1 = await UITestHelper.ScreenShot(textbox.FindFirstDescendant<TextBlock>());
+ 				var tb2 = await UITestHelper.ScreenShot(textblock);
+-				for (int y = 0; y < 20; y++)
++				for (int y = 0; y < Math.Min(20, Math.Min(tb1.Height, tb2.Height)); y++)
+ 				{
+ 					for (int x = 0; x < 20; x++)
+ 					{
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock_LayoutRounding.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock_LayoutRounding.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..a38ca4a31e94fa02c28cb4ee0b97e9dacefb19e1
+--- /dev/null
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock_LayoutRounding.cs
+@@ -0,0 +1,411 @@
++﻿using System;
++using System.Runtime.InteropServices.WindowsRuntime;
++using System.Threading.Tasks;
++using Microsoft.UI;
++using Microsoft.UI.Xaml;
++using Microsoft.UI.Xaml.Controls;
++using Microsoft.UI.Xaml.Documents;
++using Microsoft.UI.Xaml.Media;
++using Microsoft.UI.Xaml.Media.Imaging;
++using Uno.UI.RuntimeTests.Helpers;
++using Windows.Foundation;
++using static Private.Infrastructure.TestServices;
++#if __SKIA__
++using Uno.UI.DevTools.Input;
++using Windows.UI.Input.Preview.Injection;
++#endif
++
++#nullable enable
++
++namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
++{
++	// With layout rounding, a TextBlock or RichTextBlock rounds its desired height up to a physical pixel and draws its
++	// text at the bottom of that box (CTextBlock::GetContentRenderingOffset, PageNode::GetContentRenderingOffset). The
++	// expectations come from the same element laid out without rounding: the baseline moves down by the difference. A
++	// renderer that draws baselines on whole pixel rows (Skia, DirectWrite) moves the ink by the rows the baseline crosses;
++	// one that doesn't (WebGPU) moves it by the exact difference. Either is accepted.
++	[TestClass]
++	[RunsOnUIThread]
++	public class Given_TextBlock_LayoutRounding
++	{
++		private const string OpenSans = "ms-appx:///Assets/Fonts/OpenSans/OpenSans-Regular.ttf#Open Sans";
++
++		[TestMethod]
++		[RequiresScaling(1f)]
++		[DataRow(OpenSans, 12.0)]
++		[DataRow(OpenSans, 14.0)]
++		[DataRow(OpenSans, 16.0)]
++		[DataRow(OpenSans, 20.0)]
++		[DataRow(OpenSans, 24.0)]
++		public async Task When_TextBlock_Is_Rounded_Then_Text_Is_At_The_Bottom(string font, double fontSize)
++			=> await AssertTextMoves(
++				new TextBlock { Text = "Hxg", FontFamily = new FontFamily(font), FontSize = fontSize },
++				new TextBlock { Text = "Hxg", FontFamily = new FontFamily(font), FontSize = fontSize, UseLayoutRounding = false });
++
++		[TestMethod]
++		[RequiresScaling(1f)]
++		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWin32 | RuntimeTestPlatforms.NativeWinUI)]
++		[DataRow("Segoe UI", 14.0)]
++		[DataRow("Segoe UI", 16.0)]
++		[DataRow("Segoe UI", 20.0)]
++		public async Task When_TextBlock_In_A_Windows_Font_Is_Rounded(string font, double fontSize)
++		{
++			await AssertTextMoves(
++				new TextBlock { Text = "Hxg", FontFamily = new FontFamily(font), FontSize = fontSize },
++				new TextBlock { Text = "Hxg", FontFamily = new FontFamily(font), FontSize = fontSize, UseLayoutRounding = false });
++		}
++
++		[TestMethod]
++		[RequiresScaling(1f)]
++		[DataRow(14.0)]
++		[DataRow(20.0)]
++		public async Task When_TextBlock_Has_Padding(double fontSize)
++		{
++			var padding = new Thickness(0, 3, 0, 2);
++			await AssertTextMoves(
++				new TextBlock { Text = "Hxg", FontFamily = new FontFamily(OpenSans), FontSize = fontSize, Padding = padding },
++				new TextBlock { Text = "Hxg", FontFamily = new FontFamily(OpenSans), FontSize = fontSize, Padding = padding, UseLayoutRounding = false });
++		}
++
++		[TestMethod]
++		[RequiresScaling(1f)]
++		[DataRow(14.0)]
++		[DataRow(16.0)]
++		[DataRow(20.0)]
++		public async Task When_RichTextBlock_Is_Rounded_Then_Text_Is_At_The_Bottom(double fontSize)
++		{
++			await AssertTextMoves(CreateRichTextBlock(fontSize, rounding: true), CreateRichTextBlock(fontSize, rounding: false));
++		}
++
++		// A RichTextBlockOverflow rounds its own height and moves its own text, as CRichTextBlockOverflow does. Its line is
++		// compared with the same line in an unrounded RichTextBlock.
++		[TestMethod]
++		[RequiresScaling(1f)]
++		[DataRow(14.0)]
++		[DataRow(20.0)]
++		public async Task When_RichTextBlockOverflow_Is_Rounded_Then_Text_Is_At_The_Bottom(double fontSize)
++		{
++			await AssertTextMoves(CreateOverflow(fontSize, rounding: true), CreateRichTextBlock(fontSize, rounding: false));
++		}
++
++		// A RichTextBlock's character rectangles move with its text.
++		[TestMethod]
++		[RequiresScaling(1f)]
++		[DataRow(14.0)]
++		[DataRow(24.0)]
++		public async Task When_RichTextBlock_Is_Rounded_Then_Character_Rect_Moves(double fontSize)
++		{
++			var rounded = CreateRichTextBlock(fontSize, rounding: true);
++			var unrounded = CreateRichTextBlock(fontSize, rounding: false);
++			var panel = new StackPanel { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
++			panel.Children.Add(rounded);
++			panel.Children.Add(unrounded);
++			WindowHelper.WindowContent = panel;
++			await WindowHelper.WaitForLoaded(panel);
++			await WindowHelper.WaitForIdle();
++
++			var textHeight = unrounded.DesiredSize.Height;
++			var adjustment = RoundUp(textHeight) - textHeight;
++			var roundedRect = ((Paragraph)rounded.Blocks[0]).ContentStart!.GetCharacterRect(LogicalDirection.Forward);
++			var unroundedRect = ((Paragraph)unrounded.Blocks[0]).ContentStart!.GetCharacterRect(LogicalDirection.Forward);
++
++			Assert.AreEqual(unroundedRect.Y + adjustment, roundedRect.Y, 0.01, "Character rect top");
++			Assert.AreEqual(unroundedRect.Height, roundedRect.Height, 0.01, "Character rect height");
++		}
++
++		// A Button's text: its ink is as far from the Button's top as a rounded TextBlock's ink is from its own top, plus
++		// the Button's chrome, so it sits where it does on WinUI.
++		[TestMethod]
++		[RequiresScaling(1f)]
++		[DataRow(14.0)]
++		[DataRow(20.0)]
++		public async Task When_Button_Centers_Its_Text(double fontSize)
++		{
++			var button = new Button
++			{
++				Content = "Hxg",
++				FontFamily = new FontFamily(OpenSans),
++				FontSize = fontSize,
++				Foreground = new SolidColorBrush(Colors.Black),
++				Background = new SolidColorBrush(Colors.White),
++				BorderThickness = new Thickness(0),
++				Padding = new Thickness(10, 7, 10, 7),
++			};
++			var unrounded = new TextBlock { Text = "Hxg", FontFamily = new FontFamily(OpenSans), FontSize = fontSize, UseLayoutRounding = false };
++
++			var unroundedInk = await InkCenter(unrounded);
++			var (snapped, exact) = ExpectedShifts(unrounded);
++			var buttonInk = await InkCenter(button);
++
++			AssertMoved(button.Padding.Top + unroundedInk, buttonInk, snapped, exact, "Ink in the Button");
++		}
++
++#if __SKIA__ // Uno's injected pointer
++		// A hyperlink is hit where it is drawn: at the text origin, below the padding and the rounding adjustment. The row
++		// above the first drawn row is outside the text, even though it is inside the unadjusted line.
++		[TestMethod]
++		[RequiresScaling(1f)]
++#if !HAS_INPUT_INJECTOR
++		[Ignore("InputInjector is not supported on this platform.")]
++#endif
++		public async Task When_Hyperlink_In_Padded_TextBlock_Is_Clicked()
++		{
++			var clicks = 0;
++			var hyperlink = new Hyperlink();
++			hyperlink.Inlines.Add(new Run { Text = "Link text" });
++			hyperlink.Click += (_, _) => clicks++;
++			var SUT = new TextBlock { FontFamily = new FontFamily(OpenSans), FontSize = 14, Padding = new Thickness(0, 10, 0, 0) };
++			SUT.Inlines.Add(hyperlink);
++			var unrounded = new TextBlock { Text = "Link text", FontFamily = new FontFamily(OpenSans), FontSize = 14, UseLayoutRounding = false };
++			var panel = new StackPanel { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
++			panel.Children.Add(SUT);
++			panel.Children.Add(unrounded);
++			WindowHelper.WindowContent = panel;
++			await WindowHelper.WaitForLoaded(panel);
++			await WindowHelper.WaitForIdle();
++
++			var textHeight = unrounded.DesiredSize.Height;
++			var adjustment = RoundUp(textHeight) - textHeight;
++			Assert.IsTrue(adjustment > 0.5, $"The test needs a rounding adjustment over half a pixel, got {adjustment:0.###}");
++			var origin = SUT.TransformToVisual(null).TransformPoint(new Point(0, 0));
++			Assert.AreEqual(Math.Round(origin.Y), origin.Y, 0.001, "The TextBlock sits on a whole pixel row");
++			var x = origin.X + SUT.ActualWidth / 2;
++			var textTop = origin.Y + SUT.Padding.Top + adjustment;
++
++			var injector = InputInjector.TryCreate() ?? throw new InvalidOperationException("Failed to init the InputInjector");
++			using var mouse = injector.GetMouse();
++
++			// The pixel row above the first drawn row: inside the line without the adjustment, outside it with.
++			mouse.MoveTo(new Point(x, origin.Y + SUT.Padding.Top + 0.3));
++			await WindowHelper.WaitForIdle();
++			mouse.Press();
++			mouse.Release();
++			await WindowHelper.WaitForIdle();
++			Assert.AreEqual(0, clicks, "Click on the row above the text");
++
++			mouse.MoveTo(new Point(x, textTop + textHeight / 2));
++			await WindowHelper.WaitForIdle();
++			mouse.Press();
++			mouse.Release();
++			await WindowHelper.WaitForIdle();
++			Assert.AreEqual(1, clicks, "Click on the text");
++		}
++
++		// The same in a RichTextBlockOverflow, which keeps its own adjustment and hit-tests through its own text origin.
++		[TestMethod]
++		[RequiresScaling(1f)]
++#if !HAS_INPUT_INJECTOR
++		[Ignore("InputInjector is not supported on this platform.")]
++#endif
++		public async Task When_Hyperlink_In_Padded_RichTextBlockOverflow_Is_Clicked()
++		{
++			var clicks = 0;
++			var hyperlink = new Hyperlink();
++			hyperlink.Inlines.Add(new Run { Text = "Link text" });
++			hyperlink.Click += (_, _) => clicks++;
++			var SUT = CreateOverflow(14, rounding: true, padding: new Thickness(0, 10, 0, 0), secondParagraph: hyperlink);
++			var unrounded = new TextBlock { Text = "Link text", FontFamily = new FontFamily(OpenSans), FontSize = 14, UseLayoutRounding = false };
++			var panel = new StackPanel { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
++			panel.Children.Add((RichTextBlock)SUT.Tag);
++			panel.Children.Add(SUT);
++			panel.Children.Add(unrounded);
++			WindowHelper.WindowContent = panel;
++			await WindowHelper.WaitForLoaded(panel);
++			await WindowHelper.WaitForIdle();
++
++			var textHeight = unrounded.DesiredSize.Height;
++			var adjustment = RoundUp(textHeight) - textHeight;
++			Assert.IsTrue(adjustment > 0.5, $"The test needs a rounding adjustment over half a pixel, got {adjustment:0.###}");
++			var origin = SUT.TransformToVisual(null).TransformPoint(new Point(0, 0));
++			Assert.AreEqual(Math.Round(origin.Y), origin.Y, 0.001, "The overflow sits on a whole pixel row");
++			var x = origin.X + unrounded.ActualWidth / 2;
++			var textTop = origin.Y + SUT.Padding.Top + adjustment;
++
++			var injector = InputInjector.TryCreate() ?? throw new InvalidOperationException("Failed to init the InputInjector");
++			using var mouse = injector.GetMouse();
++
++			// The link first: a press outside it starts a selection, which would make the next press a double click.
++			mouse.MoveTo(new Point(x, textTop + textHeight / 2));
++			await WindowHelper.WaitForIdle();
++			mouse.Press();
++			await WindowHelper.WaitForIdle();
++			mouse.Release();
++			await WindowHelper.WaitForIdle();
++			Assert.AreEqual(1, clicks, "Click on the text");
++
++			// The pixel row above the first drawn row: inside the line without the adjustment, outside it with.
++			mouse.MoveTo(new Point(x, origin.Y + SUT.Padding.Top + 0.3));
++			await WindowHelper.WaitForIdle();
++			mouse.Press();
++			await WindowHelper.WaitForIdle();
++			mouse.Release();
++			await WindowHelper.WaitForIdle();
++			Assert.AreEqual(1, clicks, "Click on the row above the text");
++		}
++
++		// A mouse selection in a padded TextBlock maps the pointer through the text origin: a drag from just inside the first
++		// character to just inside the end of the text selects all of it.
++		[TestMethod]
++		[RequiresScaling(1f)]
++#if !HAS_INPUT_INJECTOR
++		[Ignore("InputInjector is not supported on this platform.")]
++#endif
++		public async Task When_Padded_TextBlock_Is_Drag_Selected()
++		{
++			var SUT = new TextBlock
++			{
++				Text = "Hello world",
++				FontFamily = new FontFamily(OpenSans),
++				FontSize = 14,
++				IsTextSelectionEnabled = true,
++				Padding = new Thickness(60, 10, 0, 0),
++				HorizontalAlignment = HorizontalAlignment.Left,
++				VerticalAlignment = VerticalAlignment.Top,
++			};
++			WindowHelper.WindowContent = SUT;
++			await WindowHelper.WaitForLoaded(SUT);
++			await WindowHelper.WaitForIdle();
++
++			var origin = SUT.TransformToVisual(null).TransformPoint(new Point(0, 0));
++			var textLeft = origin.X + SUT.Padding.Left;
++			var textRight = origin.X + SUT.ActualWidth - SUT.Padding.Right;
++			var y = origin.Y + SUT.Padding.Top + (SUT.ActualHeight - SUT.Padding.Top) / 2;
++
++			var injector = InputInjector.TryCreate() ?? throw new InvalidOperationException("Failed to init the InputInjector");
++			using var mouse = injector.GetMouse();
++
++			mouse.MoveTo(new Point(textLeft + 1, y));
++			await WindowHelper.WaitForIdle();
++			mouse.Press();
++			mouse.MoveTo(new Point((textLeft + textRight) / 2, y));
++			mouse.MoveTo(new Point(textRight - 1, y));
++			mouse.Release();
++			await WindowHelper.WaitForIdle();
++
++			Assert.AreEqual("Hello world", SUT.SelectedText);
++		}
++#endif
++
++		private static RichTextBlock CreateRichTextBlock(double fontSize, bool rounding)
++		{
++			var richTextBlock = new RichTextBlock { FontFamily = new FontFamily(OpenSans), FontSize = fontSize, UseLayoutRounding = rounding };
++			var paragraph = new Paragraph();
++			paragraph.Inlines.Add(new Run { Text = "Hxg" });
++			richTextBlock.Blocks.Add(paragraph);
++			return richTextBlock;
++		}
++
++		// A RichTextBlockOverflow showing the second paragraph of its master, which holds only the first and is a whole
++		// number of pixels high.
++		private static RichTextBlockOverflow CreateOverflow(double fontSize, bool rounding, Thickness padding = default, Inline? secondParagraph = null)
++		{
++			var overflow = new RichTextBlockOverflow { Width = 200, UseLayoutRounding = rounding, Padding = padding };
++			var master = new RichTextBlock
++			{
++				FontFamily = new FontFamily(OpenSans),
++				FontSize = fontSize,
++				UseLayoutRounding = rounding,
++				Width = 200,
++				Height = Math.Ceiling(fontSize * 1.6),
++				MaxLines = 1,
++				OverflowContentTarget = overflow,
++			};
++			var first = new Paragraph();
++			first.Inlines.Add(new Run { Text = "Abc" });
++			var second = new Paragraph();
++			second.Inlines.Add(secondParagraph ?? new Run { Text = "Hxg" });
++			master.Blocks.Add(first);
++			master.Blocks.Add(second);
++			// ContentSource only finds the master once both are in the tree.
++			overflow.Tag = master;
++			return overflow;
++		}
++
++		private static async Task AssertTextMoves(FrameworkElement rounded, FrameworkElement unrounded)
++		{
++			var unroundedInk = await InkCenter(unrounded);
++			var textHeight = unrounded.DesiredSize.Height;
++			var (snapped, exact) = ExpectedShifts(unrounded);
++			var roundedInk = await InkCenter(rounded);
++
++			Assert.AreEqual(RoundUp(textHeight), rounded.DesiredSize.Height, 0.01, "Rounded height");
++			AssertMoved(unroundedInk, roundedInk, snapped, exact, $"Ink (text height {textHeight:0.###})");
++		}
++
++		// The antialiasing noise of an ink centre measured on whole pixel rows.
++		private const double InkTolerance = 0.2;
++
++		// How far the ink of the rounded element moves from the unrounded one's, with the baseline drawn on whole pixel
++		// rows and without: the rows the baseline crosses when it moves down by the rounding adjustment, or the adjustment.
++		private static (double snapped, double exact) ExpectedShifts(FrameworkElement unrounded)
++		{
++			var textHeight = unrounded.DesiredSize.Height;
++			var adjustment = RoundUp(textHeight) - textHeight;
++			var baseline = unrounded is TextBlock textBlock ? textBlock.BaselineOffset + textBlock.Padding.Top : ((RichTextBlock)unrounded).BaselineOffset;
++			var snapped = Math.Round(baseline + adjustment, MidpointRounding.AwayFromZero) - Math.Round(baseline, MidpointRounding.AwayFromZero);
++			return (snapped, adjustment);
++		}
++
++		private static void AssertMoved(double from, double actual, double snapped, double exact, string message)
++		{
++			var moved = actual - from;
++			Assert.IsTrue(
++				Math.Abs(moved - snapped) <= InkTolerance || Math.Abs(moved - exact) <= InkTolerance,
++				$"{message}: moved {moved:0.###}, expected {snapped:0.###} (baselines on whole rows) or {exact:0.###}");
++		}
++
++		private static double RoundUp(double value)
++		{
++			var scale = WindowHelper.XamlRoot.RasterizationScale;
++			return Math.Ceiling(value * scale) / scale;
++		}
++
++		// The ink's centre row (darkness-weighted), relative to the element's top, in DIPs at scale 1. The element stays in
++		// the window until the next one replaces it, so its layout can still be read.
++		private static async Task<double> InkCenter(FrameworkElement element)
++		{
++			element.HorizontalAlignment = HorizontalAlignment.Left;
++			element.VerticalAlignment = VerticalAlignment.Top;
++			UIElement content = element;
++			if (element is TextBlock textBlock)
++			{
++				textBlock.Foreground = new SolidColorBrush(Colors.Black);
++			}
++			else if (element is RichTextBlock richTextBlock)
++			{
++				richTextBlock.Foreground = new SolidColorBrush(Colors.Black);
++			}
++			else if (element is RichTextBlockOverflow { Tag: RichTextBlock master })
++			{
++				// The overflow shows its master's text, so the master goes above it; only the overflow's rows are counted.
++				master.Foreground = new SolidColorBrush(Colors.Black);
++				master.HorizontalAlignment = HorizontalAlignment.Left;
++				content = new StackPanel { Children = { master, element } };
++			}
++
++			var host = new Border { Background = new SolidColorBrush(Colors.White), Child = content, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
++
++			WindowHelper.WindowContent = host;
++			await WindowHelper.WaitForLoaded(element);
++			await WindowHelper.WaitForIdle();
++
++			var bitmap = new RenderTargetBitmap();
++			await bitmap.RenderAsync(host);
++			var pixels = (await bitmap.GetPixelsAsync()).ToArray();
++			var elementTop = element.TransformToVisual(host).TransformPoint(new Point(0, 0)).Y;
++			double sum = 0, weighted = 0;
++			for (var y = (int)Math.Floor(elementTop); y < bitmap.PixelHeight; y++)
++			{
++				for (var x = 0; x < bitmap.PixelWidth; x++)
++				{
++					var i = (y * bitmap.PixelWidth + x) * 4;
++					var ink = 255 - (pixels[i] + pixels[i + 1] + pixels[i + 2]) / 3.0;
++					sum += ink;
++					weighted += ink * (y + 0.5);
++				}
++			}
++
++			return sum > 0 ? weighted / sum - elementTop : double.NaN;
++		}
++	}
++}
+diff --git a/src/Uno.UI/UI/Xaml/Controls/Primitives/TextBoxTouchLoupe.cs b/src/Uno.UI/UI/Xaml/Controls/Primitives/TextBoxTouchLoupe.cs
+index dc5f2cad155a550efea70a85dac55b9894ec6c9c..a931d9c196555257b124342dd7dafc8b634fb0e8 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/Primitives/TextBoxTouchLoupe.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/Primitives/TextBoxTouchLoupe.cs
+@@ -57,6 +57,10 @@ internal sealed class TextBoxTouchLoupe
+ 			RenderTransform = _placement,
+ 			Child = _content
+ 		};
++
++		// The source is a TextBox's display block, which has no layout rounding adjustment and draws its text at its top:
++		// so must the copy.
++		_text.UseLayoutRounding = false;
+ 	}
+ 
+ 	// Test hook: whether the loupe is actually painted.
+diff --git a/src/Uno.UI/UI/Xaml/Controls/Primitives/TextSelectionGripperPresenter.cs b/src/Uno.UI/UI/Xaml/Controls/Primitives/TextSelectionGripperPresenter.cs
+index 001f071c5fe74e06c205b0bae0e5dc1a9e4f7bc4..12142e6062651d6c219e5f42b028e1ebf975053e 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/Primitives/TextSelectionGripperPresenter.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/Primitives/TextSelectionGripperPresenter.cs
+@@ -223,9 +223,10 @@ internal sealed class TextSelectionGripperPresenter
+ 
+ 			var rect = surface.ParsedText.GetRectForIndex(index);
+ 			rect.Width = TextBlock.CaretThickness;
+-			// ParsedText rects are relative to the text origin; the surface draws translated by its Padding.
+-			rect.X += surface.Padding.Left;
+-			rect.Y += surface.Padding.Top;
++			// ParsedText rects are relative to the text origin, which the surface draws at.
++			var origin = surface.TextOrigin;
++			rect.X += origin.X;
++			rect.Y += origin.Y;
+ 			gripper.Height = rect.Height + CaretWithStemAndThumb.ThumbSize;
+ 			var transform = surface.TransformToVisual(null);
+ 			// Cull on the point the thumb hangs from - the bottom-center of the caret line - rather than on the
+@@ -291,7 +292,7 @@ internal sealed class TextSelectionGripperPresenter
+ 		var surface = _host.GripperTextSurface;
+ 		var gripperIndex = gripper == _startGripper ? _host.SelectionLowerIndex : _host.SelectionUpperIndex;
+ 		var lineRect = surface.ParsedText.GetRectForIndex(gripperIndex);
+-		var lineCenterSurfaceY = surface.Padding.Top + lineRect.Y + lineRect.Height / 2;
++		var lineCenterSurfaceY = surface.TextOrigin.Y + lineRect.Y + lineRect.Height / 2;
+ 		gripper.GrabOffsetY = args.GetCurrentPoint(surface).Position.Y - lineCenterSurfaceY;
+ 	}
+ 
+@@ -308,12 +309,13 @@ internal sealed class TextSelectionGripperPresenter
+ 		// Subtract the grab offset captured on press so the drag samples the caret's own line (where the finger
+ 		// started relative to it), not the thumb's position a line below.
+ 		var moveSurface = args.GetCurrentPoint(surface).Position;
+-		var sampleY = moveSurface.Y - gripper.GrabOffsetY - surface.Padding.Top;
++		var origin = surface.TextOrigin;
++		var sampleY = moveSurface.Y - gripper.GrabOffsetY - origin.Y;
+ 
+ 		// A finger drifting above or below the text still moves the caret along the nearest line.
+ 		sampleY = surface.ParsedText.ClampYToLines(sampleY);
+ 
+-		var point = new Point(moveSurface.X - surface.Padding.Left, sampleY);
++		var point = new Point(moveSurface.X - origin.X, sampleY);
+ 		var index = Math.Max(0, surface.ParsedText.GetIndexAt(point, false, true));
+ 
+ 		if (_host.GripperMode == GripperMode.EndOnly)
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichTextBlock/RichTextBlock.mux.cs b/src/Uno.UI/UI/Xaml/Controls/RichTextBlock/RichTextBlock.mux.cs
+index 0ae414b8449143a7e2a17e9af6528a4586eaf7e6..df1a16bf1e7396d29412cb3e074a348b8bfc789f 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichTextBlock/RichTextBlock.mux.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichTextBlock/RichTextBlock.mux.cs
+@@ -37,6 +37,13 @@ namespace Microsoft.UI.Xaml.Controls
+ 	{
+ 		internal const float CaretThickness = 1;
+ 
++		// CRichTextBlock::m_layoutRoundingHeightAdjustment: how much layout rounding added to the desired height.
++		internal float m_layoutRoundingHeightAdjustment;
++
++		// Where the page's (0, 0) is in this element: the padding and the layout-rounding adjustment
++		// (PageNode::GetContentRenderingOffset), for drawing and hit-testing alike.
++		internal Point TextOrigin => new(Padding.Left, Padding.Top + m_layoutRoundingHeightAdjustment);
++
+ 		private Action? _selectionHighlightColorChanged;
+ 		private IDisposable? _selectionHighlightBrushChangedSubscription;
+ 		private readonly VirtualKeyModifiers _platformCtrlKey = Uno.UI.Helpers.DeviceTargetHelper.PlatformCommandModifier;
+@@ -183,11 +190,16 @@ namespace Microsoft.UI.Xaml.Controls
+ 				}
+ 			}
+ 
++			m_layoutRoundingHeightAdjustment = 0;
+ 			if (GetUseLayoutRounding())
+ 			{
+ 				var plateauScale = RootScale.GetRasterizationScaleForElement(this);
++				var pageNodeHeight = desiredSize.Height;
+ 				desiredSize.Width = ((int)Math.Ceiling(desiredSize.Width * plateauScale)) / plateauScale;
+ 				desiredSize.Height = ((int)Math.Ceiling(desiredSize.Height * plateauScale)) / plateauScale;
++
++				// The text is drawn at the bottom of the rounded-up box (PageNode::GetContentRenderingOffset).
++				m_layoutRoundingHeightAdjustment = (float)(desiredSize.Height - pageNodeHeight);
+ 			}
+ 
+ 			return desiredSize;
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichTextBlock/RichTextBlockOverflow.mux.cs b/src/Uno.UI/UI/Xaml/Controls/RichTextBlock/RichTextBlockOverflow.mux.cs
+index b651a14833c2c5952a844b3e37aedb96c27f210e..595a8d2bc5c27aa0fb28d432f87e996ea1f79f4c 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichTextBlock/RichTextBlockOverflow.mux.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichTextBlock/RichTextBlockOverflow.mux.cs
+@@ -24,6 +24,13 @@ namespace Microsoft.UI.Xaml.Controls;
+ partial class RichTextBlockOverflow : ILinkedTextContainer
+ {
+ 	// Fields unique to RichTextBlockOverflow.
++	// CRichTextBlockOverflow::m_layoutRoundingHeightAdjustment: how much layout rounding added to the desired height.
++	internal float m_layoutRoundingHeightAdjustment;
++
++	// Where the page's (0, 0) is in this element: the padding and the layout-rounding adjustment
++	// (PageNode::GetContentRenderingOffset), for drawing and hit-testing alike.
++	internal Point TextOrigin => new(Padding.Left, Padding.Top + m_layoutRoundingHeightAdjustment);
++
+ 	private RichTextBlock? _pMaster;
+ 	private ILinkedTextContainer? _pPreviousLink;
+ 
+@@ -270,11 +277,16 @@ partial class RichTextBlockOverflow : ILinkedTextContainer
+ 			}
+ 		}
+ 
++		m_layoutRoundingHeightAdjustment = 0;
+ 		if (GetUseLayoutRounding())
+ 		{
+ 			var plateauScale = RootScale.GetRasterizationScaleForElement(this);
++			var pageNodeHeight = desiredSize.Height;
+ 			desiredSize.Width = ((int)Math.Ceiling(desiredSize.Width * plateauScale)) / plateauScale;
+ 			desiredSize.Height = ((int)Math.Ceiling(desiredSize.Height * plateauScale)) / plateauScale;
++
++			// The text is drawn at the bottom of the rounded-up box (PageNode::GetContentRenderingOffset).
++			m_layoutRoundingHeightAdjustment = (float)(desiredSize.Height - pageNodeHeight);
+ 		}
+ 
+ 		return desiredSize;
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs b/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
+index 2a99c1430cd51b0b4957a18344ec7545fbcca34d..0b71330b92ee7f98660d8ebae6600cc1bf32d407 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
+@@ -1453,7 +1453,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 		{
+ #if __SKIA__
+ 			// Most text has no link: skip resolving the character under the pointer.
+-			return HasHyperlink ? ParsedText.GetHyperlinkAt(e.GetCurrentPoint(this).Position) : null;
++			return HasHyperlink ? ParsedText.GetHyperlinkAt(ToTextPoint(e.GetCurrentPoint(this).Position)) : null;
+ #else
+ 			return null;
+ #endif
+@@ -1836,6 +1836,24 @@ namespace Microsoft.UI.Xaml.Controls
+ 			TextBandHost.Find(Visual)?.DiscardRecordings();
+ 		}
+ 
++		// CTextBlock::m_layoutRoundingHeightAdjustment: how much layout rounding added to the desired height. The text
++		// is drawn that much lower, at the bottom of the rounded-up box (CTextBlock::GetContentRenderingOffset).
++		private float _layoutRoundingHeightAdjustment;
++
++		internal float LayoutRoundingHeightAdjustment => _layoutRoundingHeightAdjustment;
++
++		/// <summary>
++		/// Where the layout's (0, 0) is in this element: the padding and the layout-rounding adjustment. Drawing, hit-testing
++		/// and every rectangle of <see cref="ParsedText"/> go through it, as WinUI's content render transform does.
++		/// </summary>
++		internal Point TextOrigin => new(Padding.Left, Padding.Top + _layoutRoundingHeightAdjustment);
++
++		private Point ToTextPoint(Point point)
++		{
++			var origin = TextOrigin;
++			return new Point(point.X - origin.X, point.Y - origin.Y);
++		}
++
+ 		protected override Size MeasureOverride(Size availableSize)
+ 		{
+ 			var padding = Padding;
+@@ -1876,6 +1894,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 
+ 			desiredSize = desiredSize.Add(padding);
+ 
++			_layoutRoundingHeightAdjustment = 0;
+ 			if (GetUseLayoutRounding())
+ 			{
+ 				// In order to prevent text clipping as a result of layout rounding at
+@@ -1889,7 +1908,11 @@ namespace Microsoft.UI.Xaml.Controls
+ 				// However, because the height of the *block is potentionally layoutround-ed up, we should adjust the
+ 				// placement of text by the difference.  Horizontal adjustment is not of concern since
+ 				// LsTextLine uses arranged size which is already layoutround-ed.
+-				//_layoutRoundingHeightAdjustment = desiredSize.Height - pageNodeSize.Height;
++				// A TextBox's text is RichEdit's on WinUI, which isn't a CTextBlock and has no such adjustment.
++				if (OwningTextBox is null)
++				{
++					_layoutRoundingHeightAdjustment = (float)(desiredSize.Height - pageNodeSize.Height);
++				}
+ 			}
+ 
+ 			// Like CTextBoxView::MeasureOverride, a wrapped text box asks for no more than its width: the caret and the
+@@ -2062,7 +2085,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 			var result = base.ArrangeOverride(finalSize);
+ 			UpdateIsTextTrimmed();
+ 			// Long text is recorded in bands, laid out here, outside the render walk.
+-			TextBandHost.Update(this, (TextVisual)Visual, ParsedText, padding, result.Width);
++			TextBandHost.Update(this, (TextVisual)Visual, ParsedText, padding with { Top = padding.Top + _layoutRoundingHeightAdjustment }, result.Width);
+ 
+ 			return result;
+ 		}
+@@ -2116,7 +2139,8 @@ namespace Microsoft.UI.Xaml.Controls
+ 			}
+ 
+ 			session.Session.Save();
+-			session.Session.Translate((float)Padding.Left, (float)Padding.Top);
++			var origin = TextOrigin;
++			session.Session.Translate((float)origin.X, (float)origin.Y);
+ 			DrawText(session, 0, int.MaxValue, TextDrawLayers.All);
+ 			session.Session.Restore();
+ 			DrawingFinished?.Invoke(this, EventArgs.Empty);
+@@ -2253,7 +2277,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 			}
+ 		}
+ 
+-		private int GetCharacterIndexAtPoint(Point point, bool extended = false) => ParsedText.GetIndexAt(point, false, extended);
++		private int GetCharacterIndexAtPoint(Point point, bool extended = false) => ParsedText.GetIndexAt(ToTextPoint(point), false, extended);
+ 
+ 		// Invalidate Inlines measure and repaint text when any IBlock properties used during measuring change:
+ 
+@@ -2671,8 +2695,8 @@ namespace Microsoft.UI.Xaml.Controls
+ 				var endRect = ParsedText.GetRectForIndex(endIndex);
+ 				var selectionTop = Math.Min(startRect.Top, endRect.Top);
+ 
+-				// Adjust for padding
+-				position = new Point(position.X, selectionTop + Padding.Top);
++				// The layout's coordinates start at the text origin.
++				position = new Point(position.X, selectionTop + TextOrigin.Y);
+ 
+ 				if (SelectionFlyout is { } selectionFlyout)
+ 				{
+@@ -2724,7 +2748,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 		// selection if the tap landed inside it. The point is relative to the TextBlock.
+ 		private void TouchTap(Point point)
+ 		{
+-			var textPoint = new Point(point.X - Padding.Left, point.Y - Padding.Top);
++			var textPoint = ToTextPoint(point);
+ 			var index = Math.Max(0, ParsedText.GetIndexAt(textPoint, true, true));
+ 
+ 			var selStart = Math.Min(Selection.start, Selection.end);
+diff --git a/src/Uno.UI/UI/Xaml/Documents/BlockLayout/BlockLayoutHelpers.cs b/src/Uno.UI/UI/Xaml/Documents/BlockLayout/BlockLayoutHelpers.cs
+index 3947e56e05758ed4b4b77f01b45ca045f75da6e8..f14698e46aa78c062d2213264f08817df371f85a 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/BlockLayout/BlockLayoutHelpers.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/BlockLayout/BlockLayoutHelpers.cs
+@@ -424,12 +424,17 @@ internal static class BlockLayoutHelpers
+ 
+ 		MUX_ASSERT(pPageOwner != null);
+ 
+-		// TODO Uno (integrate): m_layoutRoundingHeightAdjustment — RichTextBlock / RichTextBlockOverflow / TextBlock
+-		// store a layout-rounding height adjustment computed during measure. There is no Uno DP/field for this yet,
+-		// so all branches currently fall through to 0. Wire this up when the rounding adjustment is ported.
+-		if (pPageOwner is RichTextBlock || pPageOwner is RichTextBlockOverflow || pPageOwner is TextBlock)
++		if (pPageOwner is RichTextBlock pRichTextBlock)
++		{
++			layoutRoundingHeightAdjustment = pRichTextBlock.m_layoutRoundingHeightAdjustment;
++		}
++		else if (pPageOwner is RichTextBlockOverflow pRichTextBlockOverflow)
++		{
++			layoutRoundingHeightAdjustment = pRichTextBlockOverflow.m_layoutRoundingHeightAdjustment;
++		}
++		else if (pPageOwner is TextBlock pTextBlock)
+ 		{
+-			layoutRoundingHeightAdjustment = 0.0f;
++			layoutRoundingHeightAdjustment = pTextBlock.LayoutRoundingHeightAdjustment;
+ 		}
+ 		else
+ 		{
+diff --git a/src/Uno.UI/UI/Xaml/Documents/BlockLayout/PageNode.cs b/src/Uno.UI/UI/Xaml/Documents/BlockLayout/PageNode.cs
+index 67da9bc7c00f51e8c2116c8872be3821f9afbcef..71eac60afc6111d782278fc11514412ef3c558d7 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/BlockLayout/PageNode.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/BlockLayout/PageNode.cs
+@@ -351,13 +351,11 @@ internal sealed class PageNode : ContainerNode
+ 		Point offset = new(0.0f, 0.0f);
+ 		Thickness padding;
+ 
+-		// TODO Uno (integrate): BlockLayoutHelpers::GetPagePadding
+ 		BlockLayoutHelpers.GetPagePadding(m_pPageOwner, out padding);
+ 		offset.X = (float)padding.Left;
+ 		offset.Y = (float)padding.Top;
+ 
+ 		float layoutRoundingHeightAdjustment = 0.0f;
+-		// TODO Uno (integrate): BlockLayoutHelpers::GetLayoutRoundingHeightAdjustment
+ 		BlockLayoutHelpers.GetLayoutRoundingHeightAdjustment(m_pPageOwner, out layoutRoundingHeightAdjustment);
+ 		offset.Y += layoutRoundingHeightAdjustment;
+ 

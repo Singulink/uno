@@ -1,0 +1,879 @@
+diff --git a/src/Uno.UI.Runtime.Android/UI/Xaml/Controls/TextBox/TextInputConnection.cs b/src/Uno.UI.Runtime.Android/UI/Xaml/Controls/TextBox/TextInputConnection.cs
+index abfbdcbfac9ebc67f22749de4c1987b11542dc2d..b4a05f0e67d89057103f82bf127c675820804cf3 100644
+--- a/src/Uno.UI.Runtime.Android/UI/Xaml/Controls/TextBox/TextInputConnection.cs
++++ b/src/Uno.UI.Runtime.Android/UI/Xaml/Controls/TextBox/TextInputConnection.cs
+@@ -525,15 +525,14 @@ class TextInputConnection : BaseInputConnection
+ 
+ 		// Set insertion marker location so the IME candidate window
+ 		// appears near the caret rather than at a default position.
+-		if (_activeHost is { TextBoxView.DisplayBlock.ParsedText: { } parsedText, XamlRoot: { } xamlRoot })
++		if (_activeHost is { TextBoxView.DisplayBlock: { ParsedText: not null } displayBlock, XamlRoot: { } xamlRoot })
+ 		{
+ 			var selEnd = _activeHost.SelectionStart + _activeHost.SelectionLength;
+-			var caretRect = parsedText.GetRectForIndex(selEnd);
+-			var transform = _activeHost.TextBoxView.DisplayBlock.TransformToVisual(null);
+-			var caretPoint = transform.TransformPoint(
+-				new Windows.Foundation.Point(caretRect.Left, caretRect.Top));
+-			var caretBottom = transform.TransformPoint(
+-				new Windows.Foundation.Point(caretRect.Left, caretRect.Top + caretRect.Height));
++			// The caret's rect, not its left point: under a mirror its left point is its physical right edge.
++			var caretRect = displayBlock.LayoutView.GetCaretRect(selEnd, TextBlock.CaretThickness);
++			var bounds = displayBlock.TransformToVisual(null).TransformBounds(caretRect);
++			var caretPoint = new Windows.Foundation.Point(bounds.Left, bounds.Top);
++			var caretBottom = new Windows.Foundation.Point(bounds.Left, bounds.Bottom);
+ 			var scale = xamlRoot.RasterizationScale;
+ 
+ 			// Coordinates are in screen pixels. We use an identity matrix
+diff --git a/src/Uno.UI.Runtime.Win32/UI/Xaml/Controls/TextBox/Win32TextBoxNotificationsProviderSingleton.cs b/src/Uno.UI.Runtime.Win32/UI/Xaml/Controls/TextBox/Win32TextBoxNotificationsProviderSingleton.cs
+index 4c41141c94efc3aa056c5190099c9a7a7b8cde5e..2e0b8b92f7213b78ad8cc78efc6f14d1b2de231a 100644
+--- a/src/Uno.UI.Runtime.Win32/UI/Xaml/Controls/TextBox/Win32TextBoxNotificationsProviderSingleton.cs
++++ b/src/Uno.UI.Runtime.Win32/UI/Xaml/Controls/TextBox/Win32TextBoxNotificationsProviderSingleton.cs
+@@ -87,12 +87,13 @@ internal sealed class Win32TextBoxNotificationsProviderSingleton : ITextBoxNotif
+ 		// Get the character index at the caret position (caret is at SelectionStart for backward selections)
+ 		var index = core.IsBackwardSelection ? core.SelectionStart : core.SelectionStart + core.SelectionLength;
+ 
+-		// Get the rect for the character at the caret position (in DisplayBlock-local DIPs)
+-		var rect = textBoxView.DisplayBlock.ParsedText.GetRectForIndex(index);
++		// The caret's rect (in DisplayBlock-local DIPs)
++		var rect = textBoxView.DisplayBlock.LayoutView.GetCaretRect(index, TextBlock.CaretThickness);
+ 
+-		// Transform from DisplayBlock coordinates to root coordinates (root DIPs = client DIPs)
+-		var transform = textBoxView.DisplayBlock.TransformToVisual(null);
+-		var point = transform.TransformPoint(new Point(rect.Left, rect.Top));
++		// Transform from DisplayBlock coordinates to root coordinates (root DIPs = client DIPs): the rect, not its left
++		// point, which under a mirror is the caret's physical right edge.
++		var bounds = textBoxView.DisplayBlock.TransformToVisual(null).TransformBounds(rect);
++		var point = new Point(bounds.Left, bounds.Top);
+ 
+ 		// Convert from DIPs to client-area physical pixels
+ 		var scale = core.Owner.XamlRoot.RasterizationScale;
+diff --git a/src/Uno.UI/UI/Xaml/Controls/Primitives/TextBoxTouchLoupe.cs b/src/Uno.UI/UI/Xaml/Controls/Primitives/TextBoxTouchLoupe.cs
+index a931d9c196555257b124342dd7dafc8b634fb0e8..7604f0acdbb538b02824d77a1a51b70588813db0 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/Primitives/TextBoxTouchLoupe.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/Primitives/TextBoxTouchLoupe.cs
+@@ -3,6 +3,7 @@
+ using System;
+ using Microsoft.UI.Xaml.Controls.Primitives;
+ using Microsoft.UI.Xaml.Documents;
++using Microsoft.UI.Xaml.Documents.TextFormatting;
+ using Microsoft.UI.Xaml.Media;
+ using Microsoft.UI.Xaml.Shapes;
+ using Uno.UI.Xaml.Core;
+@@ -72,7 +73,8 @@ internal sealed class TextBoxTouchLoupe
+ 	/// <param name="source">The text surface being edited. Its text and font are copied.</param>
+ 	/// <param name="localCaret">The caret, in <paramref name="source"/>'s coordinates.</param>
+ 	/// <param name="toRoot">Maps <paramref name="source"/>'s coordinates to the XamlRoot's.</param>
+-	public void Show(XamlRoot xamlRoot, TextBlock source, Rect localCaret, GeneralTransform toRoot)
++	/// <param name="engineCaretX">The caret's x in the source's text engine, which the copy lays out the same way.</param>
++	public void Show(XamlRoot xamlRoot, TextBlock source, Rect localCaret, GeneralTransform toRoot, double engineCaretX)
+ 	{
+ 		CopyLook(source);
+ 
+@@ -88,7 +90,7 @@ internal sealed class TextBoxTouchLoupe
+ 			_popup.PopupPanel.Visual.ZIndex = VisualTree.TextBoxTouchKnobPopupZIndex;
+ 		}
+ 
+-		Move(xamlRoot, localCaret, toRoot);
++		Move(xamlRoot, localCaret, toRoot, engineCaretX);
+ 
+ 		if (!_popup.IsOpen)
+ 		{
+@@ -96,16 +98,20 @@ internal sealed class TextBoxTouchLoupe
+ 		}
+ 	}
+ 
+-	public void Move(XamlRoot xamlRoot, Rect localCaret, GeneralTransform toRoot)
++	public void Move(XamlRoot xamlRoot, Rect localCaret, GeneralTransform toRoot, double engineCaretX)
+ 	{
+-		// The magnified text is centered on the caret's middle: the text surface's own point goes to the loupe's center.
+-		var anchorX = localCaret.X;
++		// The magnified text is centered on the caret's middle: the copy's point for the caret goes to the loupe's center.
++		// The copy is mirrored around its own width, not the source's, so its point comes from the engine's; and its flip
++		// applies after its render transform (x' = W - (scale x + offset)), so a mirrored copy's offset is solved through it.
++		var mirror = new TextFlowMirror(_text.Width, _text.IsTextMirrored);
++		var anchorX = mirror.MapX(engineCaretX);
+ 		var anchorY = localCaret.Y + (localCaret.Height / 2);
+ 		var contentCenter = new Point(_content.Width / 2, _content.Height / 2);
++		var offsetX = mirror.IsMirrored ? mirror.ViewportWidth - contentCenter.X : contentCenter.X;
+ 		_textTransform.Matrix = new Matrix(
+ 			Magnification, 0,
+ 			0, Magnification,
+-			contentCenter.X - (Magnification * anchorX),
++			offsetX - (Magnification * anchorX),
+ 			contentCenter.Y - (Magnification * anchorY));
+ 
+ 		var caretHeight = localCaret.Height * Magnification;
+diff --git a/src/Uno.UI/UI/Xaml/Controls/Primitives/TextSelectionGripperPresenter.cs b/src/Uno.UI/UI/Xaml/Controls/Primitives/TextSelectionGripperPresenter.cs
+index 12142e6062651d6c219e5f42b028e1ebf975053e..814c61a5887cf5412182d99fd2dda23f0827500a 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/Primitives/TextSelectionGripperPresenter.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/Primitives/TextSelectionGripperPresenter.cs
+@@ -221,12 +221,7 @@ internal sealed class TextSelectionGripperPresenter
+ 				}
+ 			}
+ 
+-			var rect = surface.ParsedText.GetRectForIndex(index);
+-			rect.Width = TextBlock.CaretThickness;
+-			// ParsedText rects are relative to the text origin, which the surface draws at.
+-			var origin = surface.TextOrigin;
+-			rect.X += origin.X;
+-			rect.Y += origin.Y;
++			var rect = surface.LayoutView.GetCaretRect(index, TextBlock.CaretThickness);
+ 			gripper.Height = rect.Height + CaretWithStemAndThumb.ThumbSize;
+ 			var transform = surface.TransformToVisual(null);
+ 			// Cull on the point the thumb hangs from - the bottom-center of the caret line - rather than on the
+@@ -291,8 +286,8 @@ internal sealed class TextSelectionGripperPresenter
+ 		// to the end of that line — on a single-line box, the end of the whole text.
+ 		var surface = _host.GripperTextSurface;
+ 		var gripperIndex = gripper == _startGripper ? _host.SelectionLowerIndex : _host.SelectionUpperIndex;
+-		var lineRect = surface.ParsedText.GetRectForIndex(gripperIndex);
+-		var lineCenterSurfaceY = surface.TextOrigin.Y + lineRect.Y + lineRect.Height / 2;
++		var lineRect = surface.LayoutView.GetRectForIndex(gripperIndex);
++		var lineCenterSurfaceY = lineRect.Y + lineRect.Height / 2;
+ 		gripper.GrabOffsetY = args.GetCurrentPoint(surface).Position.Y - lineCenterSurfaceY;
+ 	}
+ 
+@@ -309,14 +304,13 @@ internal sealed class TextSelectionGripperPresenter
+ 		// Subtract the grab offset captured on press so the drag samples the caret's own line (where the finger
+ 		// started relative to it), not the thumb's position a line below.
+ 		var moveSurface = args.GetCurrentPoint(surface).Position;
+-		var origin = surface.TextOrigin;
+-		var sampleY = moveSurface.Y - gripper.GrabOffsetY - origin.Y;
++		var view = surface.LayoutView;
++		var sampleY = moveSurface.Y - gripper.GrabOffsetY;
+ 
+ 		// A finger drifting above or below the text still moves the caret along the nearest line.
+-		sampleY = surface.ParsedText.ClampYToLines(sampleY);
++		sampleY = view.ClampYToLines(sampleY);
+ 
+-		var point = new Point(moveSurface.X - origin.X, sampleY);
+-		var index = Math.Max(0, surface.ParsedText.GetIndexAt(point, false, true));
++		var index = Math.Max(0, view.GetIndexAt(new Point(moveSurface.X, sampleY), false, true));
+ 
+ 		if (_host.GripperMode == GripperMode.EndOnly)
+ 		{
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.IME.cs b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.IME.cs
+index 82c4dfc376612d3a313b3f8898ffe9b9c6569528..ab7c7945a8aa57495370e5de0509bd1019c3a402 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.IME.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.IME.cs
+@@ -614,7 +614,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 
+ 			if (_textBoxView is { } view)
+ 			{
+-				_caretXOffset = (float)view.DisplayBlock.ParsedText.GetRectForIndex(caret).Left;
++				_caretXOffset = (float)view.DisplayBlock.LayoutView.GetIndexX(caret);
+ 			}
+ 
+ 			// Mirror into the Text Object Model for programmatic reads (internal push, no reverse-sync).
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.editing.cs b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.editing.cs
+index c77c8a65f6ca4f9f8cb17086c7cec02edc211e05..f2b7599f7100110c32751b3a97a98ca56868d75b 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.editing.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.editing.cs
+@@ -130,7 +130,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 			_selection = (selStart, selEnd - selStart, selectionEndsAtTheStart);
+ 			Document.SetSelectionRangeInternal(selStart, selEnd, selectionEndsAtTheStart: selectionEndsAtTheStart);
+ 			var caret = selectionEndsAtTheStart ? selStart : selEnd;
+-			_caretXOffset = (float)_textBoxView.DisplayBlock.ParsedText.GetRectForIndex(caret).Left;
++			_caretXOffset = (float)_textBoxView.DisplayBlock.LayoutView.GetIndexX(caret);
+ 
+ 			// Touch focus can be delivered after PointerReleased has already selected a word and
+ 			// requested thumbs. TextBox performs its TouchTap after its synchronous focus update;
+@@ -175,7 +175,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 
+ 			_selection = (start, end - start, isBackward);
+ 			Document.SetSelectionRangeInternal(start, end, selectionEndsAtTheStart: isBackward);
+-			_caretXOffset = (float)view.DisplayBlock.ParsedText.GetRectForIndex(caret).Left;
++			_caretXOffset = (float)view.DisplayBlock.LayoutView.GetIndexX(caret);
+ 			CaretMode = RichEditCaretDisplayMode.ThumblessCaretShowing;
+ 		}
+ 
+@@ -1283,7 +1283,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 			var caret = selectionEndsAtTheStart ? start : end;
+ 			if (_textBoxView is { } view)
+ 			{
+-				_caretXOffset = (float)view.DisplayBlock.ParsedText.GetRectForIndex(caret).Left;
++				_caretXOffset = (float)view.DisplayBlock.LayoutView.GetIndexX(caret);
+ 			}
+ 
+ 			try
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.pointers.cs b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.pointers.cs
+index c4157adb4e69c2c7d7bed79fad2045e44f7a3e74..b37a6c63a4164917cc450ac5dcc8e6227a0a8f0b 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.pointers.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.pointers.cs
+@@ -58,7 +58,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 			var currentPoint = e.GetCurrentPoint(null);
+ 			if (e.Pointer.PointerDeviceType == PointerDeviceType.Touch)
+ 			{
+-				_pressedLinkIndex = Math.Max(0, displayBlock.ParsedText.GetIndexAt(e.GetCurrentPoint(displayBlock).Position, true, true));
++				_pressedLinkIndex = Math.Max(0, displayBlock.LayoutView.GetIndexAt(e.GetCurrentPoint(displayBlock).Position, true, true));
+ 				_lastPointerDown = (currentPoint, 0);
+ 				DismissSelectionFlyoutForPointerPress();
+ 				e.Handled = true;
+@@ -76,7 +76,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 			DismissSelectionFlyoutForPointerPress();
+ 			e.Handled = true;
+ 
+-			var index = Math.Max(0, displayBlock.ParsedText.GetIndexAt(e.GetCurrentPoint(displayBlock).Position, true, true));
++			var index = Math.Max(0, displayBlock.LayoutView.GetIndexAt(e.GetCurrentPoint(displayBlock).Position, true, true));
+ 			_pressedLinkIndex = index;
+ 			if (currentPoint.Properties.IsLeftButtonPressed
+ 				&& _lastPointerDown.point is { } previous
+@@ -128,7 +128,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 		{
+ 			if (_textBoxView?.DisplayBlock is { } linkView && e.Pointer.PointerDeviceType == PointerDeviceType.Mouse)
+ 			{
+-				var linkIndex = linkView.ParsedText.GetIndexAt(e.GetCurrentPoint(linkView).Position, true, false);
++				var linkIndex = linkView.LayoutView.GetIndexAt(e.GetCurrentPoint(linkView).Position, true, false);
+ 				var link = linkIndex < 0 ? string.Empty : Document.GetRange(linkIndex, linkIndex).Link;
+ 				HandleLinkNavigation(GetInputScope() != InputScopeNameValue.Url && TryGetLinkUri(link, out _), e.KeyModifiers);
+ 			}
+@@ -144,7 +144,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 				return;
+ 			}
+ 
+-			var index = Math.Max(0, displayBlock.ParsedText.GetIndexAt(e.GetCurrentPoint(displayBlock).Position, false, true));
++			var index = Math.Max(0, displayBlock.LayoutView.GetIndexAt(e.GetCurrentPoint(displayBlock).Position, false, true));
+ 			if (_mouseMultiTapChunk is { } multiTap)
+ 			{
+ 				var chunk = multiTap.tripleTap
+@@ -194,7 +194,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 				if (touchHoldTime < GestureRecognizer.HoldMinDelayMicroseconds && GetPlainTextLength() != 0)
+ 				{
+ 					var displayBlock = _textBoxView!.DisplayBlock;
+-					var index = Math.Max(0, displayBlock.ParsedText.GetIndexAt(e.GetCurrentPoint(displayBlock).Position, true, true));
++					var index = Math.Max(0, displayBlock.LayoutView.GetIndexAt(e.GetCurrentPoint(displayBlock).Position, true, true));
+ 					if (!(IsReadOnly && index == _pressedLinkIndex && TryNavigateLinkAt(index)))
+ 					{
+ 						TouchTap(e.GetCurrentPoint(displayBlock).Position, _wasFocusedOnPointerPressed);
+@@ -216,7 +216,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 				e.Handled = true;
+ 				if (_textBoxView?.DisplayBlock is { } displayBlock)
+ 				{
+-					var index = Math.Max(0, displayBlock.ParsedText.GetIndexAt(e.GetCurrentPoint(displayBlock).Position, true, true));
++					var index = Math.Max(0, displayBlock.LayoutView.GetIndexAt(e.GetCurrentPoint(displayBlock).Position, true, true));
+ 					if (index == _pressedLinkIndex && ShouldNavigateLinkOnMouseClick(e.KeyModifiers))
+ 					{
+ 						TryNavigateLinkAt(index);
+@@ -251,7 +251,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 				return;
+ 			}
+ 
+-			var index = Math.Max(0, displayBlock.ParsedText.GetIndexAt(e.GetPosition(displayBlock), true, true));
++			var index = Math.Max(0, displayBlock.LayoutView.GetIndexAt(e.GetPosition(displayBlock), true, true));
+ 			if (index < _selection.start || index >= _selection.start + _selection.length)
+ 			{
+ 				SetInteractiveSelection(index, 0);
+@@ -261,7 +261,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 		private void TouchTap(Point point, bool wasFocused)
+ 		{
+ 			var displayBlock = _textBoxView!.DisplayBlock;
+-			var index = Math.Max(0, displayBlock.ParsedText.GetIndexAt(point, true, true));
++			var index = Math.Max(0, displayBlock.LayoutView.GetIndexAt(point, true, true));
+ 			TouchTapAtIndex(index);
+ 		}
+ 
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.textBoxBase.mux.cs b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.textBoxBase.mux.cs
+index 4f00afbb2f9e8bcae6348b9b389bf0b2175d0269..8b0d0fa5cb9531202a79f48e6b7c69404c743543 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.textBoxBase.mux.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.textBoxBase.mux.cs
+@@ -239,7 +239,7 @@ partial class RichEditBox
+ 			if (_textBoxView?.DisplayBlock is { } view)
+ 			{
+ 				var position = pEventArgs.GetPosition(view);
+-				var cpResult = view.ParsedText.GetIndexAt(position, true, true);
++				var cpResult = view.LayoutView.GetIndexAt(position, true, true);
+ 				if (cpResult >= 0)
+ 				{
+ 					SetInteractiveSelection(cpResult, 0);
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.tomgeometry.cs b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.tomgeometry.cs
+index 1b444e30be0b0235fb0f480dad55740a9c720c33..6aa64d537e3212d14fcdf0b5179439e126aa35d7 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.tomgeometry.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.tomgeometry.cs
+@@ -30,7 +30,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 			}
+ 
+ 			index = Math.Clamp(index, 0, GetPlainTextLength());
+-			var local = displayBlock.ParsedText.GetGeometryPosition(index).CaretRect;
++			var local = displayBlock.LayoutView.GetGeometryPosition(index).CaretRect;
+ 			return TryTransformRectFromDisplaySpace(displayBlock, local, options, out rect);
+ 		}
+ 
+@@ -43,10 +43,10 @@ namespace Microsoft.UI.Xaml.Controls
+ 			}
+ 
+ 			index = Math.Clamp(index, 0, GetPlainTextLength());
+-			var rect = displayBlock.ParsedText.GetGeometryPosition(index).CaretRect;
++			var rect = displayBlock.LayoutView.GetGeometryPosition(index).CaretRect;
+ 			if (!TryTransformPointFromDisplaySpace(
+ 				displayBlock,
+-				new Point(rect.X, displayBlock.ParsedText.GetBaselineForIndex(index)),
++				new Point(rect.X, displayBlock.LayoutView.GetBaselineForIndex(index)),
+ 				options,
+ 				out var point))
+ 			{
+@@ -125,7 +125,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 
+ 			if (start == end)
+ 			{
+-				var caret = displayBlock.ParsedText.GetGeometryPosition(start).CaretRect;
++				var caret = displayBlock.LayoutView.GetGeometryPosition(start).CaretRect;
+ 				if (!TryTransformRectFromDisplaySpace(displayBlock, caret, options, out var transformedCaret))
+ 				{
+ 					return false;
+@@ -135,6 +135,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 				return true;
+ 			}
+ 
++			// Measured in the engine's coordinates, where a line's start and end are its physical left and right, then mapped.
+ 			var parsed = displayBlock.ParsedText;
+ 			var localRectangles = new List<Rect>();
+ 			var position = start;
+@@ -168,11 +169,11 @@ namespace Microsoft.UI.Xaml.Controls
+ 				}
+ 
+ 				var left = Math.Min(startRect.X, right);
+-				localRectangles.Add(new Rect(
++				localRectangles.Add(displayBlock.LayoutView.FromEngine(new Rect(
+ 					left,
+ 					startRect.Y,
+ 					Math.Max(0, Math.Max(startRect.X, right) - left),
+-					startRect.Height));
++					startRect.Height)));
+ 				position = segmentEnd;
+ 			}
+ 
+@@ -213,10 +214,10 @@ namespace Microsoft.UI.Xaml.Controls
+ 				return false;
+ 			}
+ 
+-			var parsedText = displayBlock.ParsedText;
++			var view = displayBlock.LayoutView;
+ 			var textLength = GetPlainTextLength();
+-			var firstCaret = parsedText.GetGeometryPosition(0).CaretRect;
+-			var lastCaret = parsedText.GetGeometryPosition(textLength).CaretRect;
++			var firstCaret = view.GetGeometryPosition(0).CaretRect;
++			var lastCaret = view.GetGeometryPosition(textLength).CaretRect;
+ 			var hitTestPoint = local with
+ 			{
+ 				Y = local.Y < firstCaret.Top
+@@ -226,10 +227,10 @@ namespace Microsoft.UI.Xaml.Controls
+ 						: local.Y,
+ 			};
+ 			index = Math.Clamp(
+-				parsedText.GetIndexAt(hitTestPoint, ignoreEndingNewLine: false, extendedSelection: true),
++				view.GetIndexAt(hitTestPoint, ignoreEndingNewLine: false, extendedSelection: true),
+ 				0,
+ 				textLength);
+-			var position = parsedText.GetGeometryPosition(index);
++			var position = view.GetGeometryPosition(index);
+ 			var kind = MapGeometryKind(position.Kind);
+ 			kind |= GetPointViewportClipping(local);
+ 			hitResult = new RichEditTextGeometryHitResult(position.CaretRect, kind);
+@@ -253,7 +254,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 			}
+ 
+ 			var index = options.HasFlag(PointOptions.Start) ? start : end;
+-			var caretRect = displayBlock.ParsedText.GetGeometryPosition(index).CaretRect with { Width = TextBlock.CaretThickness };
++			var caretRect = displayBlock.LayoutView.GetPositionCaretRect(index, TextBlock.CaretThickness);
+ 			double? horizontalOffset = null;
+ 			double? verticalOffset = null;
+ 			if (!options.HasFlag(PointOptions.NoHorizontalScroll))
+@@ -290,7 +291,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 			}
+ 
+ 			var index = alignToTop ? start : end;
+-			var caretRect = displayBlock.ParsedText.GetGeometryPosition(index).CaretRect with { Width = TextBlock.CaretThickness };
++			var caretRect = displayBlock.LayoutView.GetPositionCaretRect(index, TextBlock.CaretThickness);
+ 			var horizontalOffset = Math.Max(
+ 				Math.Min(scrollViewer.HorizontalOffset, caretRect.Left),
+ 				Math.Ceiling(caretRect.Right - scrollViewer.ViewportWidth + TextBlock.CaretThickness));
+@@ -308,12 +309,15 @@ namespace Microsoft.UI.Xaml.Controls
+ 
+ 		private static Rect GetRangeRectInDisplaySpace(TextBlock displayBlock, int start, int end)
+ 		{
+-			var parsed = displayBlock.ParsedText;
++			var view = displayBlock.LayoutView;
+ 			if (start == end)
+ 			{
+-				return parsed.GetGeometryPosition(start).CaretRect;
++				return view.GetGeometryPosition(start).CaretRect;
+ 			}
+ 
++			// The union in the engine's coordinates, mapped once: the view's mapping keeps unions.
++			var parsed = view.Engine;
++
+ 			var left = double.PositiveInfinity;
+ 			var right = double.NegativeInfinity;
+ 			var top = double.PositiveInfinity;
+@@ -329,10 +333,10 @@ namespace Microsoft.UI.Xaml.Controls
+ 
+ 			if (double.IsPositiveInfinity(left))
+ 			{
+-				return parsed.GetGeometryPosition(start).CaretRect;
++				return view.GetGeometryPosition(start).CaretRect;
+ 			}
+ 
+-			return new Rect(left, top, right - left, bottom - top);
++			return view.FromEngine(new Rect(left, top, right - left, bottom - top));
+ 		}
+ 
+ 		private RichEditTextGeometryHitKind GetRangeGeometryKind(
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.tomnav.cs b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.tomnav.cs
+index e9314dfffb5f82474611f3a7b1b4d4cb43902fcd..d6e408f89713a220f0114d3384bfea52ef649c25 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.tomnav.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.tomnav.cs
+@@ -194,7 +194,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 			var x = desiredX.Value;
+ 			var targetLine = _visualLineIndex[newLineIndex];
+ 			var y = GetLineHitTestY(targetLine);
+-			var index = Math.Max(0, displayBlock.ParsedText.GetIndexAt(new Point(x, y), true, true));
++			var index = Math.Max(0, displayBlock.LayoutView.GetIndexAt(new Point(x, y), true, true));
+ 			var newLine = displayBlock.ParsedText.GetLineAt(index);
+ 			if (textLength > index - 1
+ 				&& newLine.length > 1
+@@ -229,16 +229,19 @@ namespace Microsoft.UI.Xaml.Controls
+ 		{
+ 			position = Math.Max(0, position);
+ 			var index = atEndOfLine && position > 0 ? position - 1 : position;
+-			var rect = displayBlock.ParsedText.GetRectForIndex(index);
+-			var y = rect.Y + rect.Height / 2;
+-			var left = rect.X;
+-			var right = rect.X + rect.Width;
+-			if (displayBlock.ParsedText.GetIndexAt(new Point(left, y), true, true) == position)
++			// The rect's physical edges, as points: a mirrored view swaps which one reads as its left.
++			var view = displayBlock.LayoutView;
++			var rect = view.Engine.GetRectForIndex(index);
++			var mapped = view.GetRectForIndex(index);
++			var y = mapped.Y + mapped.Height / 2;
++			var left = view.ToElementX(rect.X);
++			var right = view.ToElementX(rect.X + rect.Width);
++			if (view.GetIndexAt(new Point(left, y), true, true) == position)
+ 			{
+ 				return left;
+ 			}
+ 
+-			if (displayBlock.ParsedText.GetIndexAt(new Point(right, y), true, true) == position)
++			if (view.GetIndexAt(new Point(right, y), true, true) == position)
+ 			{
+ 				return right;
+ 			}
+@@ -306,10 +309,10 @@ namespace Microsoft.UI.Xaml.Controls
+ 			_visualLineWidthBits = widthBits;
+ 			_visualLineIndexRebuildCount++;
+ 
+-			var parsedText = displayBlock.ParsedText;
+-			for (var lineIndex = 0; lineIndex < parsedText.VisualLineCount; lineIndex++)
++			var view = displayBlock.LayoutView;
++			for (var lineIndex = 0; lineIndex < view.VisualLineCount; lineIndex++)
+ 			{
+-				var parsedLine = parsedText.GetVisualLine(lineIndex);
++				var parsedLine = view.GetVisualLine(lineIndex);
+ 				var rawEnd = parsedLine.Start + parsedLine.Length;
+ 				var lineEnd = rawEnd - Document.GetHardLineBreakLengthEndingAt(rawEnd);
+ 				_visualLineIndex.Add(new VisualLineInfo(
+@@ -378,7 +381,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 				return false;
+ 			}
+ 
+-			var x = displayBlock.ParsedText.GetRectForIndex(Math.Clamp(position, 0, GetPlainTextLength())).X;
++			var x = displayBlock.LayoutView.GetIndexX(Math.Clamp(position, 0, GetPlainTextLength()));
+ 			return TryGetPageTarget(position, up, count, x, out target, out unitsMoved);
+ 		}
+ 
+@@ -398,10 +401,10 @@ namespace Microsoft.UI.Xaml.Controls
+ 				: scrollViewer.ActualHeight;
+ 			for (var i = 0; i < count; i++)
+ 			{
+-				var rect = displayBlock.ParsedText.GetRectForIndex(target);
++				var rect = displayBlock.LayoutView.GetRectForIndex(target);
+ 				var pageHeight = Math.Max(rect.Height, viewportHeight);
+ 				var y = rect.Y + (up ? -pageHeight : pageHeight);
+-				var next = Math.Max(0, displayBlock.ParsedText.GetIndexAt(new Point(x, y), true, true));
++				var next = Math.Max(0, displayBlock.LayoutView.GetIndexAt(new Point(x, y), true, true));
+ 				if (next == target)
+ 				{
+ 					next = up ? 0 : textLength;
+@@ -445,8 +448,11 @@ namespace Microsoft.UI.Xaml.Controls
+ 			}
+ 			var right = left + Math.Max(0, viewportWidth);
+ 			var bottom = top + Math.Max(0, viewportHeight);
+-			start = Math.Max(0, displayBlock.ParsedText.GetIndexAt(new Point(left, top), true, false));
+-			end = Math.Max(start, displayBlock.ParsedText.GetIndexAt(new Point(right, bottom), true, true));
++			// The viewport's physical top-left and bottom-right corners in the engine, whichever way the view is mirrored.
++			var view = displayBlock.LayoutView;
++			var (topLeft, bottomRight) = (view.ToEngine(new Point(left, top)), view.ToEngine(new Point(right, bottom)));
++			start = Math.Max(0, view.Engine.GetIndexAt(new Point(Math.Min(topLeft.X, bottomRight.X), topLeft.Y), true, false));
++			end = Math.Max(start, view.Engine.GetIndexAt(new Point(Math.Max(topLeft.X, bottomRight.X), bottomRight.Y), true, true));
+ 			end = Math.Min(end, GetPlainTextLength());
+ 			return true;
+ 		}
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.uno.cs b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.uno.cs
+index f271b22b107b09da4471d4db4c6f4775c5c97683..51486ae9f0afcd1c2508470458005124c41195f2 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.uno.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.uno.cs
+@@ -321,11 +321,12 @@ namespace Microsoft.UI.Xaml.Controls
+ 				&& _textBoxView?.DisplayBlock is { } displayBlock)
+ 			{
+ 				var caret = _bringIntoViewTargetIndex ?? GetActiveSelectionIndex();
+-				var caretRect = displayBlock.ParsedText.GetRectForIndex(caret);
+-				caretRect = caretRect with
++				var engineRect = displayBlock.ParsedText.GetRectForIndex(caret);
++				// Widened before the view maps it, so a mirrored caret widens on its ink's side.
++				var caretRect = displayBlock.LayoutView.FromEngine(engineRect with
+ 				{
+-					Width = Math.Max(TextBlock.CaretThickness, caretRect.Width),
+-				};
++					Width = Math.Max(TextBlock.CaretThickness, engineRect.Width),
++				});
+ 				e.TargetRect = displayBlock.TransformToVisual(this).TransformBounds(caretRect);
+ 			}
+ 		}
+@@ -573,7 +574,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 				return;
+ 			}
+ 
+-			var caretRect = displayBlock.ParsedText.GetRectForIndex(index) with { Width = TextBlock.CaretThickness };
++			var caretRect = displayBlock.LayoutView.GetCaretRect(index, TextBlock.CaretThickness);
+ 			var horizontalOffset = Math.Min(scrollViewer.HorizontalOffset, caretRect.Left);
+ 			horizontalOffset = Math.Max(horizontalOffset, Math.Ceiling(caretRect.Right - scrollViewer.ViewportWidth + TextBlock.CaretThickness));
+ 			var verticalOffset = Math.Min(scrollViewer.VerticalOffset, caretRect.Top);
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBox/ImeSessionHostExtensions.cs b/src/Uno.UI/UI/Xaml/Controls/TextBox/ImeSessionHostExtensions.cs
+index 08e2bbab3f0766515697fed1b751eea64406fa75..65d5a570b270ea6d74bc5cd5bdfee798538dc7e2 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBox/ImeSessionHostExtensions.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBox/ImeSessionHostExtensions.cs
+@@ -9,7 +9,7 @@ internal static class ImeSessionHostExtensions
+ {
+ 	internal static bool TryGetCandidateWindowRect(this IImeSessionHost host, out Rect rect)
+ 	{
+-		if (host.TextBoxView?.DisplayBlock is not { ParsedText: { } parsedText } displayBlock
++		if (host.TextBoxView?.DisplayBlock is not { ParsedText: not null } displayBlock
+ 			|| host.XamlRoot is null)
+ 		{
+ 			rect = Rect.Empty;
+@@ -19,17 +19,16 @@ internal static class ImeSessionHostExtensions
+ 		var caret = host.IsBackwardSelection
+ 			? host.SelectionStart
+ 			: host.SelectionStart + host.SelectionLength;
+-		var caretRect = parsedText.GetRectForIndex(caret);
++		var caretRect = displayBlock.LayoutView.GetCaretRect(caret, TextBlock.CaretThickness);
+ 		var candidateTop = host.DesiredCandidateWindowAlignment == CandidateWindowAlignment.BottomEdge
+ 			? displayBlock.ActualHeight
+ 			: caretRect.Top;
+ 		var candidateHeight = host.DesiredCandidateWindowAlignment == CandidateWindowAlignment.BottomEdge
+ 			? 1
+ 			: caretRect.Height;
+-		var transform = displayBlock.TransformToVisual(null);
+-		var top = transform.TransformPoint(new Point(caretRect.Left, candidateTop));
+-		var bottom = transform.TransformPoint(new Point(caretRect.Left, candidateTop + candidateHeight));
+-		rect = new Rect(top.X, top.Y, 1, Math.Max(1, bottom.Y - top.Y));
++		// The caret's rect, not its left point: under a mirror its left point is its physical right edge.
++		var bounds = displayBlock.TransformToVisual(null).TransformBounds(new Rect(caretRect.Left, candidateTop, caretRect.Width, candidateHeight));
++		rect = new Rect(bounds.X, bounds.Y, 1, Math.Max(1, bounds.Height));
+ 		return true;
+ 	}
+ }
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBox/TextBoxView.SpellCheck.cs b/src/Uno.UI/UI/Xaml/Controls/TextBox/TextBoxView.SpellCheck.cs
+index 146a7172b382191ba09e5a18df370ec5dd98549a..705def37fffa71643f7c85474feebe63664e0c26 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBox/TextBoxView.SpellCheck.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBox/TextBoxView.SpellCheck.cs
+@@ -135,15 +135,15 @@ internal partial class TextBoxView
+ 		}
+ 	}
+ 
+-	// The squiggles are recorded in the text's own coordinates and placed by the source-to-host transform: the
+-	// padding, the scroll, the right-to-left mirror. Moving them never records them again.
++	// The squiggles are recorded in the text's own coordinates and placed by the text view's content transform (the
++	// padding, the text's mirror) and the source-to-host transform (the scroll, the elements' mirrors). Moving them never
++	// records them again.
+ 	private void UpdateSquiggleTransform()
+ 	{
+ 		if (_squiggleHost is { } host && _squiggleVisual is { } layer)
+ 		{
+ 			var source = DisplayBlock;
+-			var padding = source.Padding;
+-			layer.SetPlacement(Matrix3x2.CreateTranslation((float)padding.Left, (float)padding.Top) * UIElement.GetTransform(from: source, to: host));
++			layer.SetPlacement(source.LayoutView.ContentTransform * UIElement.GetTransform(from: source, to: host));
+ 		}
+ 	}
+ 
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBox/TextViewEditor.cs b/src/Uno.UI/UI/Xaml/Controls/TextBox/TextViewEditor.cs
+index 92158549ceffc6b02ca03448b66310cc7d243a2b..bd57d19a6e0eff7145b1de530c88909bd766663e 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBox/TextViewEditor.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBox/TextViewEditor.cs
+@@ -444,10 +444,10 @@ namespace Microsoft.UI.Xaml.Controls
+ 				}
+ 			}
+ 
+-			var rect = TextBoxView.DisplayBlock.ParsedText.GetRectForIndex(selectionStart + selectionLength);
++			var rect = TextBoxView.DisplayBlock.LayoutView.GetRectForIndex(selectionStart + selectionLength);
+ 			var x = _caretXOffset;
+ 			var y = (newLineIndex + 0.5) * rect.Height; // 0.5 is to get the center of the line, rect.Height is line height
+-			var index = Math.Max(0, TextBoxView.DisplayBlock.ParsedText.GetIndexAt(new Point(x, y), true, true));
++			var index = Math.Max(0, TextBoxView.DisplayBlock.LayoutView.GetIndexAt(new Point(x, y), true, true));
+ 			var (newLineStart, newLineLength, newLineFirst, newLineLast, _) = TextBoxView.DisplayBlock.ParsedText.GetLineAt(index);
+ 			if (text.Length > index - 1
+ 				&& newLineLength > 1 // this check is for cases where the line has nothing but \r (i.e. is empty)
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.CaretDrag.cs b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.CaretDrag.cs
+index 6ddb70515c620e396945b356edf932ae88db7b50..85c951c13ba98e65314c7b631310f3b31ee0789d 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.CaretDrag.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.CaretDrag.cs
+@@ -179,6 +179,8 @@ internal sealed partial class TextBoxCore
+ 		return true;
+ 	}
+ 
++	// The engine's own (physical) coordinates, not the display block's: the gesture's offsets are physical, and the anchor
++	// and the hit-test only need to agree with each other.
+ 	private Documents.IParsedText? GetParsedTextForCaretDrag()
+ 		=> DisplayBlockInlines is null ? null : TextBoxView?.DisplayBlock?.ParsedText;
+ }
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs
+index 3bf1e93b22cdabbb6918d840d78df18e88d96884..50c6959e0dc4fb53441c1e10ab69b343f9aee589 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs
+@@ -852,7 +852,7 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 		{
+ 			// SelectInternal sets _selectionEndsAtTheStart and _caretXOffset on its own
+ 			_selection.selectionEndsAtTheStart = false;
+-			_caretXOffset = (float)(TextBoxView?.DisplayBlock.ParsedText.GetRectForIndex(start + length).Left ?? 0);
++			_caretXOffset = (float)(TextBoxView?.DisplayBlock.LayoutView.GetIndexX(start + length) ?? 0);
+ 		}
+ 
+ 		var selection = (start, length, _selection.selectionEndsAtTheStart);
+@@ -1008,11 +1008,12 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 			: SelectionStart + SelectionLength;
+ 
+ 		// Get the rect for the character at the position
+-		var rect = TextBoxView.DisplayBlock.ParsedText.GetRectForIndex(index);
++		var view = TextBoxView.DisplayBlock.LayoutView;
++		var rect = view.GetRectForIndex(index);
+ 
+ 		// Transform from DisplayBlock coordinates to TextBox coordinates
+ 		var transform = TextBoxView.DisplayBlock.TransformToVisual(Owner);
+-		var point = transform.TransformPoint(new Point(rect.Left, rect.Bottom));
++		var point = transform.TransformPoint(new Point(view.GetIndexX(index), rect.Bottom));
+ 
+ 		return point;
+ 	}
+@@ -1095,11 +1096,12 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 			// Line 5424-5441: Get selection bounds and adjust flyout position
+ 			var position = _lastPointerPosition;
+ 
+-			if (TextBoxView?.DisplayBlock?.ParsedText is { } parsedText)
++			if (TextBoxView?.DisplayBlock is { ParsedText: not null } flyoutBlock)
+ 			{
+ 				// Get selection bounding rect in DisplayBlock coordinates
+-				var startRect = parsedText.GetRectForIndex(SelectionStart);
+-				var endRect = parsedText.GetRectForIndex(SelectionStart + SelectionLength);
++				var view = flyoutBlock.LayoutView;
++				var startRect = view.GetRectForIndex(SelectionStart);
++				var endRect = view.GetRectForIndex(SelectionStart + SelectionLength);
+ 
+ 				// Compute union of start and end rects for full selection bounds
+ 				var selectionTop = Math.Min(startRect.Top, endRect.Top);
+@@ -1158,8 +1160,9 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 				? _selection.start
+ 				: _selection.start + _selection.length;
+ 
+-			var caretRect = parsedText.GetRectForIndex(selectionEnd);
+-			caretRect = caretRect with { Width = Math.Max(caretRect.Width, TextBlock.CaretThickness) };
++			var engineRect = parsedText.GetRectForIndex(selectionEnd);
++			// Widened before the view maps it, so a mirrored caret widens on its ink's side.
++			var caretRect = displayBlock.LayoutView.FromEngine(engineRect with { Width = Math.Max(engineRect.Width, TextBlock.CaretThickness) });
+ 
+ 			// Transform from TextBlock coordinate space to TextBox coordinate space
+ 			var transform = displayBlock.TransformToVisual(Owner);
+@@ -1194,7 +1197,7 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 				index = Math.Clamp(caretDragIndex, 0, Text.Length);
+ 			}
+ 
+-			var caretRect = TextBoxView.DisplayBlock.ParsedText.GetRectForIndex(index) with { Width = TextBlock.CaretThickness };
++			var caretRect = TextBoxView.DisplayBlock.LayoutView.GetCaretRect(index, TextBlock.CaretThickness);
+ 
+ 			// Because the caret is only a single-pixel wide, and because screens can't draw in fractions of a pixel,
+ 			// we need to add Math.Ceiling to ensure that the caret is (fully) included in the visible viewport. This
+@@ -1585,8 +1588,9 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 			_selection.selectionEndsAtTheStart = caret < anchor;
+ 			if (DisplayBlockInlines is { })
+ 			{
+-				var caretRect = TextBoxView.DisplayBlock.ParsedText.GetRectForIndex(caret);
+-				_caretXOffset = (float)(caret >= anchor ? caretRect.Left : caretRect.Right);
++				var view = TextBoxView.DisplayBlock.LayoutView;
++				var caretRect = view.Engine.GetRectForIndex(caret);
++				_caretXOffset = (float)view.ToElementX(caret >= anchor ? caretRect.Left : caretRect.Right);
+ 			}
+ 
+ 			if (!Select(normalizedStart, normalizedLength))
+@@ -2068,7 +2072,7 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 	bool ITextSelectionGripperHost.OnGripperTapped(PointerPoint press, int anchorIndex)
+ 	{
+ 		var displayBlock = TextBoxView.DisplayBlock;
+-		var anchorRect = displayBlock.ParsedText.GetRectForIndex(anchorIndex);
++		var anchorRect = displayBlock.LayoutView.GetRectForIndex(anchorIndex);
+ 		// Without an inverse (a singular transform), the tap counts as one at the handle.
+ 		var fingerPoint = ToTouchTextPoint(displayBlock.TransformToVisual(null).Inverse?.TransformPoint(press.Position) ?? new Point(anchorRect.X, anchorRect.Y));
+ 
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Loupe.cs b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Loupe.cs
+index a04ee7ecd8cabe31c02c199fa23fe541a408281b..d908a3c5cfb7d5f816c8d6806575157c47fe7b5b 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Loupe.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Loupe.cs
+@@ -40,7 +40,7 @@ internal sealed partial class TextBoxCore
+ 			return;
+ 		}
+ 
+-		var localCaret = displayBlock.ParsedText.GetRectForIndex(caretIndex) with { Width = TextBlock.CaretThickness };
++		var localCaret = displayBlock.LayoutView.GetCaretRect(caretIndex, TextBlock.CaretThickness);
+ 		var toRoot = displayBlock.TransformToVisual(null);
+ 
+ 		if (FeatureConfiguration.TextBox.UseNativeTextLoupe && !_isNativeLoupeUnavailable && NativeLoupe is { } loupe)
+@@ -73,11 +73,11 @@ internal sealed partial class TextBoxCore
+ 		_managedLoupe ??= new TextBoxTouchLoupe();
+ 		if (_isManagedLoupeActive)
+ 		{
+-			_managedLoupe.Move(xamlRoot, localCaret, toRoot);
++			_managedLoupe.Move(xamlRoot, localCaret, toRoot, displayBlock.ParsedText.GetRectForIndex(caretIndex).Left);
+ 		}
+ 		else
+ 		{
+-			_managedLoupe.Show(xamlRoot, displayBlock, localCaret, toRoot);
++			_managedLoupe.Show(xamlRoot, displayBlock, localCaret, toRoot, displayBlock.ParsedText.GetRectForIndex(caretIndex).Left);
+ 			_isManagedLoupeActive = true;
+ 		}
+ 	}
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.TouchCommands.cs b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.TouchCommands.cs
+index 0e1ab0c9e40aa086c10851a51b33f84c7bda2800..1c909d8c0beabc2fe964b329abc3b9fa7c3fa1fa 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.TouchCommands.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.TouchCommands.cs
+@@ -62,9 +62,9 @@ internal sealed partial class TextBoxCore
+ 			return false;
+ 		}
+ 
+-		var parsedText = displayBlock.ParsedText;
+-		var startRect = parsedText.GetRectForIndex(SelectionStart);
+-		var endRect = parsedText.GetRectForIndex(SelectionStart + SelectionLength);
++		var view = displayBlock.LayoutView;
++		var startRect = view.GetRectForIndex(SelectionStart);
++		var endRect = view.GetRectForIndex(SelectionStart + SelectionLength);
+ 
+ 		Rect local;
+ 		if (Math.Abs(startRect.Top - endRect.Top) < 0.5)
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.pointers.cs b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.pointers.cs
+index 9067f6ea111549d7c0cfa038c0049ee98b9cdb12..ce09479c5bf2f207eef86ffe617ab6933c3df2ab 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.pointers.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.pointers.cs
+@@ -90,7 +90,7 @@ internal sealed partial class TextBoxCore
+ 			{
+ 				// iOS caret dragging (started by a long-press): the caret follows the finger.
+ 				var point = ToTouchTextPoint(e.GetCurrentPoint(TextBoxView.DisplayBlock).Position);
+-				var index = Math.Max(0, TextBoxView.DisplayBlock.ParsedText.GetIndexAt(point, true, true));
++				var index = Math.Max(0, TextBoxView.DisplayBlock.LayoutView.GetIndexAt(point, true, true));
+ 				Select(index, 0);
+ 				CaretMode = CaretDisplayMode.ThumblessCaretShowing;
+ 				UpdateCaretLoupe(index);
+@@ -102,7 +102,7 @@ internal sealed partial class TextBoxCore
+ 		{
+ 			var displayBlock = TextBoxView.DisplayBlock;
+ 			var point = e.GetCurrentPoint(displayBlock);
+-			var index = Math.Max(0, TextBoxView.DisplayBlock.ParsedText.GetIndexAt(point.Position, false, true));
++			var index = Math.Max(0, TextBoxView.DisplayBlock.LayoutView.GetIndexAt(point.Position, false, true));
+ 			if (_mouseMultiTapChunk is { } mtc)
+ 			{
+ 				(int start, int length) chunk;
+@@ -149,7 +149,7 @@ internal sealed partial class TextBoxCore
+ 		var displayBlock = TextBoxView.DisplayBlock;
+ 		var position = e.GetPosition(displayBlock);
+ 
+-		var index = Math.Max(0, displayBlock.ParsedText.GetIndexAt(position, true, true));
++		var index = Math.Max(0, displayBlock.LayoutView.GetIndexAt(position, true, true));
+ 		if (index < SelectionStart || index >= SelectionStart + SelectionLength)
+ 		{
+ 			// Right tapping should move the caret to the current pointer location if outside the selection
+@@ -220,28 +220,28 @@ internal sealed partial class TextBoxCore
+ 	}
+ 
+ 	private double GetTextLineTop(Point textPoint)
+-		=> TextBoxView.DisplayBlock.ParsedText.GetRectForIndex(GetCharacterIndexAt(textPoint)).Y;
++		=> TextBoxView.DisplayBlock.LayoutView.GetRectForIndex(GetCharacterIndexAt(textPoint)).Y;
+ 
+ 	// A finger often lands a little below or above the text it targets, on the box's padding. Native iOS/Android
+ 	// hit-test it on the nearest line, by X.
+ 	private Point ToTouchTextPoint(Point displayBlockPoint)
+ 		=> TouchSelectionConvention == TouchTextSelectionConvention.Desktop
+ 			? displayBlockPoint
+-			: new Point(displayBlockPoint.X, TextBoxView.DisplayBlock.ParsedText.ClampYToLines(displayBlockPoint.Y));
++			: new Point(displayBlockPoint.X, TextBoxView.DisplayBlock.LayoutView.ClampYToLines(displayBlockPoint.Y));
+ 
+ 	// GetIndexAt returns the caret position nearest to the point, which is after the character under the finger
+ 	// when the finger is on that character's trailing half. At a soft wrap, that position starts the next line.
+ 	private int GetCharacterIndexAt(Point textPoint)
+ 	{
+-		var parsedText = TextBoxView.DisplayBlock.ParsedText;
+-		var index = Math.Max(0, parsedText.GetIndexAt(textPoint, true, true));
++		var view = TextBoxView.DisplayBlock.LayoutView;
++		var index = Math.Max(0, view.GetIndexAt(textPoint, true, true));
+ 		if (index == 0)
+ 		{
+ 			return 0;
+ 		}
+ 
+-		var before = parsedText.GetRectForIndex(index - 1);
+-		var at = parsedText.GetRectForIndex(index);
++		var before = view.GetRectForIndex(index - 1);
++		var at = view.GetRectForIndex(index);
+ 		if (before.Y != at.Y)
+ 		{
+ 			return textPoint.Y < at.Y ? index - 1 : index;
+@@ -289,7 +289,7 @@ internal sealed partial class TextBoxCore
+ 		else if (!currentPoint.Properties.IsRightButtonPressed) // Mouse (a pen is considered a mouse for now)
+ 		{
+ 			var displayBlock = TextBoxView.DisplayBlock;
+-			var index = Math.Max(0, displayBlock.ParsedText.GetIndexAt(args.GetCurrentPoint(displayBlock).Position, true, true));
++			var index = Math.Max(0, displayBlock.LayoutView.GetIndexAt(args.GetCurrentPoint(displayBlock).Position, true, true));
+ 
+ 			if (currentPoint.Properties.IsLeftButtonPressed
+ 				&& _lastPointerDown.point is { } p
+@@ -478,7 +478,7 @@ internal sealed partial class TextBoxCore
+ 	}
+ 
+ 	private void TouchTap(Point point, bool wasFocused)
+-		=> TouchTapAt(Math.Max(0, TextBoxView.DisplayBlock.ParsedText.GetIndexAt(point, true, true)));
++		=> TouchTapAt(Math.Max(0, TextBoxView.DisplayBlock.LayoutView.GetIndexAt(point, true, true)));
+ 
+ 	private void TouchTapAt(int index)
+ 	{
+@@ -578,8 +578,9 @@ internal sealed partial class TextBoxCore
+ 			return false;
+ 		}
+ 
+-		var caretRect = TextBoxView.DisplayBlock.ParsedText.GetRectForIndex(SelectionStart);
+-		return Math.Abs(displayBlockPoint.X - caretRect.Left) <= CaretTapTolerance
++		var view = TextBoxView.DisplayBlock.LayoutView;
++		var caretRect = view.GetRectForIndex(SelectionStart);
++		return Math.Abs(displayBlockPoint.X - view.GetIndexX(SelectionStart)) <= CaretTapTolerance
+ 			&& displayBlockPoint.Y >= caretRect.Top - CaretTapTolerance
+ 			&& displayBlockPoint.Y <= caretRect.Bottom + CaretTapTolerance;
+ 	}
+@@ -591,14 +592,14 @@ internal sealed partial class TextBoxCore
+ 			return false;
+ 		}
+ 
+-		var index = TextBoxView.DisplayBlock.ParsedText.GetIndexAt(displayBlockPoint, false, true);
++		var index = TextBoxView.DisplayBlock.LayoutView.GetIndexAt(displayBlockPoint, false, true);
+ 		return index >= SelectionStart && index < SelectionStart + SelectionLength;
+ 	}
+ 
+ 	// Native iOS triple-tap: select the paragraph (the text between line breaks) under the tap, without its
+ 	// trailing line break.
+ 	private void TouchSelectParagraph(Point point)
+-		=> TouchSelectParagraphAt(TextBoxView.DisplayBlock.ParsedText.GetIndexAt(point, true, true));
++		=> TouchSelectParagraphAt(TextBoxView.DisplayBlock.LayoutView.GetIndexAt(point, true, true));
+ 
+ 	private void TouchSelectParagraphAt(int index)
+ 	{
+@@ -823,7 +824,7 @@ internal sealed partial class TextBoxCore
+ 	// the finger (see OnPointerMoved), with the platform magnifier where there is one (TextBoxCore.Loupe.cs).
+ 	private void BeginTouchCaretDrag(Point displayBlockPoint)
+ 	{
+-		var index = Math.Max(0, TextBoxView.DisplayBlock.ParsedText.GetIndexAt(displayBlockPoint, true, true));
++		var index = Math.Max(0, TextBoxView.DisplayBlock.LayoutView.GetIndexAt(displayBlockPoint, true, true));
+ 		Select(index, 0);
+ 		_touchCaretDragStartIndex = index;
+ 		CaretMode = CaretDisplayMode.ThumblessCaretShowing;

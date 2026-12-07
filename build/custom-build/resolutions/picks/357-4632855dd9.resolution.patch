@@ -1,0 +1,1955 @@
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.ParagraphRendering.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.ParagraphRendering.skia.cs
+index 95aa881163981a69d3f5d04d2bf3c62e35e74b1a..5e788784718baa8b12491898e3da19843bd3c0dc 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.ParagraphRendering.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.ParagraphRendering.skia.cs
+@@ -51,16 +51,17 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			{
+ 				editor.Document.SetText(TextSetOptions.FormatRtf, BuildAlternatingRunRtf(8200, 1));
+ 				await UITestHelper.Load(editor);
+-				Assert.IsTrue(editor.UsesBoundedRichLayout);
+ 				var block = GetDisplayBlock(editor);
+ 				var before = block.ParsedText.GetVisualLine(0);
+-				var rebuilds = editor.BoundedRichLayoutParagraphRebuildCount;
+ 				editor.Document.GetText(TextGetOptions.None, out var originalText);
+ 
+-				block.TextLineBounds = TextLineBounds.TrimToBaseline;
+-				await WindowHelper.WaitForIdle();
++				var laidOut = await BlocksLaidOut(async () =>
++				{
++					block.TextLineBounds = TextLineBounds.TrimToBaseline;
++					await WindowHelper.WaitForIdle();
++				});
+ 
+-				Assert.IsGreaterThan(rebuilds, editor.BoundedRichLayoutParagraphRebuildCount);
++				Assert.IsGreaterThan(0, laidOut);
+ 				Assert.IsLessThan(before.Bounds.Height, block.ParsedText.GetVisualLine(0).Bounds.Height);
+ 				Assert.AreEqual(block.ParsedText.GetVisualLine(0).Baseline, block.BaselineOffset, 0.1);
+ 				editor.Document.GetText(TextGetOptions.None, out var text);
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.PerformanceReview.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.PerformanceReview.skia.cs
+index d271a76708d15891a09ea31daf6026665ea9b034..32ac95fbe91cd89ea72b5c09350c8bce74edfca3 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.PerformanceReview.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.PerformanceReview.skia.cs
+@@ -148,9 +148,9 @@ public partial class Given_RichEditBox
+ 			await WindowHelper.WaitForLoaded(editor);
+ 			await WindowHelper.WaitForIdle();
+ 
+-			Assert.AreEqual(paragraphCount, editor.BoundedRichLayoutCachedParagraphCount);
++			Assert.AreEqual(paragraphCount, editor.RichLayoutCachedParagraphCount);
+ 			var editPosition = (runsPerParagraph + 1) * (paragraphCount / 2) + runsPerParagraph / 2;
+-			var runVisits = editor.BoundedRichLayoutRunVisitCount;
++			var runVisits = editor.RichLayoutRunVisitCount;
+ 
+ 			var laidOut = await BlocksLaidOut(async () =>
+ 			{
+@@ -158,10 +158,10 @@ public partial class Given_RichEditBox
+ 				await WindowHelper.WaitForIdle();
+ 			});
+ 
+-			Assert.AreEqual(paragraphCount, editor.BoundedRichLayoutCachedParagraphCount);
++			Assert.AreEqual(paragraphCount, editor.RichLayoutCachedParagraphCount);
+ 			Assert.AreEqual(1, laidOut, $"blocks laid out of {editor.BlockStackForTesting!.Table.Count}");
+ 			// One block's runs (a block holds about 1,024 characters: some 90 of these paragraphs), not the document's 10,000.
+-			Assert.IsLessThanOrEqualTo(2_000, editor.BoundedRichLayoutRunVisitCount - runVisits, "runs visited for the edit");
++			Assert.IsLessThanOrEqualTo(2_000, editor.RichLayoutRunVisitCount - runVisits, "runs visited for the edit");
+ 			Assert.AreEqual(MarkerType.Arabic, editor.Document.GetRange(0, 0).ParagraphFormat.ListType);
+ 			Assert.AreEqual("xXx", editor.Document.GetTextInRange(editPosition - 1, editPosition + 2));
+ 		}
+@@ -202,13 +202,13 @@ public partial class Given_RichEditBox
+ 			await WindowHelper.WaitForLoaded(editor);
+ 			await WindowHelper.WaitForIdle();
+ 
+-			Assert.AreEqual(paragraphCount, editor.BoundedRichLayoutCachedParagraphCount);
++			Assert.AreEqual(paragraphCount, editor.RichLayoutCachedParagraphCount);
+ 			Assert.IsGreaterThan(1, editor.BlockStackForTesting!.Table.Count);
+ 
+ 			editor.Document.SetText(TextSetOptions.None, "small");
+ 			await WindowHelper.WaitForIdle();
+ 
+-			Assert.AreEqual(1, editor.BoundedRichLayoutCachedParagraphCount);
++			Assert.AreEqual(1, editor.RichLayoutCachedParagraphCount);
+ 			Assert.IsNull(editor.BlockStackForTesting, "a document shorter than a block is laid out whole");
+ 			Assert.AreEqual("small", editor.GetRenderedTextForTesting());
+ 		}
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.RenderingResiduals.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.RenderingResiduals.skia.cs
+index 3485eb8a92820b2309b8a0710b27d606f05932cf..939188b67091246b84aa140166881b377770969f 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.RenderingResiduals.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.RenderingResiduals.skia.cs
+@@ -51,7 +51,6 @@ public partial class Given_RichEditBox
+ 			await WindowHelper.WaitForIdle();
+ 
+ 			var block = GetDisplayBlock(editor);
+-			Assert.IsTrue(editor.UsesBoundedRichLayout);
+ 			await AssertRenderedColors(editor, normal, explicitColor, explicitLinkColor);
+ 
+ 			Assert.IsTrue(VisualStateManager.GoToState(editor, "PointerOver", false));
+@@ -103,8 +102,8 @@ public partial class Given_RichEditBox
+ 			Assert.IsGreaterThan(4, blocks);
+ 			// The load shaped through the cache: a layout that skipped the cache would count none, and the bound below would
+ 			// pass whatever the rewrap reshaped.
+-			Assert.IsGreaterThan(0, editor.BoundedRichLayoutShapingOperationCount, "the blocks shape through the cache");
+-			var shapes = editor.BoundedRichLayoutShapingOperationCount;
++			Assert.IsGreaterThan(0, editor.RichLayoutShapingOperationCount, "the blocks shape through the cache");
++			var shapes = editor.RichLayoutShapingOperationCount;
+ 			var laidOut = await BlocksLaidOut(async () =>
+ 			{
+ 				editor.Width = 280;
+@@ -113,7 +112,7 @@ public partial class Given_RichEditBox
+ 
+ 			Assert.IsGreaterThanOrEqualTo(blocks, laidOut, "a rewrap lays out every block");
+ 			Assert.IsLessThanOrEqualTo(2 * blocks, laidOut, "at most twice (measure, then arrange) per block");
+-			Assert.IsLessThanOrEqualTo(1, editor.BoundedRichLayoutShapingOperationCount - shapes, "the blocks reuse their shaped runs");
++			Assert.IsLessThanOrEqualTo(1, editor.RichLayoutShapingOperationCount - shapes, "the blocks reuse their shaped runs");
+ 		}
+ 		finally
+ 		{
+@@ -143,12 +142,11 @@ public partial class Given_RichEditBox
+ 			await WindowHelper.WaitForIdle();
+ 
+ 			var block = GetDisplayBlock(editor);
+-			Assert.AreEqual(paragraphCount, editor.BoundedRichLayoutCachedParagraphCount);
++			Assert.AreEqual(paragraphCount, editor.RichLayoutCachedParagraphCount);
+ 			var blocks = editor.BlockStackForTesting!.Table.Count;
+ 			Assert.IsGreaterThan(4, blocks);
+ 			Assert.HasCount(0, block.Inlines);
+-			Assert.AreEqual(1, editor.BoundedRichLayoutRetainedInlineCount);
+-			Assert.IsLessThanOrEqualTo(128, editor.BoundedRichLayoutRetainedResourceCount);
++			Assert.IsLessThanOrEqualTo(128, editor.RichLayoutRetainedResourceCount);
+ 
+ 			var paragraphs = editor.Document.GetUnitBoundaries(TextRangeUnit.Paragraph);
+ 			Assert.IsNotNull(paragraphs);
+@@ -158,7 +156,7 @@ public partial class Given_RichEditBox
+ 			Assert.IsTrue(leftWord.start < secondParagraphStart);
+ 			Assert.IsTrue(rightWord.start >= secondParagraphStart);
+ 			var editPosition = paragraphs[paragraphCount / 2].Start + runsPerParagraph / 2;
+-			var shapes = editor.BoundedRichLayoutShapingOperationCount;
++			var shapes = editor.RichLayoutShapingOperationCount;
+ 			var laidOut = await BlocksLaidOut(async () =>
+ 			{
+ 				editor.Document.GetRange(editPosition, editPosition + 1).Text = "Z";
+@@ -166,11 +164,11 @@ public partial class Given_RichEditBox
+ 			});
+ 
+ 			Assert.AreEqual(1, laidOut, $"blocks laid out of {blocks}");
+-			Assert.IsLessThanOrEqualTo(1, editor.BoundedRichLayoutShapingOperationCount - shapes);
++			Assert.IsLessThanOrEqualTo(1, editor.RichLayoutShapingOperationCount - shapes);
+ 			Assert.AreEqual("Z", editor.Document.GetTextInRange(editPosition, editPosition + 1));
+ 
+ 			// Unwrapped left-aligned text doesn't depend on the width: a width change keeps every block's layout.
+-			shapes = editor.BoundedRichLayoutShapingOperationCount;
++			shapes = editor.RichLayoutShapingOperationCount;
+ 			laidOut = await BlocksLaidOut(async () =>
+ 			{
+ 				editor.Width = 280;
+@@ -178,7 +176,7 @@ public partial class Given_RichEditBox
+ 			});
+ 
+ 			Assert.AreEqual(0, laidOut);
+-			Assert.IsLessThanOrEqualTo(1, editor.BoundedRichLayoutShapingOperationCount - shapes);
++			Assert.IsLessThanOrEqualTo(1, editor.RichLayoutShapingOperationCount - shapes);
+ 
+ 			var lastIndex = editor.Document.TextLength - 2;
+ 			var rect = block.ParsedText.GetRectForIndex(lastIndex);
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.ScalingLayer.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.ScalingLayer.skia.cs
+index 95fa2fea4c17477e5e51d339bb8e95fff5bd529d..468fd9a407c7e9bff3cdbf07afe1ef11db048e31 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.ScalingLayer.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.ScalingLayer.skia.cs
+@@ -106,14 +106,10 @@ public partial class Given_RichEditBox
+ 			await WindowHelper.WaitForIdle();
+ 
+ 			var block = GetDisplayBlock(editor);
+-			Assert.IsTrue(editor.UsesBoundedRichLayout);
+ 			Assert.HasCount(0, block.Inlines);
+-			Assert.AreEqual(1, editor.BoundedRichLayoutRetainedInlineCount);
+-			Assert.IsLessThanOrEqualTo(128, editor.BoundedRichLayoutRetainedResourceCount);
+-			Assert.AreEqual(0, editor.RenderFragmentCreationCount);
+-			Assert.IsGreaterThan(0, editor.BoundedRichLayoutCreateCount);
++			Assert.IsLessThanOrEqualTo(128, editor.RichLayoutRetainedResourceCount);
++			Assert.IsGreaterThan(0, editor.RichLayoutCreateCount);
+ 			Assert.IsGreaterThan(0, block.ParsedText.GetRectForIndex(editor.Document.TextLength - 1).Height);
+-			Assert.IsTrue(editor.AreRenderedFragmentsValid());
+ 		}
+ 		finally
+ 		{
+@@ -172,13 +168,9 @@ public partial class Given_RichEditBox
+ 			await WindowHelper.WaitForIdle();
+ 
+ 			var block = GetDisplayBlock(editor);
+-			Assert.IsTrue(editor.UsesBoundedRichLayout);
+ 			Assert.HasCount(0, block.Inlines);
+-			Assert.AreEqual(1, editor.BoundedRichLayoutRetainedInlineCount);
+-			Assert.IsLessThanOrEqualTo(128, editor.BoundedRichLayoutRetainedResourceCount);
+-			Assert.AreEqual(0, editor.RenderFragmentCreationCount);
++			Assert.IsLessThanOrEqualTo(128, editor.RichLayoutRetainedResourceCount);
+ 			Assert.IsGreaterThanOrEqualTo(runCount, editor.Document.CharacterRunCount);
+-			Assert.IsTrue(editor.AreRenderedFragmentsValid());
+ 			Assert.IsTrue(editor.Document.AreRenderProfilesValid());
+ 
+ 			var peer = FrameworkElementAutomationPeer.CreatePeerForElement(editor);
+@@ -231,21 +223,18 @@ public partial class Given_RichEditBox
+ 			Assert.AreEqual(19_950, editor.Document.Selection.StartPosition);
+ 			Assert.AreEqual(19_951, editor.Document.Selection.EndPosition);
+ 
+-			var layoutCreates = editor.BoundedRichLayoutCreateCount;
+-			var runVisits = editor.BoundedRichLayoutRunVisitCount;
+-			var fragmentCreations = editor.RenderFragmentCreationCount;
++			var layoutCreates = editor.RichLayoutCreateCount;
++			var runVisits = editor.RichLayoutRunVisitCount;
+ 			editor.Document.ResetTextBufferDiagnosticsForTesting();
+ 			editor.Document.GetRange(11_000, 11_001).Text = "Z";
+ 			SetBackground(editor.Document, 11_000, Microsoft.UI.Colors.Yellow);
+ 			await WindowHelper.WaitForIdle();
+ 
+-			Assert.IsTrue(editor.UsesBoundedRichLayout);
+ 			Assert.HasCount(0, block.Inlines);
+-			Assert.AreEqual(fragmentCreations, editor.RenderFragmentCreationCount);
+-			Assert.IsLessThanOrEqualTo(4, editor.BoundedRichLayoutCreateCount - layoutCreates);
++			Assert.IsLessThanOrEqualTo(4, editor.RichLayoutCreateCount - layoutCreates);
+ 			Assert.IsLessThanOrEqualTo(
+ 				runCount * 4L + 64,
+-				editor.BoundedRichLayoutRunVisitCount - runVisits);
++				editor.RichLayoutRunVisitCount - runVisits);
+ 			if (OperatingSystem.IsMacOS() || OperatingSystem.IsBrowser())
+ 			{
+ 				// Native accessibility bridges request the complete value after a RichEditBox state change.
+@@ -255,7 +244,6 @@ public partial class Given_RichEditBox
+ 			{
+ 				Assert.AreEqual(0, editor.Document.TextBufferFullMaterializationCount);
+ 			}
+-			Assert.IsTrue(editor.AreRenderedFragmentsValid());
+ 			Assert.AreEqual("Z", editor.Document.GetTextInRange(11_000, 11_001));
+ 		}
+ 		finally
+@@ -454,11 +442,8 @@ public partial class Given_RichEditBox
+ 			await WindowHelper.WaitForIdle();
+ 
+ 			var block = GetDisplayBlock(editor);
+-			Assert.IsTrue(editor.UsesBoundedRichLayout);
+ 			Assert.HasCount(0, block.Inlines);
+-			Assert.AreEqual(1, editor.BoundedRichLayoutRetainedInlineCount);
+-			Assert.IsLessThanOrEqualTo(128, editor.BoundedRichLayoutRetainedResourceCount);
+-			Assert.AreEqual(0, editor.RenderFragmentCreationCount);
++			Assert.IsLessThanOrEqualTo(128, editor.RichLayoutRetainedResourceCount);
+ 			Assert.IsGreaterThanOrEqualTo(
+ 				runCount - randomizedFormatCount * 2,
+ 				document.CharacterRunCount);
+@@ -525,8 +510,8 @@ public partial class Given_RichEditBox
+ 
+ 			document.ClearUndoRedoHistory();
+ 			document.ResetTextBufferDiagnosticsForTesting();
+-			var layoutCreates = editor.BoundedRichLayoutCreateCount;
+-			var runVisits = editor.BoundedRichLayoutRunVisitCount;
++			var layoutCreates = editor.RichLayoutCreateCount;
++			var runVisits = editor.RichLayoutRunVisitCount;
+ 			document.BatchDisplayUpdates();
+ 			try
+ 			{
+@@ -571,18 +556,16 @@ public partial class Given_RichEditBox
+ 				3,
+ 				document.TextBufferFullMaterializationCount,
+ 				"Grouped history may materialize one snapshot for the edit, undo, and redo transitions.");
+-			Assert.AreEqual(0, editor.RenderFragmentCreationCount);
+-			Assert.IsLessThanOrEqualTo(12, editor.BoundedRichLayoutCreateCount - layoutCreates);
++			Assert.IsLessThanOrEqualTo(12, editor.RichLayoutCreateCount - layoutCreates);
+ 			Assert.IsLessThanOrEqualTo(
+ 				runCount * 12L + 1024,
+-				editor.BoundedRichLayoutRunVisitCount - runVisits);
++				editor.RichLayoutRunVisitCount - runVisits);
+ 			Assert.IsTrue(document.CharacterRunIndexTreeHeight <= 96);
+ 			Assert.IsTrue(document.ParagraphRunIndexTreeHeight <= 96);
+ 			Assert.IsTrue(document.AreTextBufferInvariantsValid());
+ 			Assert.IsTrue(document.AreRunIndexesValid());
+ 			Assert.IsTrue(document.AreRangeEditLogInvariantsValid());
+ 			Assert.IsTrue(document.AreRenderProfilesValid());
+-			Assert.IsTrue(editor.AreRenderedFragmentsValid());
+ 
+ 			var randomizedOrder = markers.ToArray();
+ 			Shuffle(randomizedOrder, random);
+@@ -609,7 +592,6 @@ public partial class Given_RichEditBox
+ 			Assert.IsTrue(document.AreRunIndexesValid());
+ 			Assert.IsTrue(document.AreRangeEditLogInvariantsValid());
+ 			Assert.IsTrue(document.AreRenderProfilesValid());
+-			Assert.IsTrue(editor.AreRenderedFragmentsValid());
+ 		}
+ 		finally
+ 		{
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.skia.cs
+index 5f1d45986f524de1121478e7ea914c0c3e9c358a..7702a19f23e215c311cdba5ec0b9c8f02a1d3709 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.skia.cs
+@@ -2442,7 +2442,6 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 
+ 				var displayBlock = SUT.FindFirstDescendant<ScrollViewer>(viewer => viewer.Name == "ContentElement")?.Content as TextBlock;
+ 				Assert.IsNotNull(displayBlock);
+-				Assert.IsTrue(SUT.UsesBoundedRichLayout);
+ 				Assert.HasCount(0, displayBlock.Inlines);
+ 				Assert.AreEqual(8200, SUT.Document.TextLength);
+ 				Assert.IsGreaterThan(0, displayBlock.ParsedText.GetRectForIndex(SUT.Document.TextLength - 1).Height);
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.ParagraphCache.cs b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.ParagraphCache.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..c20bee728befa915a7a1edadb34eaeab8d69a211
+--- /dev/null
++++ b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.ParagraphCache.cs
+@@ -0,0 +1,62 @@
++﻿#nullable enable
++
++using System.Collections.Generic;
++using Microsoft.UI.Text;
++using Microsoft.UI.Xaml.Documents;
++using Microsoft.UI.Xaml.Documents.TextFormatting;
++using Microsoft.UI.Xaml.Media;
++
++namespace Microsoft.UI.Xaml.Controls;
++
++partial class RichEditBox
++{
++	// A paragraph of the rendered document: its range, its fragment specs (what the layout projects through ConfigureRun),
++	// and the list state before it (what a rebuild of the paragraphs from here starts from).
++	private sealed class RichParagraphLayoutCacheEntry
++	{
++		internal RichParagraphLayoutCacheEntry(
++			int start,
++			int length,
++			RenderFragmentSpec[] specs,
++			ParagraphListMarkerState listStateBefore)
++		{
++			Start = start;
++			Length = length;
++			Specs = specs;
++			ListStateBefore = listStateBefore;
++		}
++
++		internal int Start;
++		internal int Length;
++		internal int End => Start + Length;
++		internal RenderFragmentSpec[] Specs { get; }
++		// Read only through Clone(): paragraphs outside a list share one state.
++		internal ParagraphListMarkerState ListStateBefore { get; }
++	}
++
++	private readonly record struct RichParagraphLayoutKey(
++		double AvailableWidth,
++		string DefaultFontFamily,
++		double DefaultFontSize,
++		global::Windows.UI.Text.FontWeight DefaultFontWeight,
++		global::Windows.UI.Text.FontStyle DefaultFontStyle,
++		global::Windows.UI.Text.FontStretch DefaultFontStretch,
++		int DefaultCharacterSpacing,
++		bool IsTextScaleFactorEnabled,
++		float DefaultSkFontSize,
++		float DefaultSkFontScaleX,
++		double LineHeight,
++		LineStackingStrategy LineStackingStrategy,
++		TextLineBounds TextLineBounds,
++		FlowDirection FlowDirection,
++		TextAlignment? TextAlignment,
++		TextWrapping TextWrapping,
++		TextTrimming TextTrimming,
++		bool IsSpellCheckEnabled,
++		float DefaultTabStop,
++		ParagraphLayoutInfo? EndingParagraphLayout,
++		TextAlignment? EndingParagraphAlignment,
++		Brush? DefaultForeground,
++		bool AlignmentIncludesTrailingWhitespace,
++		bool IgnoreTrailingCharacterSpacing);
++}
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.RichTextLayout.cs b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.RichTextLayout.cs
+index 05569c3dcea5a31918d1c78b3e95794b7a30c162..1a3b462ed834b0ca4f748ad299fbc702d433c035 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.RichTextLayout.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.RichTextLayout.cs
+@@ -3,6 +3,7 @@
+ using System;
+ using System.Collections.Generic;
+ using System.Globalization;
++using System.Linq;
+ using Microsoft.UI.Text;
+ using Microsoft.UI.Xaml.Documents;
+ using Microsoft.UI.Xaml.Documents.TextFormatting;
+@@ -34,7 +35,6 @@ partial class RichEditBox
+ 		private long _characterFormatVersion = -1;
+ 		private long _paragraphFormatVersion = -1;
+ 		private int _fragmentCount;
+-		private int _paragraphLayoutRebuildCount;
+ 		// The document's layout: blocks of whole paragraphs, laid out from the paragraph cache's fragment specs, of which only
+ 		// the ones an edit touched are laid out again. Created at the first layout of a non-empty cache.
+ 		private BlockStack? _stack;
+@@ -53,16 +53,12 @@ partial class RichEditBox
+ 			_fontCacheListener = new RichTextFontCacheListener(this);
+ 		}
+ 
+-		internal int RetainedInlineCount => 1;
+-
+ 		internal int RetainedResourceCount => (_brushes?.Count ?? 0) + (_fontFamilies?.Count ?? 0);
+ 
+ 		internal int CachedParagraphCount => _paragraphs.Count;
+ 
+ 		internal int FragmentCount => _fragmentCount;
+ 
+-		internal int ParagraphLayoutRebuildCount => _paragraphLayoutRebuildCount;
+-
+ 		internal BlockStack? Stack => _stack;
+ 
+ 		// Test hook: a feed over the current paragraphs, as the stack's own reads them.
+@@ -140,7 +136,7 @@ partial class RichEditBox
+ 				return ParsedText.Empty;
+ 			}
+ 
+-			_owner._boundedRichLayoutCreateCount++;
++			_owner._richLayoutCreateCount++;
+ 			_fontCacheListener.Inner = fontListener;
+ 			_run.FontListener = _fontCacheListener;
+ 
+@@ -310,7 +306,6 @@ partial class RichEditBox
+ 			{
+ 				var source = _source;
+ 				var block = source._layoutBlock!;
+-				source._paragraphLayoutRebuildCount++;
+ 				return new UnicodeText(
+ 					new Size(request.Width, double.PositiveInfinity),
+ 					source.EnumerateBlockRuns(block, start, start + length, source._layoutForeground),
+@@ -347,7 +342,7 @@ partial class RichEditBox
+ 				foreach (var spec in _paragraphs[i].Specs)
+ 				{
+ 					ConfigureRun(block, spec, defaultForeground);
+-					_owner._boundedRichLayoutRunVisitCount++;
++					_owner._richLayoutRunVisitCount++;
+ 					yield return _run;
+ 				}
+ 			}
+@@ -366,20 +361,7 @@ partial class RichEditBox
+ 				document.HasVisualParagraphFormatting))
+ 			{
+ 				ConfigureRun(block, spec, defaultForeground);
+-				_owner._boundedRichLayoutRunVisitCount++;
+-				yield return _run;
+-			}
+-		}
+-
+-		private IEnumerable<Inline> EnumerateRuns(
+-			TextBlock block,
+-			IReadOnlyList<RenderFragmentSpec> specs,
+-			Brush? defaultForeground)
+-		{
+-			foreach (var spec in specs)
+-			{
+-				ConfigureRun(block, spec, defaultForeground);
+-				_owner._boundedRichLayoutRunVisitCount++;
++				_owner._richLayoutRunVisitCount++;
+ 				yield return _run;
+ 			}
+ 		}
+@@ -405,7 +387,7 @@ partial class RichEditBox
+ 			_fragmentCount = 0;
+ 			foreach (var paragraph in _paragraphs)
+ 			{
+-				_fragmentCount += paragraph.Specs.Count;
++				_fragmentCount += paragraph.Specs.Length;
+ 			}
+ 			_stack?.Reset(_paragraphs[^1].End);
+ 		}
+@@ -461,7 +443,7 @@ partial class RichEditBox
+ 			var removedFragmentCount = 0;
+ 			for (var i = first; i <= last; i++)
+ 			{
+-				removedFragmentCount += _paragraphs[i].Specs.Count;
++				removedFragmentCount += _paragraphs[i].Specs.Length;
+ 			}
+ 			_paragraphs.RemoveRange(first, last - first + 1);
+ 			_paragraphs.InsertRange(first, replacement);
+@@ -477,7 +459,7 @@ partial class RichEditBox
+ 			var addedFragmentCount = 0;
+ 			foreach (var paragraph in replacement)
+ 			{
+-				addedFragmentCount += paragraph.Specs.Count;
++				addedFragmentCount += paragraph.Specs.Length;
+ 			}
+ 			_fragmentCount += addedFragmentCount - removedFragmentCount;
+ 
+@@ -506,7 +488,7 @@ partial class RichEditBox
+ 			var paragraphs = new List<RichParagraphLayoutCacheEntry>();
+ 			if (document.TextLength == 0)
+ 			{
+-				paragraphs.Add(new RichParagraphLayoutCacheEntry(0, 0, [], listState.Clone()));
++				paragraphs.Add(new RichParagraphLayoutCacheEntry(0, 0, [], SnapshotListState(listState)));
+ 				finalListState = listState.Clone();
+ 				return paragraphs;
+ 			}
+@@ -521,8 +503,8 @@ partial class RichEditBox
+ 					break;
+ 				}
+ 
+-				var listStateBefore = listState.Clone();
+-				var specs = new List<RenderFragmentSpec>(_owner.EnumerateRenderFragmentSpecs(
++				var listStateBefore = SnapshotListState(listState);
++				var specs = _owner.EnumerateRenderFragmentSpecs(
+ 					document,
+ 					runs,
+ 					paragraphRuns,
+@@ -530,7 +512,7 @@ partial class RichEditBox
+ 					paragraphEnd,
+ 					renderParagraphAlignments,
+ 					renderParagraphLayouts,
+-					listState));
++					listState).ToArray();
+ 				paragraphs.Add(new RichParagraphLayoutCacheEntry(
+ 					position,
+ 					paragraphEnd - position,
+@@ -543,6 +525,12 @@ partial class RichEditBox
+ 			return paragraphs;
+ 		}
+ 
++		private static readonly ParagraphListMarkerState _noListState = new();
++
++		// The state a paragraph starts from, kept immutable: outside a list it is the shared empty state.
++		private static ParagraphListMarkerState SnapshotListState(ParagraphListMarkerState state)
++			=> !state.PreviousWasList && state.PreviousLevel == 0 && state.Counters.Count == 0 ? _noListState : state.Clone();
++
+ 		private int FindParagraphIndex(int position)
+ 		{
+ 			if (_paragraphs.Count == 1)
+@@ -594,14 +582,6 @@ partial class RichEditBox
+ 			_paragraphFormatVersion = document.ParagraphFormatVersion;
+ 		}
+ 
+-		private void InvalidateFontLayouts()
+-		{
+-			foreach (var paragraph in _paragraphs)
+-			{
+-				paragraph.InvalidateLayouts();
+-			}
+-		}
+-
+ 		// Test hook: the runs the stack lays the document out with, one per fragment in text order, each a copy of what
+ 		// ConfigureRun projects (the reusable run itself changes with every fragment).
+ 		internal List<Run> GetRenderedRunsForTesting(TextBlock block)
+@@ -644,27 +624,18 @@ partial class RichEditBox
+ 			return runs;
+ 		}
+ 
+-		// The specs' styles as runs for the math layout (what it reads of a run: its text, fonts and foreground), copied
+-		// from the projection.
+-		internal Inline[] ProjectStyleRuns(TextBlock block, IEnumerable<RenderFragmentSpec> specs, Brush? defaultForeground)
++		// The specs' styles for the math layout (each range's length, fonts and foreground), copied from the projection as
++		// values, so a math keystroke allocates no Run per fragment.
++		internal MathRunStyle[] ProjectStyleRuns(TextBlock block, IEnumerable<RenderFragmentSpec> specs, Brush? defaultForeground)
+ 		{
+-			var runs = new List<Inline>();
++			var styles = new List<MathRunStyle>();
+ 			foreach (var spec in specs)
+ 			{
+ 				ConfigureRun(block, spec, defaultForeground);
+-				runs.Add(new Run
+-				{
+-					Text = _run.Text,
+-					FontFamily = _run.FontFamily,
+-					FontSize = _run.FontSize,
+-					FontWeight = _run.FontWeight,
+-					FontStyle = _run.FontStyle,
+-					FontStretch = _run.FontStretch,
+-					Foreground = _run.Foreground,
+-				});
++				styles.Add(new MathRunStyle(_run.Text.Length, _run.FontFamily, _run.FontSize, _run.FontWeight, _run.FontStyle, _run.FontStretch, _run.Foreground));
+ 			}
+ 
+-			return runs.ToArray();
++			return styles.ToArray();
+ 		}
+ 
+ 		private void ConfigureRun(TextBlock block, RenderFragmentSpec spec, Brush? defaultForeground)
+@@ -816,7 +787,6 @@ partial class RichEditBox
+ 					return;
+ 				}
+ 
+-				_owner.InvalidateFontLayouts();
+ 				Inner?.Invalidate();
+ 			}
+ 		}
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.RichTextParsedText.cs b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.RichTextParsedText.cs
+deleted file mode 100644
+index 9ba7c58193b561cc9e300609bcd8c7ba0ee3f22d..0000000000000000000000000000000000000000
+--- a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.RichTextParsedText.cs
++++ /dev/null
+@@ -1,478 +0,0 @@
+-﻿#nullable enable
+-
+-using System;
+-using System.Collections.Generic;
+-using Microsoft.UI.Text;
+-using Windows.Foundation;
+-using Microsoft.UI.Composition;
+-using Microsoft.UI.Xaml.Documents;
+-using Microsoft.UI.Xaml.Documents.TextFormatting;
+-using Microsoft.UI.Xaml.Media;
+-
+-namespace Microsoft.UI.Xaml.Controls;
+-
+-partial class RichEditBox
+-{
+-	private sealed class RichParagraphLayoutCacheEntry
+-	{
+-		internal RichParagraphLayoutCacheEntry(
+-			int start,
+-			int length,
+-			List<RenderFragmentSpec> specs,
+-			ParagraphListMarkerState listStateBefore)
+-		{
+-			Start = start;
+-			Length = length;
+-			Specs = specs;
+-			ListStateBefore = listStateBefore;
+-		}
+-
+-		internal int Start;
+-		internal int Length;
+-		internal int End => Start + Length;
+-		internal List<RenderFragmentSpec> Specs { get; }
+-		internal ParagraphListMarkerState ListStateBefore { get; }
+-		internal IParsedText? ParsedText { get; private set; }
+-		internal Size Size { get; private set; }
+-		private RichParagraphCachedLayout? _firstLayout;
+-		private RichParagraphCachedLayout? _secondLayout;
+-		private RichParagraphLayoutKey? _activeKey;
+-
+-		internal bool TrySelectLayout(RichParagraphLayoutKey key, out bool selectionChanged)
+-		{
+-			if (TrySelect(_firstLayout, key, out selectionChanged)
+-				|| TrySelect(_secondLayout, key, out selectionChanged))
+-			{
+-				return true;
+-			}
+-
+-			selectionChanged = false;
+-			return false;
+-		}
+-
+-		internal void StoreLayout(
+-			RichParagraphLayoutKey key,
+-			IParsedText parsedText,
+-			Size size)
+-		{
+-			var layout = new RichParagraphCachedLayout(key, parsedText, size);
+-			if (_firstLayout is null)
+-			{
+-				_firstLayout = layout;
+-			}
+-			else if (_secondLayout is null)
+-			{
+-				_secondLayout = layout;
+-			}
+-			else
+-			{
+-				_firstLayout = _secondLayout;
+-				_secondLayout = layout;
+-			}
+-
+-			_activeKey = key;
+-			ParsedText = parsedText;
+-			Size = size;
+-		}
+-
+-		internal void InvalidateLayouts()
+-		{
+-			_firstLayout = null;
+-			_secondLayout = null;
+-			_activeKey = null;
+-			ParsedText = null;
+-			Size = default;
+-		}
+-
+-		private bool TrySelect(
+-			RichParagraphCachedLayout? layout,
+-			RichParagraphLayoutKey key,
+-			out bool selectionChanged)
+-		{
+-			if (layout is not { } value || !value.Key.Equals(key))
+-			{
+-				selectionChanged = false;
+-				return false;
+-			}
+-
+-			selectionChanged = !_activeKey.Equals(key);
+-			_activeKey = key;
+-			ParsedText = value.ParsedText;
+-			Size = value.Size;
+-			return true;
+-		}
+-	}
+-
+-	private readonly record struct RichParagraphCachedLayout(
+-		RichParagraphLayoutKey Key,
+-		IParsedText ParsedText,
+-		Size Size);
+-
+-	private readonly record struct RichParagraphLayoutKey(
+-		double AvailableWidth,
+-		string DefaultFontFamily,
+-		double DefaultFontSize,
+-		global::Windows.UI.Text.FontWeight DefaultFontWeight,
+-		global::Windows.UI.Text.FontStyle DefaultFontStyle,
+-		global::Windows.UI.Text.FontStretch DefaultFontStretch,
+-		int DefaultCharacterSpacing,
+-		bool IsTextScaleFactorEnabled,
+-		float DefaultSkFontSize,
+-		float DefaultSkFontScaleX,
+-		double LineHeight,
+-		LineStackingStrategy LineStackingStrategy,
+-		TextLineBounds TextLineBounds,
+-		FlowDirection FlowDirection,
+-		TextAlignment? TextAlignment,
+-		TextWrapping TextWrapping,
+-		TextTrimming TextTrimming,
+-		bool IsSpellCheckEnabled,
+-		float DefaultTabStop,
+-		ParagraphLayoutInfo? EndingParagraphLayout,
+-		TextAlignment? EndingParagraphAlignment,
+-		Brush? DefaultForeground,
+-		bool AlignmentIncludesTrailingWhitespace,
+-		bool IgnoreTrailingCharacterSpacing);
+-
+-	private sealed class RichTextParsedText : IParsedText
+-	{
+-		private static readonly IReadOnlyList<TextHighlighter> _noHighlighters = Array.Empty<TextHighlighter>();
+-		private readonly Paragraph[] _paragraphs;
+-		private readonly int _textLength;
+-		private readonly int _visualLineCount;
+-
+-		internal RichTextParsedText(IReadOnlyList<RichParagraphLayoutCacheEntry> paragraphs)
+-		{
+-			_paragraphs = new Paragraph[paragraphs.Count];
+-			double top = 0;
+-			double width = 0;
+-			var lineIndex = 0;
+-			for (var i = 0; i < paragraphs.Count; i++)
+-			{
+-				var source = paragraphs[i];
+-				var parsedText = source.ParsedText!;
+-				_paragraphs[i] = new Paragraph(
+-					source.Start,
+-					source.Length,
+-					top,
+-					source.Size,
+-					lineIndex,
+-					parsedText);
+-				top += source.Size.Height;
+-				width = Math.Max(width, source.Size.Width);
+-				lineIndex += parsedText.VisualLineCount;
+-			}
+-
+-			_textLength = paragraphs.Count == 0 ? 0 : paragraphs[^1].End;
+-			_visualLineCount = Math.Max(1, lineIndex);
+-			Size = new Size(width, top);
+-		}
+-
+-		internal Size Size { get; }
+-
+-		public bool IsBaseDirectionRightToLeft
+-			=> _paragraphs.Length > 0 && _paragraphs[0].ParsedText.IsBaseDirectionRightToLeft;
+-
+-		public int VisualLineCount => _visualLineCount;
+-
+-		public float FirstLineBaseline
+-			=> _paragraphs.Length > 0 ? _paragraphs[0].ParsedText.FirstLineBaseline : 0;
+-
+-		public void Draw(
+-			UIElement owner,
+-			in Visual.PaintingSession session,
+-			(int index, CompositionBrush brush, float thickness)? caret,
+-			IEnumerable<TextHighlighter> highlighters,
+-			(int startIndex, int length)? compositionRange,
+-			int firstLine = 0,
+-			int lineCount = int.MaxValue)
+-		{
+-			global::System.Diagnostics.Debug.Assert(firstLine == 0 && lineCount == int.MaxValue, "RichEditBox does not page its content.");
+-
+-			var highlighterList = highlighters as IReadOnlyList<TextHighlighter>
+-				?? new List<TextHighlighter>(highlighters);
+-			var caretParagraph = caret is null ? -1 : FindParagraphForIndex(caret.Value.index);
+-			// Every paragraph is recorded: the recording may be replayed under a different clip (scrolling), so
+-			// culling against the clip at record time could leave blank paragraphs.
+-			for (var i = 0; i < _paragraphs.Length; i++)
+-			{
+-				var paragraph = _paragraphs[i];
+-				(int index, CompositionBrush brush, float thickness)? localCaret = null;
+-				if (i == caretParagraph && caret is { } caretValue)
+-				{
+-					localCaret = (
+-						caretValue.index - paragraph.Start,
+-						caretValue.brush,
+-						caretValue.thickness);
+-				}
+-				var localComposition = GetLocalRange(
+-					compositionRange,
+-					paragraph.Start,
+-					paragraph.End);
+-				var localHighlighters = GetLocalHighlighters(
+-					highlighterList,
+-					paragraph.Start,
+-					paragraph.End);
+-
+-				session.Session.Save();
+-				session.Session.Translate(0, (float)paragraph.Top);
+-				paragraph.ParsedText.Draw(
+-					owner,
+-					session,
+-					localCaret,
+-					localHighlighters,
+-					localComposition);
+-				session.Session.Restore();
+-			}
+-		}
+-
+-		public bool HasSpellCheckSquiggles => Array.Exists(_paragraphs, static p => p.ParsedText.HasSpellCheckSquiggles);
+-
+-		public void AddSpellCheckSquiggles(List<SpellCheckSquiggle> squiggles, int firstLine, int lineCount)
+-		{
+-			var endLine = (long)firstLine + lineCount;
+-			foreach (var paragraph in _paragraphs)
+-			{
+-				var paragraphLines = paragraph.ParsedText.VisualLineCount;
+-				if (paragraph.FirstLineIndex + paragraphLines <= firstLine)
+-				{
+-					continue;
+-				}
+-
+-				if (paragraph.FirstLineIndex >= endLine)
+-				{
+-					break;
+-				}
+-
+-				var first = squiggles.Count;
+-				var localFirst = Math.Max(0, firstLine - paragraph.FirstLineIndex);
+-				paragraph.ParsedText.AddSpellCheckSquiggles(squiggles, localFirst, (int)Math.Min(paragraphLines, endLine - paragraph.FirstLineIndex) - localFirst);
+-				for (var i = first; i < squiggles.Count; i++)
+-				{
+-					squiggles[i] = squiggles[i] with { MidY = squiggles[i].MidY + (float)paragraph.Top };
+-				}
+-			}
+-		}
+-
+-		public Rect GetRectForIndex(int adjustedIndex)
+-		{
+-			var paragraph = _paragraphs[FindParagraphForIndex(adjustedIndex)];
+-			return Offset(
+-				paragraph.ParsedText.GetRectForIndex(
+-					Math.Clamp(adjustedIndex - paragraph.Start, 0, paragraph.Length)),
+-				paragraph.Top);
+-		}
+-
+-		public TextGeometryPositionInfo GetGeometryPosition(int adjustedIndex)
+-		{
+-			var paragraph = _paragraphs[FindParagraphForIndex(adjustedIndex)];
+-			var geometry = paragraph.ParsedText.GetGeometryPosition(
+-				Math.Clamp(adjustedIndex - paragraph.Start, 0, paragraph.Length));
+-			return geometry with
+-			{
+-				CharacterRect = Offset(geometry.CharacterRect, paragraph.Top),
+-				CaretRect = Offset(geometry.CaretRect, paragraph.Top),
+-			};
+-		}
+-
+-		public double GetBaselineForIndex(int adjustedIndex)
+-		{
+-			var paragraph = _paragraphs[FindParagraphForIndex(adjustedIndex)];
+-			return paragraph.Top + paragraph.ParsedText.GetBaselineForIndex(
+-				Math.Clamp(adjustedIndex - paragraph.Start, 0, paragraph.Length));
+-		}
+-
+-		public TextVisualLineInfo GetVisualLine(int lineIndex)
+-		{
+-			if ((uint)lineIndex >= (uint)VisualLineCount)
+-			{
+-				throw new ArgumentOutOfRangeException(nameof(lineIndex));
+-			}
+-
+-			var paragraphIndex = FindParagraphForLine(lineIndex);
+-			var paragraph = _paragraphs[paragraphIndex];
+-			var local = paragraph.ParsedText.GetVisualLine(lineIndex - paragraph.FirstLineIndex);
+-			return local with
+-			{
+-				Start = paragraph.Start + local.Start,
+-				LineIndex = lineIndex,
+-				Bounds = Offset(local.Bounds, paragraph.Top),
+-				Baseline = paragraph.Top + local.Baseline,
+-				IsFirst = lineIndex == 0,
+-				IsLast = lineIndex == VisualLineCount - 1,
+-			};
+-		}
+-
+-		public int GetIndexAt(Point point, bool ignoreEndingNewLine, bool extendedSelection)
+-		{
+-			var paragraph = _paragraphs[FindParagraphForY(point.Y)];
+-			var local = paragraph.ParsedText.GetIndexAt(
+-				new Point(point.X, point.Y - paragraph.Top),
+-				ignoreEndingNewLine,
+-				extendedSelection);
+-			return local < 0 ? -1 : paragraph.Start + local;
+-		}
+-
+-		public Hyperlink? GetHyperlinkAt(Point point)
+-		{
+-			var paragraph = _paragraphs[FindParagraphForY(point.Y)];
+-			return paragraph.ParsedText.GetHyperlinkAt(
+-				new Point(point.X, point.Y - paragraph.Top));
+-		}
+-
+-		public (int start, int length) GetWordAt(int index, bool right)
+-		{
+-			var paragraphIndex = FindParagraphForIndex(index);
+-			if (!right
+-				&& paragraphIndex > 0
+-				&& _paragraphs[paragraphIndex].Start == index)
+-			{
+-				paragraphIndex--;
+-			}
+-			var paragraph = _paragraphs[paragraphIndex];
+-			var local = paragraph.ParsedText.GetWordAt(
+-				Math.Clamp(index - paragraph.Start, 0, paragraph.Length),
+-				right);
+-			return (paragraph.Start + local.start, local.length);
+-		}
+-
+-		public (int start, int length, bool firstLine, bool lastLine, int lineIndex) GetLineAt(int index)
+-		{
+-			var paragraph = _paragraphs[FindParagraphForIndex(index)];
+-			var local = paragraph.ParsedText.GetLineAt(
+-				Math.Clamp(index - paragraph.Start, 0, paragraph.Length));
+-			var lineIndex = paragraph.FirstLineIndex + local.lineIndex;
+-			return (
+-				paragraph.Start + local.start,
+-				local.length,
+-				lineIndex == 0,
+-				lineIndex == VisualLineCount - 1,
+-				lineIndex);
+-		}
+-
+-		private int FindParagraphForIndex(int index)
+-		{
+-			index = Math.Clamp(index, 0, _textLength);
+-			var low = 0;
+-			var high = _paragraphs.Length;
+-			while (low < high)
+-			{
+-				var middle = low + ((high - low) / 2);
+-				if (_paragraphs[middle].Start <= index)
+-				{
+-					low = middle + 1;
+-				}
+-				else
+-				{
+-					high = middle;
+-				}
+-			}
+-			return Math.Clamp(low - 1, 0, _paragraphs.Length - 1);
+-		}
+-
+-		private int FindParagraphForLine(int lineIndex)
+-		{
+-			var low = 0;
+-			var high = _paragraphs.Length;
+-			while (low < high)
+-			{
+-				var middle = low + ((high - low) / 2);
+-				if (_paragraphs[middle].FirstLineIndex <= lineIndex)
+-				{
+-					low = middle + 1;
+-				}
+-				else
+-				{
+-					high = middle;
+-				}
+-			}
+-			return Math.Clamp(low - 1, 0, _paragraphs.Length - 1);
+-		}
+-
+-		private int FindParagraphForY(double y)
+-		{
+-			var low = 0;
+-			var high = _paragraphs.Length;
+-			while (low < high)
+-			{
+-				var middle = low + ((high - low) / 2);
+-				if (_paragraphs[middle].Top + _paragraphs[middle].Size.Height <= y)
+-				{
+-					low = middle + 1;
+-				}
+-				else
+-				{
+-					high = middle;
+-				}
+-			}
+-			return Math.Clamp(low, 0, _paragraphs.Length - 1);
+-		}
+-
+-		private static IReadOnlyList<TextHighlighter> GetLocalHighlighters(
+-			IReadOnlyList<TextHighlighter> highlighters,
+-			int paragraphStart,
+-			int paragraphEnd)
+-		{
+-			List<TextHighlighter>? local = null;
+-			foreach (var highlighter in highlighters)
+-			{
+-				TextHighlighter? localHighlighter = null;
+-				foreach (var range in highlighter.Ranges)
+-				{
+-					var start = Math.Max(paragraphStart, range.StartIndex);
+-					var end = Math.Min(paragraphEnd, range.StartIndex + range.Length);
+-					if (end <= start)
+-					{
+-						continue;
+-					}
+-
+-					localHighlighter ??= new TextHighlighter
+-					{
+-						Background = highlighter.Background,
+-						Foreground = highlighter.Foreground,
+-					};
+-					localHighlighter.Ranges.Add(new TextRange
+-					{
+-						StartIndex = start - paragraphStart,
+-						Length = end - start,
+-					});
+-				}
+-
+-				if (localHighlighter is not null)
+-				{
+-					(local ??= new()).Add(localHighlighter);
+-				}
+-			}
+-			return local ?? _noHighlighters;
+-		}
+-
+-		private static (int startIndex, int length)? GetLocalRange(
+-			(int startIndex, int length)? range,
+-			int paragraphStart,
+-			int paragraphEnd)
+-		{
+-			if (range is not { } value)
+-			{
+-				return null;
+-			}
+-
+-			var start = Math.Max(paragraphStart, value.startIndex);
+-			var end = Math.Min(paragraphEnd, value.startIndex + value.length);
+-			return end <= start ? null : (start - paragraphStart, end - start);
+-		}
+-
+-		private static Rect Offset(Rect rect, double y)
+-			=> new(rect.X, rect.Y + y, rect.Width, rect.Height);
+-
+-		private readonly record struct Paragraph(
+-			int Start,
+-			int Length,
+-			double Top,
+-			Size Size,
+-			int FirstLineIndex,
+-			IParsedText ParsedText)
+-		{
+-			internal int End => Start + Length;
+-		}
+-	}
+-}
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.rendering.cs b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.rendering.cs
+index e9d2ff5e539f284cf14b4578659462a764f869cf..375b2dc37fc0803d23e1f426026ed53475fc7906 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.rendering.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.rendering.cs
+@@ -12,53 +12,23 @@ using Windows.UI.Text;
+ namespace Microsoft.UI.Xaml.Controls
+ {
+ 	// Projects the RichEditBox Text Object Model's character-format run model onto the shared
+-	// DisplayBlock (a TextBlock). Documents with a bounded fragment count use retained XAML inlines
+-	// and incremental splices. Larger documents stream the same indexed runs through a custom layout
+-	// with one reusable Run, preserving rich semantics without retaining unbounded XAML objects.
++	// DisplayBlock (a TextBlock): every document but math streams its indexed runs through a custom
++	// layout, the block stack, with one reusable Run, and math takes the same runs as its styles. The
++	// DisplayBlock retains no XAML inlines.
+ 	partial class RichEditBox
+ 	{
+ 		private const double DipsPerPoint = 96d / 72d;
+-		private const int MaxRetainedInlineFragments = 8192;
+-		private const int MaxRetainedInlineTextLength = 2 * 1024 * 1024;
+ 		private const double ScriptFontScale = 0.65;
+ 		private const double SuperscriptOffsetEm = 0.35;
+ 		private const double SubscriptOffsetEm = -0.15;
+-		private const int MaxRenderPositionDeltas = 128;
+ 		private const int MaxRenderFragmentTextLength = 4096;
+-		private bool _lastRenderWasRich;
+-		private bool _usesBoundedRichLayout;
+-		private readonly List<RenderedFragment> _renderedFragments = new();
+-		private readonly List<RenderPositionDelta> _renderPositionDeltas = new();
+ 		private TextBlock? _renderedFragmentOwner;
+ 		private RichTextLayoutSource? _richTextLayoutSource;
+ 		private FontFamily? _mathFontFamily;
+ 		private int _renderedTextLength;
+ 		private long _renderedTextVersion = -1;
+-		private long _renderedCharacterFormatVersion = -1;
+-		private long _renderedParagraphFormatVersion = -1;
+-		private int _renderFragmentCreationCount;
+-		private int _renderFragmentSpecificationCount;
+-		private int _renderSpliceCount;
+-		private int _renderFullDiffCount;
+-		private int _boundedRichLayoutCreateCount;
+-		private long _boundedRichLayoutRunVisitCount;
+-		private long _renderPositionGeneration;
+-		private long _renderPositionBaseGeneration;
+-
+-		private sealed class RenderedFragment
+-		{
+-			internal required int Start;
+-			internal required int Length;
+-			internal required string SourceText;
+-			internal required CharacterFormatState CharacterFormat;
+-			internal required ParagraphFormatState ParagraphFormat;
+-			internal required ParagraphLayoutInfo? ParagraphLayout;
+-			internal required global::Microsoft.UI.Xaml.TextAlignment? ParagraphAlignment;
+-			internal required FlowDirection FlowDirection;
+-			internal required Inline Inline;
+-			internal required Run Run;
+-			internal required long PositionGeneration;
+-		}
++		private int _richLayoutCreateCount;
++		private long _richLayoutRunVisitCount;
+ 
+ 		private readonly record struct RenderFragmentSpec(
+ 			int Start,
+@@ -70,22 +40,6 @@ namespace Microsoft.UI.Xaml.Controls
+ 			global::Microsoft.UI.Xaml.TextAlignment? ParagraphAlignment,
+ 			FlowDirection FlowDirection);
+ 
+-		private readonly record struct RenderPositionDelta(
+-			int OldStart,
+-			int OldEnd,
+-			int NewStart,
+-			int TextLengthDelta);
+-
+-		internal int RenderFragmentCreationCount => _renderFragmentCreationCount;
+-
+-		internal int RenderFragmentSpecificationCount => _renderFragmentSpecificationCount;
+-
+-		internal int RenderSpliceCount => _renderSpliceCount;
+-
+-		internal int RenderFullDiffCount => _renderFullDiffCount;
+-
+-		internal bool UsesBoundedRichLayout => _usesBoundedRichLayout;
+-
+ 		// Test hooks: what the display block shows, as runs (copies of the projection, with every property it sets) and as
+ 		// text. The display block holds no inlines and no text of its own: its layout reads the document.
+ 		internal IReadOnlyList<Run> GetRenderedRunsForTesting()
+@@ -109,19 +63,15 @@ namespace Microsoft.UI.Xaml.Controls
+ 
+ 		internal Documents.IBlockFeed? CreateBlockFeedForTesting() => _richTextLayoutSource?.CreateFeedForTesting();
+ 
+-		internal int BoundedRichLayoutCreateCount => _boundedRichLayoutCreateCount;
++		internal int RichLayoutCreateCount => _richLayoutCreateCount;
+ 
+-		internal long BoundedRichLayoutRunVisitCount => _boundedRichLayoutRunVisitCount;
++		internal long RichLayoutRunVisitCount => _richLayoutRunVisitCount;
+ 
+-		internal int BoundedRichLayoutRetainedInlineCount => _richTextLayoutSource?.RetainedInlineCount ?? 0;
++		internal int RichLayoutRetainedResourceCount => _richTextLayoutSource?.RetainedResourceCount ?? 0;
+ 
+-		internal int BoundedRichLayoutRetainedResourceCount => _richTextLayoutSource?.RetainedResourceCount ?? 0;
++		internal int RichLayoutCachedParagraphCount => _richTextLayoutSource?.CachedParagraphCount ?? 0;
+ 
+-		internal int BoundedRichLayoutCachedParagraphCount => _richTextLayoutSource?.CachedParagraphCount ?? 0;
+-
+-		internal int BoundedRichLayoutParagraphRebuildCount => _richTextLayoutSource?.ParagraphLayoutRebuildCount ?? 0;
+-
+-		internal long BoundedRichLayoutShapingOperationCount => _richTextLayoutSource?.ShapingOperationCount ?? 0;
++		internal long RichLayoutShapingOperationCount => _richTextLayoutSource?.ShapingOperationCount ?? 0;
+ 
+ 		// Uno-specific: a *uniform* paragraph alignment resolved from the TOM paragraph model and
+ 		// projected onto this RichEditBox's own DisplayBlock. Null when no uniform, non-default alignment
+@@ -150,20 +100,15 @@ namespace Microsoft.UI.Xaml.Controls
+ 			var block = _textBoxView.DisplayBlock;
+ 			if (!ReferenceEquals(_renderedFragmentOwner, block))
+ 			{
++				// A new display block (a new template) shows nothing yet.
+ 				_renderedFragmentOwner = block;
+-				_renderedFragments.Clear();
+-				_renderPositionDeltas.Clear();
+-				_renderPositionBaseGeneration = _renderPositionGeneration;
+ 				_renderedTextLength = 0;
+-				_lastRenderWasRich = false;
+-				_usesBoundedRichLayout = false;
+ 			}
+ 			var mathLayout = GetMathLayout(document.StructuredMath);
+ 			// Every document but math is laid out per block, whatever its size: the stack lays out only the blocks an edit
+ 			// touched, so a small document costs what a large one's edit does.
+-			var useBoundedRichLayout = mathLayout is null;
+ 			RichTextLayoutSource? richTextLayoutSource = null;
+-			if (useBoundedRichLayout)
++			if (mathLayout is null)
+ 			{
+ 				richTextLayoutSource = _richTextLayoutSource ??= new RichTextLayoutSource(this);
+ 				richTextLayoutSource.Synchronize(
+@@ -175,9 +120,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 					hasListFormatting,
+ 					renderInvalidation);
+ 			}
+-			block.CustomTextLayout = useBoundedRichLayout
+-				? richTextLayoutSource!
+-				: mathLayout;
++			block.CustomTextLayout = mathLayout ?? richTextLayoutSource!;
+ 			block.FontFamily = document.IsMathMode
+ 				? _mathFontFamily ??= new FontFamily(global::Microsoft.UI.Text.RichEditTextDocument.MathRenderingFontFamilyName)
+ 				: FontFamily;
+@@ -204,31 +147,14 @@ namespace Microsoft.UI.Xaml.Controls
+ 				&& TryMapParagraphAlignment(terminalParagraph.Alignment, out var terminalAlignment)
+ 					? terminalAlignment
+ 					: null;
+-			if (useBoundedRichLayout)
++			if (mathLayout is null)
+ 			{
+-				if (!_usesBoundedRichLayout)
+-				{
+-					block.Inlines.Clear();
+-				}
+-				_renderedFragments.Clear();
+-				_renderPositionDeltas.Clear();
+-				_renderPositionBaseGeneration = _renderPositionGeneration;
+ 				_renderedTextLength = textLength;
+-				_usesBoundedRichLayout = true;
+ 				block.InvalidateMeasure();
+ 			}
+ 			else
+ 			{
+-				// Math takes its styles from the fragment specs, projected as the rich layout projects them: the display
+-				// block holds no inlines for it either.
+-				if (block.Inlines.Count > 0)
+-				{
+-					block.Inlines.Clear();
+-				}
+-
+-				_renderedFragments.Clear();
+-				_renderPositionDeltas.Clear();
+-				_usesBoundedRichLayout = false;
++				// Math takes its styles from the fragment specs, projected as the rich layout projects them.
+ 				var projector = _richTextLayoutSource ??= new RichTextLayoutSource(this);
+ 				projector.InvalidateParagraphs();
+ 				((MathTextLayoutSource)mathLayout!).StyleRuns = projector.ProjectStyleRuns(
+@@ -256,11 +182,8 @@ namespace Microsoft.UI.Xaml.Controls
+ 					extension.SetText(document.PlainText);
+ 				}
+ 			}
+-			_lastRenderWasRich = true;
+ 
+ 			_renderedTextVersion = document.TextVersion;
+-			_renderedCharacterFormatVersion = document.CharacterFormatVersion;
+-			_renderedParagraphFormatVersion = document.ParagraphFormatVersion;
+ 			ApplyParagraphAlignment();
+ 		}
+ 
+@@ -313,194 +236,6 @@ namespace Microsoft.UI.Xaml.Controls
+ 			}
+ 		}
+ 
+-		private bool RenderRuns(
+-			TextBlock block,
+-			global::Microsoft.UI.Text.RichEditTextDocument document,
+-			int textLength,
+-			IndexedRunCollection<FormatRun> runs,
+-			IndexedRunCollection<ParagraphRun> paragraphRuns,
+-			bool renderParagraphAlignments,
+-			bool renderParagraphLayouts,
+-			bool hasListFormatting,
+-			global::Microsoft.UI.Text.RichEditTextDocument.RenderInvalidation? invalidation)
+-		{
+-			var inlines = block.Inlines;
+-			var requiresFullDiff = !_lastRenderWasRich
+-				|| _renderedFragments.Count == 0
+-				|| invalidation is { Full: true }
+-				|| hasListFormatting && invalidation is { ParagraphSemanticsChanged: true }
+-				|| invalidation is null
+-					&& (_renderedTextVersion != document.TextVersion
+-						|| _renderedCharacterFormatVersion != document.CharacterFormatVersion
+-						|| _renderedParagraphFormatVersion != document.ParagraphFormatVersion);
+-			if (!requiresFullDiff
+-				&& invalidation is null
+-				&& _renderedTextVersion == document.TextVersion
+-				&& _renderedCharacterFormatVersion == document.CharacterFormatVersion
+-				&& _renderedParagraphFormatVersion == document.ParagraphFormatVersion)
+-			{
+-				return true;
+-			}
+-
+-			var oldFirst = 0;
+-			var oldLast = _renderedFragments.Count;
+-			var newStart = 0;
+-			var newEnd = textLength;
+-			if (!requiresFullDiff && invalidation is { } localInvalidation)
+-			{
+-				FindAffectedFragmentRange(localInvalidation.OldStart, localInvalidation.OldEnd, out oldFirst, out oldLast);
+-				oldFirst = Math.Max(0, oldFirst - 1);
+-				oldLast = Math.Min(_renderedFragments.Count, oldLast + 1);
+-				var oldSliceStart = GetRenderedFragmentStart(_renderedFragments[oldFirst]);
+-				var oldSliceEnd = GetRenderedFragmentEnd(_renderedFragments[oldLast - 1]);
+-				var textLengthDelta = textLength - _renderedTextLength;
+-				newStart = MapOldRenderPosition(oldSliceStart, localInvalidation, textLengthDelta, mapEnd: false);
+-				newEnd = MapOldRenderPosition(oldSliceEnd, localInvalidation, textLengthDelta, mapEnd: true);
+-				newStart = Math.Clamp(newStart, 0, textLength);
+-				newEnd = Math.Clamp(newEnd, newStart, textLength);
+-			}
+-			else
+-			{
+-				_renderFullDiffCount++;
+-			}
+-
+-			var specs = BuildRenderFragmentSpecs(
+-				document,
+-				runs,
+-				paragraphRuns,
+-				newStart,
+-				newEnd,
+-				renderParagraphAlignments,
+-				renderParagraphLayouts);
+-			var resultingCount = _renderedFragments.Count - (oldLast - oldFirst) + specs.Count;
+-			if (resultingCount > MaxRetainedInlineFragments)
+-			{
+-				return false;
+-			}
+-
+-			var textLengthChange = textLength - _renderedTextLength;
+-			if (!requiresFullDiff && invalidation is { } positionInvalidation && textLengthChange != 0)
+-			{
+-				_renderPositionDeltas.Add(new RenderPositionDelta(
+-					positionInvalidation.OldStart,
+-					positionInvalidation.OldEnd,
+-					positionInvalidation.NewStart,
+-					textLengthChange));
+-				_renderPositionGeneration++;
+-			}
+-
+-			var commonPrefix = 0;
+-			var oldCount = oldLast - oldFirst;
+-			while (commonPrefix < oldCount
+-				&& commonPrefix < specs.Count
+-				&& RenderFragmentMatches(_renderedFragments[oldFirst + commonPrefix], specs[commonPrefix]))
+-			{
+-				UpdateRenderedFragment(_renderedFragments[oldFirst + commonPrefix], specs[commonPrefix]);
+-				commonPrefix++;
+-			}
+-
+-			var commonSuffix = 0;
+-			while (commonSuffix < oldCount - commonPrefix
+-				&& commonSuffix < specs.Count - commonPrefix
+-				&& RenderFragmentMatches(
+-					_renderedFragments[oldLast - commonSuffix - 1],
+-					specs[specs.Count - commonSuffix - 1]))
+-			{
+-				UpdateRenderedFragment(
+-					_renderedFragments[oldLast - commonSuffix - 1],
+-					specs[specs.Count - commonSuffix - 1]);
+-				commonSuffix++;
+-			}
+-
+-			var removeIndex = oldFirst + commonPrefix;
+-			var removeCount = oldCount - commonPrefix - commonSuffix;
+-			var insertCount = specs.Count - commonPrefix - commonSuffix;
+-			var insertedFragments = new List<RenderedFragment>(insertCount);
+-			var insertedInlines = new List<Inline>(insertCount);
+-			for (var i = 0; i < insertCount; i++)
+-			{
+-				var fragment = CreateRenderedFragment(specs[commonPrefix + i], block.FontSize);
+-				insertedFragments.Add(fragment);
+-				insertedInlines.Add(fragment.Inline);
+-			}
+-
+-			var updateKnownText = document.TextVersion != _renderedTextVersion;
+-			var knownText = updateKnownText
+-				? GetUpdatedDisplayText(block.Text, document, invalidation, requiresFullDiff)
+-				: null;
+-			if (_renderedFragments.Count == 0)
+-			{
+-				inlines.ReplaceRange(0, inlines.Count, insertedInlines, knownText, updateKnownText);
+-				_renderedFragments.AddRange(insertedFragments);
+-				_renderSpliceCount++;
+-			}
+-			else if (removeCount != 0 || insertCount != 0)
+-			{
+-				inlines.ReplaceRange(removeIndex, removeCount, insertedInlines, knownText, updateKnownText);
+-				if (removeCount != 0)
+-				{
+-					_renderedFragments.RemoveRange(removeIndex, removeCount);
+-				}
+-				if (insertCount != 0)
+-				{
+-					_renderedFragments.InsertRange(removeIndex, insertedFragments);
+-				}
+-				_renderSpliceCount++;
+-			}
+-
+-			if (requiresFullDiff)
+-			{
+-				_renderPositionDeltas.Clear();
+-				_renderPositionBaseGeneration = _renderPositionGeneration;
+-			}
+-			else if (_renderPositionDeltas.Count >= MaxRenderPositionDeltas)
+-			{
+-				CompactRenderPositions();
+-			}
+-			_renderedTextLength = textLength;
+-			return true;
+-		}
+-
+-		private string GetUpdatedDisplayText(
+-			string currentText,
+-			global::Microsoft.UI.Text.RichEditTextDocument document,
+-			global::Microsoft.UI.Text.RichEditTextDocument.RenderInvalidation? invalidation,
+-			bool requiresFullDiff)
+-		{
+-			if (requiresFullDiff
+-				|| invalidation is not { Full: false } textInvalidation
+-				|| currentText.Length != _renderedTextLength
+-				|| textInvalidation.OldStart < 0
+-				|| textInvalidation.OldEnd < textInvalidation.OldStart
+-				|| textInvalidation.OldEnd > currentText.Length)
+-			{
+-				return document.PlainText;
+-			}
+-
+-			var replacement = document.GetTextInRange(textInvalidation.NewStart, textInvalidation.NewEnd);
+-			return string.Concat(
+-				currentText.AsSpan(0, textInvalidation.OldStart),
+-				replacement.AsSpan(),
+-				currentText.AsSpan(textInvalidation.OldEnd));
+-		}
+-
+-		private List<RenderFragmentSpec> BuildRenderFragmentSpecs(
+-			global::Microsoft.UI.Text.RichEditTextDocument document,
+-			IndexedRunCollection<FormatRun> runs,
+-			IndexedRunCollection<ParagraphRun> paragraphRuns,
+-			int start,
+-			int end,
+-			bool renderParagraphAlignments,
+-			bool renderParagraphLayouts)
+-			=> new(EnumerateRenderFragmentSpecs(
+-				document,
+-				runs,
+-				paragraphRuns,
+-				start,
+-				end,
+-				renderParagraphAlignments,
+-				renderParagraphLayouts));
+-
+ 		private IEnumerable<RenderFragmentSpec> EnumerateRenderFragmentSpecs(
+ 			global::Microsoft.UI.Text.RichEditTextDocument document,
+ 			IndexedRunCollection<FormatRun> runs,
+@@ -582,7 +317,6 @@ namespace Microsoft.UI.Xaml.Controls
+ 					renderParagraphLayouts ? paragraphLayout : null,
+ 					paragraphAlignment,
+ 					flowDirection);
+-				_renderFragmentSpecificationCount++;
+ 
+ 				position += length;
+ 				if (position >= characterRunEnd)
+@@ -597,79 +331,6 @@ namespace Microsoft.UI.Xaml.Controls
+ 			}
+ 		}
+ 
+-		private int CountRenderFragments(
+-			global::Microsoft.UI.Text.RichEditTextDocument document,
+-			IndexedRunCollection<FormatRun> runs,
+-			IndexedRunCollection<ParagraphRun> paragraphRuns,
+-			int start,
+-			int end,
+-			bool renderParagraphLayouts,
+-			int stopAfter)
+-		{
+-			if (start >= end)
+-			{
+-				return 0;
+-			}
+-
+-			var count = 0;
+-			var position = start;
+-			var characterRuns = runs.GetCursor(document.FindCharacterRunIndexForRender(position));
+-			var paragraphRunsCursor = paragraphRuns.GetCursor(document.FindParagraphRunIndexForRender(position));
+-			var paragraphEnd = 0;
+-			while (position < end && characterRuns.IsValid && paragraphRunsCursor.IsValid)
+-			{
+-				var characterRun = characterRuns.Current;
+-				var paragraphRun = paragraphRunsCursor.Current;
+-				var hasList = renderParagraphLayouts
+-					&& paragraphRun.Format.ListType is not global::Microsoft.UI.Text.MarkerType.None
+-						and not global::Microsoft.UI.Text.MarkerType.Undefined;
+-				if (hasList && position >= paragraphEnd)
+-				{
+-					paragraphEnd = document.GetParagraphEndForRender(position);
+-				}
+-
+-				var characterRunEnd = characterRuns.End;
+-				var paragraphRunEnd = paragraphRunsCursor.End;
+-				var length = GetRenderFragmentLength(
+-					document,
+-					position,
+-					end,
+-					characterRunEnd,
+-					paragraphRunEnd,
+-					hasList && paragraphRun.Format.ListLevelIndex > 0 ? paragraphEnd : end,
+-					characterRun.Format.InlineImage is not null);
+-				if (length <= 0)
+-				{
+-					if (position >= characterRunEnd)
+-					{
+-						characterRuns.MoveNext();
+-					}
+-					if (position >= paragraphRunEnd)
+-					{
+-						paragraphRunsCursor.MoveNext();
+-					}
+-					continue;
+-				}
+-
+-				count++;
+-				if (count > stopAfter)
+-				{
+-					return count;
+-				}
+-				position += length;
+-				if (position >= characterRunEnd)
+-				{
+-					characterRuns.MoveNext();
+-				}
+-				if (position >= paragraphRunEnd)
+-				{
+-					paragraphRunsCursor.MoveNext();
+-				}
+-			}
+-
+-			return count;
+-		}
+-
+ 		private static int GetRenderFragmentLength(
+ 			global::Microsoft.UI.Text.RichEditTextDocument document,
+ 			int position,
+@@ -710,158 +371,6 @@ namespace Microsoft.UI.Xaml.Controls
+ 			return length;
+ 		}
+ 
+-		private RenderedFragment CreateRenderedFragment(RenderFragmentSpec spec, double inheritedFontSize)
+-		{
+-			var run = CreateRun(spec.SourceText, spec.CharacterFormat, inheritedFontSize);
+-			run.ParagraphAlignment = spec.ParagraphAlignment;
+-			run.ParagraphLayout = spec.ParagraphLayout;
+-			run.FlowDirection = spec.FlowDirection;
+-
+-			Inline inline;
+-			if (spec.CharacterFormat.Link is not null)
+-			{
+-				var hyperlink = new Hyperlink();
+-				hyperlink.Inlines.Add(run);
+-				inline = hyperlink;
+-			}
+-			else
+-			{
+-				inline = run;
+-			}
+-
+-			_renderFragmentCreationCount++;
+-			return new RenderedFragment
+-			{
+-				Start = spec.Start,
+-				Length = spec.Length,
+-				SourceText = spec.SourceText,
+-				CharacterFormat = spec.CharacterFormat,
+-				ParagraphFormat = spec.ParagraphFormat,
+-				ParagraphLayout = spec.ParagraphLayout,
+-				ParagraphAlignment = spec.ParagraphAlignment,
+-				FlowDirection = spec.FlowDirection,
+-				Inline = inline,
+-				Run = run,
+-				PositionGeneration = _renderPositionGeneration,
+-			};
+-		}
+-
+-		private static bool RenderFragmentMatches(RenderedFragment fragment, RenderFragmentSpec spec)
+-			=> string.Equals(fragment.SourceText, spec.SourceText, StringComparison.Ordinal)
+-				&& (fragment.CharacterFormat.InlineImage is null && spec.CharacterFormat.InlineImage is null
+-					? fragment.CharacterFormat.Equals(spec.CharacterFormat)
+-					: ReferenceEquals(fragment.CharacterFormat, spec.CharacterFormat))
+-				&& fragment.ParagraphFormat.Equals(spec.ParagraphFormat)
+-				&& fragment.ParagraphAlignment == spec.ParagraphAlignment
+-				&& fragment.FlowDirection == spec.FlowDirection
+-				&& ParagraphLayoutsEqual(fragment.ParagraphLayout, spec.ParagraphLayout);
+-
+-		private void UpdateRenderedFragment(RenderedFragment fragment, RenderFragmentSpec spec)
+-		{
+-			fragment.Start = spec.Start;
+-			fragment.Length = spec.Length;
+-			fragment.SourceText = spec.SourceText;
+-			fragment.CharacterFormat = spec.CharacterFormat;
+-			fragment.ParagraphFormat = spec.ParagraphFormat;
+-			fragment.ParagraphAlignment = spec.ParagraphAlignment;
+-			fragment.FlowDirection = spec.FlowDirection;
+-			fragment.PositionGeneration = _renderPositionGeneration;
+-		}
+-
+-		private void FindAffectedFragmentRange(int start, int end, out int first, out int last)
+-		{
+-			first = 0;
+-			last = _renderedFragments.Count;
+-			if (_renderedFragments.Count == 0)
+-			{
+-				return;
+-			}
+-
+-			var low = 0;
+-			var high = _renderedFragments.Count;
+-			while (low < high)
+-			{
+-				var middle = low + ((high - low) / 2);
+-				var fragment = _renderedFragments[middle];
+-				if (GetRenderedFragmentEnd(fragment) <= start)
+-				{
+-					low = middle + 1;
+-				}
+-				else
+-				{
+-					high = middle;
+-				}
+-			}
+-			first = Math.Min(low, _renderedFragments.Count - 1);
+-
+-			if (start == end)
+-			{
+-				last = first + 1;
+-				return;
+-			}
+-
+-			low = first;
+-			high = _renderedFragments.Count;
+-			while (low < high)
+-			{
+-				var middle = low + ((high - low) / 2);
+-				if (GetRenderedFragmentStart(_renderedFragments[middle]) < end)
+-				{
+-					low = middle + 1;
+-				}
+-				else
+-				{
+-					high = middle;
+-				}
+-			}
+-			last = Math.Max(first + 1, low);
+-		}
+-
+-		private int GetRenderedFragmentStart(RenderedFragment fragment)
+-		{
+-			if (fragment.PositionGeneration == _renderPositionGeneration)
+-			{
+-				return fragment.Start;
+-			}
+-			if (fragment.PositionGeneration < _renderPositionBaseGeneration)
+-			{
+-				throw new InvalidOperationException("The rendered fragment position generation is no longer available.");
+-			}
+-
+-			var firstDelta = checked((int)(fragment.PositionGeneration - _renderPositionBaseGeneration));
+-			for (var i = firstDelta; i < _renderPositionDeltas.Count; i++)
+-			{
+-				var delta = _renderPositionDeltas[i];
+-				if (fragment.Start <= delta.OldStart)
+-				{
+-					continue;
+-				}
+-				if (fragment.Start >= delta.OldEnd)
+-				{
+-					fragment.Start += delta.TextLengthDelta;
+-				}
+-				else
+-				{
+-					fragment.Start = delta.NewStart;
+-				}
+-			}
+-			fragment.PositionGeneration = _renderPositionGeneration;
+-			return fragment.Start;
+-		}
+-
+-		private int GetRenderedFragmentEnd(RenderedFragment fragment)
+-			=> GetRenderedFragmentStart(fragment) + fragment.Length;
+-
+-		private void CompactRenderPositions()
+-		{
+-			foreach (var fragment in _renderedFragments)
+-			{
+-				_ = GetRenderedFragmentStart(fragment);
+-			}
+-			_renderPositionDeltas.Clear();
+-			_renderPositionBaseGeneration = _renderPositionGeneration;
+-		}
+-
+ 		private static int MapOldRenderPosition(
+ 			int position,
+ 			global::Microsoft.UI.Text.RichEditTextDocument.RenderInvalidation invalidation,
+@@ -1152,98 +661,6 @@ namespace Microsoft.UI.Xaml.Controls
+ 			return builder.ToString();
+ 		}
+ 
+-		private static Run CreateRun(string text, CharacterFormatState format, double inheritedFontSize)
+-		{
+-			var run = new Run
+-			{
+-				Text = format.AllCaps ? ToUpperPreservingUtf16Length(text, format.LanguageTag) : text,
+-				RichEditKerningThreshold = format.Kerning,
+-				RichEditLanguageTag = string.IsNullOrEmpty(format.LanguageTag) ? null : format.LanguageTag,
+-				RichEditTextScript = format.TextScript,
+-				RichEditSmallCaps = format.SmallCaps && !format.AllCaps,
+-				RichEditOutline = format.Outline,
+-				OwnerSetsFlowDirection = true,
+-			};
+-			run.CharacterBackground = format.Background;
+-			run.IsHidden = format.Hidden;
+-			if (format.InlineImage is { } inlineImage)
+-			{
+-				run.InlineObject = new InlineObjectInfo(
+-					inlineImage.GetDecodedImage(),
+-					inlineImage.TextureKey,
+-					inlineImage.Width,
+-					inlineImage.Height,
+-					inlineImage.Ascent,
+-					inlineImage.VerticalAlignment);
+-			}
+-
+-			if (format.HasFontWeight)
+-			{
+-				run.FontWeight = new global::Windows.UI.Text.FontWeight((ushort)Math.Clamp(format.Weight, 0, 999));
+-			}
+-
+-			if (format.HasFontStyle)
+-			{
+-				run.FontStyle = format.GetEffectiveFontStyle(global::Windows.UI.Text.FontStyle.Normal);
+-			}
+-
+-			if (format.HasFontStretch)
+-			{
+-				run.FontStretch = format.FontStretch;
+-			}
+-
+-			var decorations = global::Windows.UI.Text.TextDecorations.None;
+-			if (format.Underline is not global::Microsoft.UI.Text.UnderlineType.None and not global::Microsoft.UI.Text.UnderlineType.Undefined)
+-			{
+-				decorations |= global::Windows.UI.Text.TextDecorations.Underline;
+-				run.RichEditUnderlineType = format.Underline;
+-			}
+-
+-			if (format.Strikethrough)
+-			{
+-				decorations |= global::Windows.UI.Text.TextDecorations.Strikethrough;
+-			}
+-
+-			if (decorations != global::Windows.UI.Text.TextDecorations.None)
+-			{
+-				run.TextDecorations = decorations;
+-			}
+-
+-			if (format.Foreground is { } color)
+-			{
+-				run.Foreground = new SolidColorBrush(color);
+-			}
+-
+-			if (format.Size > 0)
+-			{
+-				run.FontSize = format.Size * DipsPerPoint;
+-			}
+-
+-			var sourceFontSize = format.Size > 0 ? format.Size * DipsPerPoint : inheritedFontSize;
+-			run.RichEditBaselineOffset = format.Position * (float)DipsPerPoint;
+-			if (format.Superscript || format.Subscript)
+-			{
+-				run.FontSize = sourceFontSize * ScriptFontScale;
+-				run.RichEditBaselineOffset += (float)(sourceFontSize * (format.Superscript ? SuperscriptOffsetEm : SubscriptOffsetEm));
+-			}
+-
+-			if (format.Spacing != 0)
+-			{
+-				var fontSizeInPoints = format.Size > 0 ? format.Size : (float)(inheritedFontSize / DipsPerPoint);
+-				if (fontSizeInPoints > 0)
+-				{
+-					run.CharacterSpacing = (int)Math.Round(format.Spacing / fontSizeInPoints * 1000, MidpointRounding.AwayFromZero);
+-				}
+-			}
+-
+-			if (!string.IsNullOrEmpty(format.Name))
+-			{
+-				run.FontFamily = new FontFamily(format.Name);
+-			}
+-
+-			return run;
+-		}
+-
+ 		private static string ToUpperPreservingUtf16Length(string text, string languageTag)
+ 		{
+ 			CultureInfo culture;
+@@ -1290,49 +707,5 @@ namespace Microsoft.UI.Xaml.Controls
+ 			return transformed is null ? text : new string(transformed);
+ 		}
+ 
+-		internal bool AreRenderedFragmentsValid()
+-		{
+-			if (_renderPositionBaseGeneration + _renderPositionDeltas.Count != _renderPositionGeneration)
+-			{
+-				return false;
+-			}
+-			if (!_lastRenderWasRich)
+-			{
+-				return _renderedFragments.Count == 0;
+-			}
+-			if (_textBoxView?.DisplayBlock is not { } block)
+-			{
+-				return false;
+-			}
+-			if (_usesBoundedRichLayout)
+-			{
+-				return _renderedFragments.Count == 0
+-					&& ReferenceEquals(block.CustomTextLayout, _richTextLayoutSource)
+-					&& block.Inlines.Count == 0;
+-			}
+-			if (block.Inlines.Count != _renderedFragments.Count)
+-			{
+-				return false;
+-			}
+-
+-			var position = 0;
+-			for (var i = 0; i < _renderedFragments.Count; i++)
+-			{
+-				var fragment = _renderedFragments[i];
+-				if (GetRenderedFragmentStart(fragment) != position
+-					|| fragment.Length != fragment.SourceText.Length
+-					|| !ReferenceEquals(fragment.Inline, block.Inlines[i])
+-					|| !string.Equals(
+-						GetPlainTextSlice(position, fragment.Length),
+-						fragment.SourceText,
+-						StringComparison.Ordinal))
+-				{
+-					return false;
+-				}
+-				position += fragment.Length;
+-			}
+-
+-			return position == GetPlainTextLength();
+-		}
+ 	}
+ }
+diff --git a/src/Uno.UI/UI/Xaml/Documents/MathTextLayout.cs b/src/Uno.UI/UI/Xaml/Documents/MathTextLayout.cs
+index aba2c8b4d9ae272c1e1cfdfe030d190f00ab4cbb..a549cc6d9fa35acde7dc097f6ab9896b02321229 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/MathTextLayout.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/MathTextLayout.cs
+@@ -26,10 +26,10 @@ internal sealed class MathTextLayoutSource : ICustomTextLayout
+ 	}
+ 
+ 	/// <summary>
+-	/// The styles of the document's text, as runs in text order (their text, fonts and foreground): the editor's fragment
+-	/// specs projected as the rich layout projects them.
++	/// The styles of the document's text, in text order (each range's length, fonts and foreground): the editor's fragment
++	/// specs projected as the rich layout projects them. The display block holds no inlines for math.
+ 	/// </summary>
+-	internal Inline[]? StyleRuns { get; set; }
++	internal MathRunStyle[]? StyleRuns { get; set; }
+ 
+ 	public IParsedText Create(
+ 		Size availableSize,
+@@ -42,7 +42,7 @@ internal sealed class MathTextLayoutSource : ICustomTextLayout
+ 		=> new MathParsedText(
+ 			_document,
+ 			availableSize,
+-			StyleRuns ?? inlines,
++			StyleRuns ?? [],
+ 			defaultFontDetails,
+ 			fontListener,
+ 			defaultForeground,
+@@ -67,7 +67,7 @@ internal sealed class MathParsedText : IParsedText
+ 	internal MathParsedText(
+ 		MathDocument document,
+ 		Size availableSize,
+-		Inline[] inlines,
++		MathRunStyle[] styles,
+ 		FontDetails defaultFontDetails,
+ 		UnicodeText.IFontCacheUpdateListener fontListener,
+ 		Brush? defaultForeground,
+@@ -75,7 +75,7 @@ internal sealed class MathParsedText : IParsedText
+ 		out Size size)
+ 	{
+ 		_document = document;
+-		var resolver = new InlineStyleResolver(inlines, defaultFontDetails, defaultForeground);
++		var resolver = new InlineStyleResolver(styles, defaultFontDetails, defaultForeground);
+ 		Metrics = MathFontMetrics.Create(defaultFontDetails);
+ 		var builder = new BoxBuilder(document, resolver, fontListener, defaultForeground, Metrics, defaultFontDetails.FontHandle);
+ 		var root = builder.Build(document.Root, 1);
+@@ -2005,31 +2005,29 @@ internal sealed class MathParsedText : IParsedText
+ 
+ 	private sealed class InlineStyleResolver
+ 	{
+-		private readonly List<(int End, Run Run)> _runs = new();
+-		private readonly Run _fallback;
++		private readonly List<(int End, MathRunStyle Style)> _runs = new();
++		private readonly MathRunStyle _fallback;
+ 
+-		internal InlineStyleResolver(Inline[] inlines, FontDetails defaultFontDetails, Brush? defaultForeground)
++		internal InlineStyleResolver(MathRunStyle[] styles, FontDetails defaultFontDetails, Brush? defaultForeground)
+ 		{
+ 			var end = 0;
+-			foreach (var inline in inlines)
++			foreach (var style in styles)
+ 			{
+-				var text = inline.GetText();
+-				end += text.Length;
+-				if (inline is Run run)
+-				{
+-					_runs.Add((end, run));
+-				}
++				end += style.Length;
++				_runs.Add((end, style));
+ 			}
+ 
+-			_fallback = new Run
+-			{
+-				FontFamily = new FontFamily(defaultFontDetails.FontHandle.FamilyName),
+-				FontSize = defaultFontDetails.FontSize,
+-				Foreground = defaultForeground,
+-			};
++			_fallback = new MathRunStyle(
++				0,
++				new FontFamily(defaultFontDetails.FontHandle.FamilyName),
++				defaultFontDetails.FontSize,
++				FontWeights.Normal,
++				global::Windows.UI.Text.FontStyle.Normal,
++				global::Windows.UI.Text.FontStretch.Normal,
++				defaultForeground);
+ 		}
+ 
+-		internal float DefaultFontSize => (float)(_runs.FirstOrDefault().Run?.FontSize ?? _fallback.FontSize);
++		internal float DefaultFontSize => (float)(_runs.Count > 0 ? _runs[0].Style.FontSize : _fallback.FontSize);
+ 
+ 		internal Brush? GetBrush(int position) => GetRun(position).Foreground;
+ 
+@@ -2050,17 +2048,27 @@ internal sealed class MathParsedText : IParsedText
+ 			};
+ 		}
+ 
+-		private Run GetRun(int position)
++		private MathRunStyle GetRun(int position)
+ 		{
+-			foreach (var (end, run) in _runs)
++			foreach (var (end, style) in _runs)
+ 			{
+ 				if (position < end)
+ 				{
+-					return run;
++					return style;
+ 				}
+ 			}
+ 
+-			return _runs.Count > 0 ? _runs[^1].Run : _fallback;
++			return _runs.Count > 0 ? _runs[^1].Style : _fallback;
+ 		}
+ 	}
+ }
++
++/// <summary>The style of a range of a math document's text, as the editor's rich layout projects it.</summary>
++internal readonly record struct MathRunStyle(
++	int Length,
++	FontFamily FontFamily,
++	double FontSize,
++	global::Windows.UI.Text.FontWeight FontWeight,
++	global::Windows.UI.Text.FontStyle FontStyle,
++	global::Windows.UI.Text.FontStretch FontStretch,
++	Brush? Foreground);

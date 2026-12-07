@@ -1,0 +1,1117 @@
+diff --git a/src/Uno.UI.Runtime.Android/UI/Xaml/Controls/TextBox/AndroidImeTextBoxExtension.cs b/src/Uno.UI.Runtime.Android/UI/Xaml/Controls/TextBox/AndroidImeTextBoxExtension.cs
+index d715862c9b0f2e0a182624aafd950e89d7bb2df5..65a6a674bc4312925ef3237a3e2a2f842b74d8b9 100644
+--- a/src/Uno.UI.Runtime.Android/UI/Xaml/Controls/TextBox/AndroidImeTextBoxExtension.cs
++++ b/src/Uno.UI.Runtime.Android/UI/Xaml/Controls/TextBox/AndroidImeTextBoxExtension.cs
+@@ -273,7 +273,7 @@ internal sealed class AndroidImeTextBoxExtension : IImeTextBoxExtension
+ 
+ 			if (!string.IsNullOrEmpty(composingText))
+ 			{
+-				CompositionUpdated?.Invoke(this, new ImeCompositionEventArgs(composingText, textAlreadyApplied: true));
++				CompositionUpdated?.Invoke(this, new ImeCompositionEventArgs(composingText, textAlreadyApplied: true, compositionStart: composingStart));
+ 			}
+ 
+ 			if (this.Log().IsEnabled(LogLevel.Trace))
+@@ -290,7 +290,7 @@ internal sealed class AndroidImeTextBoxExtension : IImeTextBoxExtension
+ 
+ 			if (!string.IsNullOrEmpty(composingText))
+ 			{
+-				CompositionUpdated?.Invoke(this, new ImeCompositionEventArgs(composingText, textAlreadyApplied: true));
++				CompositionUpdated?.Invoke(this, new ImeCompositionEventArgs(composingText, textAlreadyApplied: true, compositionStart: composingStart));
+ 			}
+ 
+ 			if (this.Log().IsEnabled(LogLevel.Trace))
+diff --git a/src/Uno.UI.Runtime.WebAssembly.Browser/UI/Xaml/Controls/TextBox/WasmImeTextBoxExtension.cs b/src/Uno.UI.Runtime.WebAssembly.Browser/UI/Xaml/Controls/TextBox/WasmImeTextBoxExtension.cs
+index d98e93a3ee07465eedf79e6f71e1d5ddd56eca19..55c4d4b2a01ef2052984529d92acb90afe84b131 100644
+--- a/src/Uno.UI.Runtime.WebAssembly.Browser/UI/Xaml/Controls/TextBox/WasmImeTextBoxExtension.cs
++++ b/src/Uno.UI.Runtime.WebAssembly.Browser/UI/Xaml/Controls/TextBox/WasmImeTextBoxExtension.cs
+@@ -141,6 +141,26 @@ internal sealed partial class WasmImeTextBoxExtension : IImeTextBoxExtension
+ 		return Task.CompletedTask;
+ 	}
+ 
++	[JSExport]
++	private static void OnCompositionEnded()
++	{
++		if (!Instance._isComposing)
++		{
++			return;
++		}
++
++		Instance._isComposing = false;
++		BrowserInvisibleTextBoxViewExtension.RunSyncingFromNative(static () => Instance.CompositionEnded?.Invoke(Instance, EventArgs.Empty));
++	}
++
++	[JSExport]
++	private static Task OnCompositionEndedAsync()
++	{
++		OnCompositionEnded();
++
++		return Task.CompletedTask;
++	}
++
+ 	[JSExport]
+ 	private static void OnCompositionCanceled()
+ 	{
+diff --git a/src/Uno.UI.Runtime.WebAssembly.Browser/ts/Runtime/BrowserInvisibleTextBoxViewExtension.ts b/src/Uno.UI.Runtime.WebAssembly.Browser/ts/Runtime/BrowserInvisibleTextBoxViewExtension.ts
+index f883720d38f116996f17e7d3ac9443d1f8083e18..992ff8d7805887fd2246648f2032caa44cc29f5b 100644
+--- a/src/Uno.UI.Runtime.WebAssembly.Browser/ts/Runtime/BrowserInvisibleTextBoxViewExtension.ts
++++ b/src/Uno.UI.Runtime.WebAssembly.Browser/ts/Runtime/BrowserInvisibleTextBoxViewExtension.ts
+@@ -437,6 +437,7 @@
+ 				if (!isActiveComposition()) {
+ 					return;
+ 				}
++				const generation = BrowserInvisibleTextBoxViewExtension.compositionGeneration;
+ 				// Firefox dispatches the commit's input event after compositionend. The committed value still belongs
+ 				// to the composition: the TextBox ends it with its final text, and RichEditBox keeps one undo step.
+ 				if (input.value !== BrowserInvisibleTextBoxViewExtension.syncedValue) {
+@@ -449,16 +450,21 @@
+ 				if (wasReported) {
+ 					const data = ev.data;
+ 					if (WebAssemblyThreading.isThreadingEnabled()) {
+-						BrowserInvisibleTextBoxViewExtension.enqueue(() => data.length > 0
+-							? BrowserInvisibleTextBoxViewExtension._imeExports.OnCompositionCompletedAsync(data)
+-							: BrowserInvisibleTextBoxViewExtension._imeExports.OnCompositionCanceledAsync());
++						BrowserInvisibleTextBoxViewExtension.enqueue(() => textDiffers
++							? BrowserInvisibleTextBoxViewExtension._imeExports.OnCompositionEndedAsync()
++							: data.length > 0
++								? BrowserInvisibleTextBoxViewExtension._imeExports.OnCompositionCompletedAsync(data)
++								: BrowserInvisibleTextBoxViewExtension._imeExports.OnCompositionCanceledAsync());
++					} else if (textDiffers) {
++						// The TextBox holds other text than the commit: the composition ends with its range in that text.
++						BrowserInvisibleTextBoxViewExtension._imeExports.OnCompositionEnded();
+ 					} else if (data.length > 0) {
+ 						BrowserInvisibleTextBoxViewExtension._imeExports.OnCompositionCompleted(data);
+ 					} else {
+ 						BrowserInvisibleTextBoxViewExtension._imeExports.OnCompositionCanceled();
+ 					}
+ 				}
+-				if (textDiffers) {
++				if (textDiffers && BrowserInvisibleTextBoxViewExtension.isSyncTarget(input, generation)) {
+ 					// The TextBox re-applies its edits (a TextChanging filter, MaxLength) to the committed value and
+ 					// pushes the result to the input.
+ 					BrowserInvisibleTextBoxViewExtension.syncTextFromInput(input);
+@@ -509,9 +515,18 @@
+ 		}
+ 
+ 		private static syncCompositionFromInput(input: HTMLInputElement | HTMLTextAreaElement) {
++			const generation = BrowserInvisibleTextBoxViewExtension.compositionGeneration;
+ 			// Before the text sync, so the TextBox knows the change belongs to the composition.
+ 			BrowserInvisibleTextBoxViewExtension.reportComposition(input);
+-			BrowserInvisibleTextBoxViewExtension.syncTextFromInput(input);
++			if (BrowserInvisibleTextBoxViewExtension.isSyncTarget(input, generation)) {
++				BrowserInvisibleTextBoxViewExtension.syncTextFromInput(input);
++			}
++		}
++
++		// A handler of a composition event (TextCompositionStarted, TextCompositionEnded) may have moved focus, replacing the
++		// input or handing it to another TextBox, which ends the composition: the input's value isn't that TextBox's.
++		private static isSyncTarget(input: HTMLInputElement | HTMLTextAreaElement, generation: number) {
++			return input === BrowserInvisibleTextBoxViewExtension.inputElement && generation === BrowserInvisibleTextBoxViewExtension.compositionGeneration;
+ 		}
+ 
+ 		private static syncTextFromInput(input: HTMLInputElement | HTMLTextAreaElement) {
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.Ime.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.Ime.skia.cs
+index b8f6499f66345c9dd760756d6320d03a051ec25d..ea418e763712cb7502bef8834c5a3f3a6ccf1f76 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.Ime.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.Ime.skia.cs
+@@ -625,6 +625,86 @@ public partial class Given_RichEditBox
+ 		}
+ 	}
+ 
++	// Skia-Android and the browser apply the composition themselves and report it before syncing it to the document.
++	// TextCompositionChanged comes once the text is in the document, after TextChanging.
++	[TestMethod]
++	public async Task When_Platform_Applied_Composition_Changed_After_Its_Text()
++	{
++		var fake = new FakeImeTextBoxExtension();
++		using var imeDisposable = RichEditBox.SetImeExtensionForTesting(fake);
++		var sut = new RichEditBox();
++		var events = new List<string>();
++		sut.TextChanging += (_, _) => events.Add("changing");
++		sut.TextCompositionChanged += (_, e) =>
++		{
++			GetTextWithoutFinalEop(sut.Document, out var text);
++			events.Add($"changed {e.StartIndex}+{e.Length} {text}");
++		};
++		try
++		{
++			WindowHelper.WindowContent = sut;
++			await WindowHelper.WaitForLoaded(sut);
++			sut.Focus(FocusState.Programmatic);
++			await WindowHelper.WaitForIdle();
++
++			fake.SimulateCompositionStart();
++			fake.SimulateCompositionUpdate("ni", cursorPosition: 2, textAlreadyApplied: true);
++			sut.UpdateTextFromNative("ni", selectionStart: 2, selectionLength: 0);
++			await WindowHelper.WaitForIdle();
++
++			CollectionAssert.AreEqual(new[] { "changing", "changed 0+2 ni" }, events);
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	// Gboard re-opens the composition on the whole token when a letter follows it: the preedit starts before the caret,
++	// and the input event after compositionupdate puts it in the hidden input's value.
++	[TestMethod]
++	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
++	public async Task When_Wasm_Composition_Reopened_On_Existing_Text_Changed_Sees_The_Preedit()
++	{
++		var sut = new RichEditBox();
++		try
++		{
++			WindowHelper.WindowContent = sut;
++			await WindowHelper.WaitForLoaded(sut);
++			sut.Document.SetText(TextSetOptions.None, "abc@");
++			sut.Document.Selection.SetRange(4, 4);
++			sut.Focus(FocusState.Programmatic);
++			await WindowHelper.WaitForIdle();
++
++			var changes = new List<string>();
++			sut.TextChanging += (_, _) => changes.Add("changing");
++			sut.TextCompositionChanged += (_, e) =>
++			{
++				GetTextWithoutFinalEop(sut.Document, out var current);
++				changes.Add($"{e.StartIndex}+{e.Length} {current}");
++			};
++
++			global::Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Automation.WasmSemanticDomHelper.InvokeBrowserJs(
++				"(function(){const input=document.getElementById('uno-input');input.dispatchEvent(new CompositionEvent('compositionstart'));input.dispatchEvent(new CompositionEvent('compositionupdate',{data:'abc@d'}));input.value='abc@d';input.setSelectionRange(5,5);input.dispatchEvent(new InputEvent('input',{isComposing:true,inputType:'insertCompositionText',data:'abc@d'}));return 'ok';})()");
++			await WindowHelper.WaitForIdle();
++
++			CollectionAssert.AreEqual(new[] { "changing", "0+5 abc@d" }, changes);
++			Assert.IsTrue(sut.IsComposing);
++
++			global::Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Automation.WasmSemanticDomHelper.InvokeBrowserJs(
++				"(function(){const input=document.getElementById('uno-input');input.dispatchEvent(new CompositionEvent('compositionend',{data:'abc@d'}));return 'ok';})()");
++			await WindowHelper.WaitForIdle();
++
++			GetTextWithoutFinalEop(sut.Document, out var text);
++			Assert.AreEqual("abc@d", text);
++			Assert.IsFalse(sut.IsComposing);
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
+ 	// Firefox dispatches the commit's input event after compositionend. The commit still belongs to the composition.
+ 	[TestMethod]
+ 	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.skia.cs
+index 297e911f98d5e2923afe998211cf2c21585c87d5..a3a5a852a3b5928dc2692578670a9798a8730c8f 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.skia.cs
+@@ -947,6 +947,351 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			}
+ 		}
+ 
++		// The browser applies a composition to the hidden input and reports it before the input event that syncs it. A
++		// TextCompositionChanged handler reads the composed text out of Text, after TextChanging, as it can on WinUI.
++		[TestMethod]
++		[RunsOnUIThread]
++		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
++		public async Task When_Browser_Ime_Changed_Handler_Reads_Composition()
++		{
++			var SUT = await LoadFocusedForBrowserIme("hi ");
++			var events = new List<string>();
++			SUT.TextChanging += (_, _) => events.Add($"changing {SUT.Text}");
++			SUT.TextCompositionChanged += (_, e) => events.Add(e.StartIndex + e.Length <= SUT.Text.Length
++				? $"changed {SUT.Text.Substring(e.StartIndex, e.Length)}"
++				: $"changed {e.StartIndex}+{e.Length} outside '{SUT.Text}'");
++			try
++			{
++				await ReplayOnHiddenInput(ImeStart());
++				await ReplayOnHiddenInput(ImeCompose(3, 3, "w", "hi w", 4));
++				await ReplayOnHiddenInput(ImeCompose(3, 4, "wo", "hi wo", 5));
++				await ReplayOnHiddenInput(ImeEnd("wo"));
++
++				Assert.AreEqual("hi wo", SUT.Text);
++				CollectionAssert.AreEqual(new[] { "changing hi w", "changed w", "changing hi wo", "changed wo" }, events);
++			}
++			finally
++			{
++				WindowHelper.WindowContent = null;
++				await WindowHelper.WaitForIdle();
++			}
++		}
++
++		// A TextCompositionStarted handler moves focus to another TextBox, before the browser's text reaches the TextBox:
++		// that text doesn't land in the newly focused TextBox.
++		[TestMethod]
++		[RunsOnUIThread]
++		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
++		[DataRow(false)]
++		[DataRow(true)]
++		public async Task When_Browser_Ime_Started_Handler_Moves_Focus(bool secondAcceptsReturn)
++		{
++			DisableAccessibility();
++			var first = new TextBox { Width = 300 };
++			var second = new TextBox { Width = 300, AcceptsReturn = secondAcceptsReturn };
++			await UITestHelper.Load(new StackPanel { Children = { first, second } });
++			first.Focus(FocusState.Programmatic);
++			await UITestHelper.WaitFor(() => GetHiddenInputState() == "|0", timeoutMS: 3000, message: "the hidden input should be attached to the first TextBox");
++			first.TextCompositionStarted += (_, _) => second.Focus(FocusState.Programmatic);
++			try
++			{
++				await ReplayOnHiddenInput(ImeStart());
++				await ReplayOnHiddenInput(ImeCompose(0, 0, "a", "a", 1));
++
++				Assert.AreEqual("", second.Text);
++				Assert.IsFalse(first.IsComposing);
++				Assert.IsFalse(second.IsComposing);
++			}
++			finally
++			{
++				WindowHelper.WindowContent = null;
++				await WindowHelper.WaitForIdle();
++			}
++		}
++
++		// A TextCompositionEnded handler moves focus to another TextBox while the TextBox's text differs from the commit (a
++		// TextChanging filter): the commit isn't reconciled into the newly focused TextBox.
++		[TestMethod]
++		[RunsOnUIThread]
++		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
++		[DataRow(false)]
++		[DataRow(true)]
++		public async Task When_Browser_Ime_Ended_Handler_Moves_Focus(bool secondAcceptsReturn)
++		{
++			DisableAccessibility();
++			var first = new TextBox { Width = 300 };
++			var second = new TextBox { Width = 300, AcceptsReturn = secondAcceptsReturn };
++			first.TextChanging += (sender, _) => sender.Text = sender.Text.ToUpperInvariant();
++			await UITestHelper.Load(new StackPanel { Children = { first, second } });
++			first.Focus(FocusState.Programmatic);
++			await UITestHelper.WaitFor(() => GetHiddenInputState() == "|0", timeoutMS: 3000, message: "the hidden input should be attached to the first TextBox");
++			try
++			{
++				await ReplayOnHiddenInput(ImeStart());
++				await ReplayOnHiddenInput(ImeCompose(0, 0, "ab", "ab", 2));
++				Assert.AreEqual("AB", first.Text);
++
++				first.TextCompositionEnded += (_, _) => second.Focus(FocusState.Programmatic);
++				await ReplayOnHiddenInput(ImeEnd("ab"));
++
++				Assert.AreEqual("AB", first.Text);
++				Assert.AreEqual("", second.Text);
++				Assert.IsFalse(second.IsComposing);
++			}
++			finally
++			{
++				WindowHelper.WindowContent = null;
++				await WindowHelper.WaitForIdle();
++			}
++		}
++
++		// The preedit matches the text already at its start, which must not pass for the composition being in Text.
++		[TestMethod]
++		[RunsOnUIThread]
++		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
++		public async Task When_Browser_Ime_Composition_Repeats_Existing_Character()
++		{
++			var SUT = await LoadFocusedForBrowserIme("a");
++			var ranges = TrackCompositionRanges(SUT);
++			try
++			{
++				SUT.Select(0, 0);
++				await UITestHelper.WaitFor(() => GetHiddenInputState() == "a|0", timeoutMS: 3000, message: "the caret should reach the hidden input");
++
++				await ReplayOnHiddenInput(ImeStart());
++				await ReplayOnHiddenInput(ImeCompose(0, 0, "a", "aa", 1));
++
++				Assert.AreEqual("aa", SUT.Text);
++				CollectionAssert.AreEqual(new[] { "0+1 aa" }, ranges);
++			}
++			finally
++			{
++				WindowHelper.WindowContent = null;
++				await WindowHelper.WaitForIdle();
++			}
++		}
++
++		// Gboard re-opens the composition on the whole token when a letter follows it: the composition starts before the
++		// caret, and TextCompositionChanged sees all of it in Text.
++		[TestMethod]
++		[RunsOnUIThread]
++		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
++		public async Task When_Browser_Ime_Composition_Extends_Existing_Text()
++		{
++			var SUT = await LoadFocusedForBrowserIme("abc@");
++			var ranges = TrackCompositionRanges(SUT);
++			try
++			{
++				await ReplayOnHiddenInput(ImeStart());
++				await ReplayOnHiddenInput(ImeCompose(0, 4, "abc@d", "abc@d", 5));
++
++				Assert.AreEqual("abc@d", SUT.Text);
++				Assert.IsTrue(SUT.IsComposing);
++				CollectionAssert.AreEqual(new[] { "0+5 abc@d" }, ranges);
++
++				await ReplayOnHiddenInput(ImeEnd("abc@d"));
++
++				Assert.AreEqual("abc@d", SUT.Text);
++				Assert.AreEqual(5, SUT.SelectionStart);
++				Assert.IsFalse(SUT.IsComposing);
++			}
++			finally
++			{
++				WindowHelper.WindowContent = null;
++				await WindowHelper.WaitForIdle();
++			}
++		}
++
++		// The IME moves its caret to the start of a preedit that repeats the text before it. The text alone can't tell
++		// which "b" is the preedit, so the composition keeps the start it was inserted at.
++		[TestMethod]
++		[RunsOnUIThread]
++		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
++		public async Task When_Browser_Ime_Caret_Moved_Inside_Preedit_Repeating_Text()
++		{
++			var SUT = await LoadFocusedForBrowserIme("ab");
++			var ranges = TrackCompositionRanges(SUT);
++			try
++			{
++				SUT.Select(1, 0);
++				await UITestHelper.WaitFor(() => GetHiddenInputState() == "ab|1", timeoutMS: 3000, message: "the caret should reach the hidden input");
++
++				await ReplayOnHiddenInput(ImeStart());
++				await ReplayOnHiddenInput(ImeCompose(1, 1, "b", "abb", 2));
++				await ReplayOnHiddenInput("t.dispatchEvent(new CompositionEvent('compositionupdate',{data:'b'}));t.setSelectionRange(1,1);t.dispatchEvent(new InputEvent('input',{isComposing:true,inputType:'insertCompositionText',data:'b'}));");
++
++				CollectionAssert.AreEqual(new[] { "1+1 abb", "1+1 abb" }, ranges);
++			}
++			finally
++			{
++				WindowHelper.WindowContent = null;
++				await WindowHelper.WaitForIdle();
++			}
++		}
++
++		// The IME deletes the whole preedit and moves its caret away: the composition is left empty where the preedit was.
++		[TestMethod]
++		[RunsOnUIThread]
++		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
++		public async Task When_Browser_Ime_Composition_Preedit_Emptied()
++		{
++			var SUT = await LoadFocusedForBrowserIme("ab ");
++			var ranges = TrackCompositionRanges(SUT);
++			try
++			{
++				await ReplayOnHiddenInput(ImeStart());
++				await ReplayOnHiddenInput(ImeCompose(3, 3, "x", "ab x", 4));
++				await ReplayOnHiddenInput(ImeCompose(3, 4, "", "ab ", 0));
++
++				Assert.AreEqual("ab ", SUT.Text);
++				CollectionAssert.AreEqual(new[] { "3+1 ab x", "3+0 ab " }, ranges);
++
++				await ReplayOnHiddenInput(ImeEnd(""));
++
++				Assert.IsFalse(SUT.IsComposing);
++				Assert.AreEqual(0, SUT.SelectionStart);
++			}
++			finally
++			{
++				WindowHelper.WindowContent = null;
++				await WindowHelper.WaitForIdle();
++			}
++		}
++
++		// WebKit order: compositionend with the preedit still selected in the input, then the input event that puts the
++		// committed text in its place. A commit equal to the preedit needs nothing more, so the composition ends at once.
++		[TestMethod]
++		[RunsOnUIThread]
++		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
++		public async Task When_Browser_Ime_WebKit_Commit_Equal_To_Preedit_Ends_At_Once()
++		{
++			var SUT = await LoadFocusedForBrowserIme("");
++			var events = TrackCompositionEvents(SUT);
++			try
++			{
++				await ReplayOnHiddenInput(ImeStart());
++				await ReplayOnHiddenInput(ImeCompose(0, 0, "ab", "ab", 2));
++				await ReplayOnHiddenInput("t.setSelectionRange(0,2);" + ImeEnd("ab"));
++				Assert.IsFalse(SUT.IsComposing);
++
++				await ReplayOnHiddenInput(WebKitInput("ab", 2, "insertFromComposition", "ab", isComposing: false));
++				await ReplayOnHiddenInput(NativeInput("ab ", 3, "insertText"));
++
++				Assert.AreEqual("ab ", SUT.Text);
++				Assert.AreEqual(3, SUT.SelectionStart);
++				Assert.IsFalse(SUT.IsComposing);
++				CollectionAssert.AreEqual(new[] { "changed 0+2 ab", "ended 0+2 ab" }, events);
++			}
++			finally
++			{
++				WindowHelper.WindowContent = null;
++				await WindowHelper.WaitForIdle();
++			}
++		}
++
++		// The preedit removed with an input event of its own before a compositionend that commits nothing: the text is
++		// already restored, so nothing is left to wait for.
++		[TestMethod]
++		[RunsOnUIThread]
++		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
++		public async Task When_Browser_Ime_WebKit_Preedit_Removed_Before_Cancel()
++		{
++			var SUT = await LoadFocusedForBrowserIme("ab ");
++			var events = TrackCompositionEvents(SUT);
++			try
++			{
++				await ReplayOnHiddenInput(ImeStart());
++				await ReplayOnHiddenInput(ImeCompose(3, 3, "nihon", "ab nihon", 8));
++				await ReplayOnHiddenInput(WebKitInput("ab ", 3, "deleteCompositionText", "", isComposing: true) + ImeEnd(""));
++
++				Assert.AreEqual("ab ", SUT.Text);
++				Assert.AreEqual(3, SUT.SelectionStart);
++				Assert.IsFalse(SUT.IsComposing);
++				CollectionAssert.AreEqual(new[] { "changed 3+5 ab nihon", "changed 3+0 ab ", "ended 3+0 ab " }, events);
++			}
++			finally
++			{
++				WindowHelper.WindowContent = null;
++				await WindowHelper.WaitForIdle();
++			}
++		}
++
++		// A TextChanging handler leaves the text shorter than where the composition starts. The ranges the composition
++		// events report stay within the text.
++		[TestMethod]
++		[RunsOnUIThread]
++		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
++		public async Task When_Browser_Ime_Composition_Coerced_Shorter_Than_Its_Start()
++		{
++			var SUT = await LoadFocusedForBrowserIme("ab");
++			var ranges = TrackCompositionRanges(SUT);
++			var ended = new List<string>();
++			SUT.TextCompositionEnded += (_, e) => ended.Add($"{e.StartIndex}+{e.Length} {SUT.Text}");
++			SUT.TextChanging += (sender, _) =>
++			{
++				if (sender.Text.Length > 2)
++				{
++					sender.Text = "";
++				}
++			};
++			try
++			{
++				await ReplayOnHiddenInput(ImeStart());
++				await ReplayOnHiddenInput(ImeCompose(2, 2, "c", "abc", 3));
++
++				Assert.AreEqual("", SUT.Text);
++				CollectionAssert.AreEqual(new[] { "0+0 " }, ranges);
++
++				await ReplayOnHiddenInput(ImeEnd("c"));
++
++				Assert.AreEqual("", SUT.Text);
++				Assert.IsFalse(SUT.IsComposing);
++				CollectionAssert.AreEqual(new[] { "0+0 " }, ended);
++				Assert.AreEqual("|0", GetHiddenInputState());
++			}
++			finally
++			{
++				WindowHelper.WindowContent = null;
++				await WindowHelper.WaitForIdle();
++			}
++		}
++
++		// A TextCompositionChanged handler moves focus to another TextBox (an OTP-style form): the text of that update
++		// stays in the TextBox it was typed in. A multi-line TextBox gets a new textarea, a single-line one the same input.
++		[TestMethod]
++		[RunsOnUIThread]
++		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
++		[DataRow(false)]
++		[DataRow(true)]
++		public async Task When_Browser_Ime_Changed_Handler_Moves_Focus(bool secondAcceptsReturn)
++		{
++			DisableAccessibility();
++			var first = new TextBox { Width = 300 };
++			var second = new TextBox { Width = 300, AcceptsReturn = secondAcceptsReturn };
++			await UITestHelper.Load(new StackPanel { Children = { first, second } });
++			first.Focus(FocusState.Programmatic);
++			await UITestHelper.WaitFor(() => GetHiddenInputState() == "|0", timeoutMS: 3000, message: "the hidden input should be attached to the first TextBox");
++			try
++			{
++				await ReplayOnHiddenInput(ImeStart());
++				await ReplayOnHiddenInput(ImeCompose(0, 0, "hell", "hell", 4));
++				Assert.AreEqual("hell", first.Text);
++
++				first.TextCompositionChanged += (_, _) => second.Focus(FocusState.Programmatic);
++				await ReplayOnHiddenInput(ImeCompose(0, 4, "hello", "hello", 5));
++
++				Assert.AreEqual("hello", first.Text);
++				Assert.AreEqual("", second.Text);
++				Assert.IsFalse(first.IsComposing);
++				Assert.IsFalse(second.IsComposing);
++			}
++			finally
++			{
++				WindowHelper.WindowContent = null;
++				await WindowHelper.WaitForIdle();
++			}
++		}
++
+ 		// Keeps the browser's own selectionchange events away from the input's handler, so a test can run it itself.
+ 		private static void DetachSelectionChangeHandler()
+ 			=> InvokeBrowserJs("(function(){window.__unoSelectionChange=document.onselectionchange;document.onselectionchange=null;return 'ok';})()");
+@@ -954,6 +1299,28 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 		private static void ReattachSelectionChangeHandler()
+ 			=> InvokeBrowserJs("(function(){if(window.__unoSelectionChange){document.onselectionchange=window.__unoSelectionChange;delete window.__unoSelectionChange;}return 'ok';})()");
+ 
++		// Records the composition events in order, with the text a handler sees at that point.
++		private static List<string> TrackCompositionEvents(TextBox textBox)
++		{
++			var events = new List<string>();
++			textBox.TextCompositionChanged += (_, e) => events.Add($"changed {e.StartIndex}+{e.Length} {textBox.Text}");
++			textBox.TextCompositionEnded += (_, e) => events.Add($"ended {e.StartIndex}+{e.Length} {textBox.Text}");
++			return events;
++		}
++
++		// WebKit's own input types, which Chromium's InputEvent constructor drops: set on the instance instead.
++		private static string WebKitInput(string value, int caret, string inputType, string data, bool isComposing)
++			=> $"{{t.value='{value}';t.setSelectionRange({caret},{caret});const e=new InputEvent('input',{{isComposing:{(isComposing ? "true" : "false")},data:'{data}'}});"
++				+ $"Object.defineProperty(e,'inputType',{{value:'{inputType}'}});t.dispatchEvent(e);}}";
++
++		// Records each TextCompositionChanged range with the text a handler sees at that point.
++		private static List<string> TrackCompositionRanges(TextBox textBox)
++		{
++			var ranges = new List<string>();
++			textBox.TextCompositionChanged += (_, e) => ranges.Add($"{e.StartIndex}+{e.Length} {textBox.Text}");
++			return ranges;
++		}
++
+ 		private static async Task<TextBox> LoadFocusedForBrowserIme(string text, int maxLength = 0, bool acceptsReturn = false)
+ 		{
+ 			// Accessibility types through per-element semantic inputs instead of the shared one under test.
+@@ -12165,6 +12532,35 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			Assert.IsFalse(fake.EndImeSessionCalled, "the IME session must not restart");
+ 		}
+ 
++		// Skia-Android and the browser apply the composition themselves and report it before syncing it to the TextBox.
++		// TextCompositionChanged comes once the text is in Text, after TextChanging, as for text the TextBox applies.
++		[TestMethod]
++		public async Task When_IME_Platform_Applied_Composition_Changed_After_Its_Text()
++		{
++			using var _ = new TextBoxFeatureConfigDisposable();
++			var fake = new FakeImeTextBoxExtension();
++			using var imeDisposable = TextBox.SetImeExtensionForTesting(fake);
++
++			var SUT = new TextBox();
++			var events = new List<string>();
++			SUT.TextChanging += (_, _) => events.Add($"changing {SUT.Text}");
++			SUT.TextCompositionChanged += (_, e) => events.Add($"changed {e.StartIndex}+{e.Length} {SUT.Text}");
++			WindowHelper.WindowContent = SUT;
++			await WindowHelper.WaitForLoaded(SUT);
++			SUT.Focus(FocusState.Programmatic);
++			await WindowHelper.WaitForIdle();
++
++			var host = (IImeSessionHost)SUT.Core;
++			fake.SimulateCompositionStart();
++			fake.SimulateCompositionUpdate("ni", textAlreadyApplied: true);
++			host.UpdateTextFromNative("ni", 2, 0);
++			fake.SimulateCompositionUpdate("nih", textAlreadyApplied: true);
++			host.UpdateTextFromNative("nih", 3, 0);
++			await WindowHelper.WaitForIdle();
++
++			CollectionAssert.AreEqual(new[] { "changing ni", "changed 0+2 ni", "changing nih", "changed 0+3 nih" }, events);
++		}
++
+ 		// The Android IME echoes every selection back as a normalized range, which used to flip a backward
+ 		// selection forward and scroll the caret to the end of the text.
+ 		[TestMethod]
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.IME.cs b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.IME.cs
+index c6eff1857c7c2a27376085f279a22363d68c3b85..a1c1df539225333e56132fbfdd811f6435adaa54 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.IME.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.IME.cs
+@@ -34,6 +34,9 @@ namespace Microsoft.UI.Xaml.Controls
+ 		// composition events and should NOT be swallowed by the IsComposing check.
+ 		private bool _compositionAppliedByPlatform;
+ 		private bool _platformTextApplyInProgress;
++		// A TextCompositionChanged held back until the platform's text sync lands (see OnPlatformTextSynced), with what its
++		// automation events need: the preedit and the conversion target before the update.
++		private (string Text, bool HadConversionTarget, int PreviousStart, int PreviousEnd)? _pendingCompositionChange;
+ 		private int _compositionStartIndex;
+ 		private int _compositionLength;
+ 		private int _compositionResolvedLength;
+@@ -161,6 +164,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 			// fire, so subsequent key events aren't swallowed at the IsComposing check in OnPostKeyDown.
+ 			_compositionAppliedByPlatform = false;
+ 			_platformTextApplyInProgress = false;
++			_pendingCompositionChange = null;
+ 			if (_isComposing)
+ 			{
+ 				var compositionText = GetCurrentCompositionText();
+@@ -182,8 +186,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 					hadConversionTarget,
+ 					previousConversionStart,
+ 					previousConversionEnd);
+-				InvokeCompositionEvent(
+-					() => TextCompositionEnded?.Invoke(this, new TextCompositionEndedEventArgs(startIndex, length)));
++				RaiseTextCompositionEnded(startIndex, length);
+ 			}
+ 			else
+ 			{
+@@ -201,6 +204,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 			_isComposing = true;
+ 			_compositionAppliedByPlatform = false;
+ 			_platformTextApplyInProgress = false;
++			_pendingCompositionChange = null;
+ 			_compositionHasCommittedText = false;
+ 			_compositionStartIndex = _selection.start;
+ 			// Initialize from the current selection length so the first ReplaceCompositionText replaces
+@@ -246,15 +250,62 @@ namespace Microsoft.UI.Xaml.Controls
+ 			}
+ 			_compositionResolvedLength = Math.Clamp(resolvedLength, 0, _compositionLength);
+ 
++			if (textAlreadyApplied)
++			{
++				// The platform syncs the text it applied right after this call (Android's EndBatchEdit, the browser's
++				// input event): handlers and automation clients get the update once that text is in the document.
++				_pendingCompositionChange = (compositionText, hadConversionTarget, previousConversionStart, previousConversionEnd);
++				return;
++			}
++
++			_pendingCompositionChange = null;
++			RaiseCompositionChanged(compositionText, hadConversionTarget, previousConversionStart, previousConversionEnd);
++		}
++
++		private void RaiseCompositionChanged(string compositionText, bool hadConversionTarget, int previousConversionStart, int previousConversionEnd)
++		{
+ 			RaiseTextEditCompositionEvent(AutomationTextEditChangeType.Composition, compositionText);
+ 			RaiseConversionTargetChangedIfNeeded(
+ 				hadConversionTarget,
+ 				previousConversionStart,
+ 				previousConversionEnd);
+-			var args = new TextCompositionChangedEventArgs(_compositionStartIndex, _compositionLength);
++			var (start, length) = ClampToDocument(_compositionStartIndex, _compositionLength);
++			var args = new TextCompositionChangedEventArgs(start, length);
+ 			InvokeCompositionEvent(() => TextCompositionChanged?.Invoke(this, args));
+ 		}
+ 
++		// The platform's text sync has landed: raises the TextCompositionChanged it was holding, unless the document
++		// refused that text, which isn't in the document then.
++		private void OnPlatformTextSynced(bool refused)
++		{
++			if (_pendingCompositionChange is not { } pending)
++			{
++				return;
++			}
++
++			_pendingCompositionChange = null;
++			if (_isComposing && !refused)
++			{
++				RaiseCompositionChanged(pending.Text, pending.HadConversionTarget, pending.PreviousStart, pending.PreviousEnd);
++			}
++		}
++
++		// The composition's range can outlast its text (a coercion or a deletion during the composition), so handlers get
++		// the part of it that is in the document.
++		private (int Start, int Length) ClampToDocument(int startIndex, int length)
++		{
++			var textLength = GetPlainTextLength();
++			var start = Math.Clamp(startIndex, 0, textLength);
++			return (start, Math.Clamp(length, 0, textLength - start));
++		}
++
++		private void RaiseTextCompositionEnded(int startIndex, int length)
++		{
++			var (start, clampedLength) = ClampToDocument(startIndex, length);
++			InvokeCompositionEvent(
++				() => TextCompositionEnded?.Invoke(this, new TextCompositionEndedEventArgs(start, clampedLength)));
++		}
++
+ 		void IImeSessionHost.OnImeCompositionPartiallyCommitted(
+ 			string committedText,
+ 			string compositionText,
+@@ -298,13 +349,8 @@ namespace Microsoft.UI.Xaml.Controls
+ 			{
+ 				RaiseTextEditCompositionEvent(AutomationTextEditChangeType.CompositionFinalized, committedText);
+ 			}
+-			RaiseTextEditCompositionEvent(AutomationTextEditChangeType.Composition, compositionText);
+-			RaiseConversionTargetChangedIfNeeded(
+-				hadConversionTarget,
+-				previousConversionStart,
+-				previousConversionEnd);
+-			var args = new TextCompositionChangedEventArgs(_compositionStartIndex, _compositionLength);
+-			InvokeCompositionEvent(() => TextCompositionChanged?.Invoke(this, args));
++			_pendingCompositionChange = null;
++			RaiseCompositionChanged(compositionText, hadConversionTarget, previousConversionStart, previousConversionEnd);
+ 		}
+ 
+ 		void IImeSessionHost.OnImeCompositionCompleted(string committedText, bool textAlreadyApplied)
+@@ -334,6 +380,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 				_isComposing = false;
+ 				_compositionAppliedByPlatform = false;
+ 				_platformTextApplyInProgress = false;
++				_pendingCompositionChange = null;
+ 				_compositionLength = 0;
+ 				_compositionStartIndex = 0;
+ 				_compositionResolvedLength = 0;
+@@ -349,6 +396,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 				hadConversionTarget,
+ 				previousConversionStart,
+ 				previousConversionEnd);
++			// The committed text's own range, not clamped: Skia Android raises this before syncing that text.
+ 			InvokeCompositionEvent(
+ 				() => TextCompositionEnded?.Invoke(this, new TextCompositionEndedEventArgs(startIndex, committedLength)));
+ 		}
+@@ -359,6 +407,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 			{
+ 				_compositionAppliedByPlatform = false;
+ 				_platformTextApplyInProgress = false;
++				_pendingCompositionChange = null;
+ 				return;
+ 			}
+ 
+@@ -381,6 +430,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 				_isComposing = false;
+ 				_compositionAppliedByPlatform = false;
+ 				_platformTextApplyInProgress = false;
++				_pendingCompositionChange = null;
+ 				_compositionLength = 0;
+ 				_compositionStartIndex = 0;
+ 				_compositionResolvedLength = 0;
+@@ -404,8 +454,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 				hadConversionTarget,
+ 				previousConversionStart,
+ 				previousConversionEnd);
+-			InvokeCompositionEvent(
+-				() => TextCompositionEnded?.Invoke(this, new TextCompositionEndedEventArgs(startIndex, 0)));
++			RaiseTextCompositionEnded(startIndex, 0);
+ 		}
+ 
+ 		void IImeSessionHost.OnImeCompositionEnded()
+@@ -414,6 +463,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 			{
+ 				_compositionAppliedByPlatform = false;
+ 				_platformTextApplyInProgress = false;
++				_pendingCompositionChange = null;
+ 				CloseCompositionUndoGroup();
+ 				return;
+ 			}
+@@ -429,6 +479,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 			_isComposing = false;
+ 			_compositionAppliedByPlatform = false;
+ 			_platformTextApplyInProgress = false;
++			_pendingCompositionChange = null;
+ 			_compositionLength = 0;
+ 			_compositionStartIndex = 0;
+ 			_compositionResolvedLength = 0;
+@@ -440,8 +491,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 				hadConversionTarget,
+ 				previousConversionStart,
+ 				previousConversionEnd);
+-			InvokeCompositionEvent(
+-				() => TextCompositionEnded?.Invoke(this, new TextCompositionEndedEventArgs(startIndex, length)));
++			RaiseTextCompositionEnded(startIndex, length);
+ 		}
+ 
+ 		void IImeSessionHost.OnCandidateWindowBoundsChanged(Rect bounds)
+@@ -603,6 +653,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 			_isComposing = false;
+ 			_compositionAppliedByPlatform = false;
+ 			_platformTextApplyInProgress = false;
++			_pendingCompositionChange = null;
+ 			_compositionLength = 0;
+ 			_compositionStartIndex = 0;
+ 			_compositionResolvedLength = 0;
+@@ -617,8 +668,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 				hadConversionTarget,
+ 				previousConversionStart,
+ 				previousConversionEnd);
+-			InvokeCompositionEvent(
+-				() => TextCompositionEnded?.Invoke(this, new TextCompositionEndedEventArgs(startIndex, length)));
++			RaiseTextCompositionEnded(startIndex, length);
+ 		}
+ 
+ 		private void InvokeCompositionEvent(Action invoke)
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.editing.cs b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.editing.cs
+index 58f1fd4854dda34d3327697bc55137312f73d8e1..60b1bf358baaf2e27d3015e168503fdaead1f735 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.editing.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.editing.cs
+@@ -900,6 +900,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 					out nativeTextNeedsCorrection)))
+ 			{
+ 				RestoreNativeTextAndSelection(oldText);
++				OnPlatformTextSynced(refused: true);
+ 				return false;
+ 			}
+ 
+@@ -931,6 +932,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 				Document.FinalizeHistorySelection();
+ 			}
+ 
++			OnPlatformTextSynced(refused: nativeTextNeedsCorrection && GetPlainTextContent() == oldText);
+ 			return true;
+ 		}
+ 
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.IME.cs b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.IME.cs
+index e35d6164d55a20a706d89268549aa500f8fbddda..b9d37c8b1fd2506e8141d209ec0df270389b19b6 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.IME.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.IME.cs
+@@ -14,6 +14,9 @@ internal sealed partial class TextBoxCore : IImeSessionHost
+ 	// (e.g., Android's InputConnection). In this mode, key events arrive independently
+ 	// from composition events and should NOT be swallowed by the IsComposing check.
+ 	private bool _compositionAppliedByPlatform;
++	// A platform applying the composition itself syncs its text right after reporting it (Android's EndBatchEdit, the
++	// browser's input event): TextCompositionChanged waits for that sync, so handlers see the text its range refers to.
++	private bool _compositionChangedPending;
+ 	private int _compositionStartIndex;
+ 	private int _compositionLength;
+ 	private int _compositionResolvedLength;
+@@ -74,8 +77,8 @@ internal sealed partial class TextBoxCore : IImeSessionHost
+ 
+ 	void IImeSessionHost.UpdateTextFromNative(string text, int selectionStart, int selectionLength)
+ 	{
+-		if (IsNativeEchoOfCurrentSelection(selectionStart, selectionLength)
+-			&& IsNativeEchoOfCurrentText(text))
++		var isTextEcho = IsNativeEchoOfCurrentText(text);
++		if (isTextEcho && IsNativeEchoOfCurrentSelection(selectionStart, selectionLength))
+ 		{
+ 			// ProcessTextInput is skipped, so clear what its finally would have.
+ 			if (!_isInputModifyingText)
+@@ -83,17 +86,31 @@ internal sealed partial class TextBoxCore : IImeSessionHost
+ 				_platformTextApplyInProgress = false;
+ 			}
+ 
++			OnPlatformTextSynced(refused: false);
+ 			return;
+ 		}
+ 
++		var textBefore = Text;
+ 		// Pending so the text change itself lands the caret here instead of passing through 0.
+ 		SetPendingSelection(selectionStart, selectionLength);
+-		ProcessTextInput(text, out var applied);
++		ProcessTextInput(text);
++		Select(selectionStart, selectionLength);
++		OnPlatformTextSynced(refused: !isTextEcho && Text == textBefore);
++	}
+ 
+-		// The native caret belongs to the native text, so a refused edit keeps the TextBox's own selection.
+-		if (applied)
++	// The platform's text sync has landed: raises the TextCompositionChanged it was holding, unless the TextBox refused
++	// that text, which isn't in Text then.
++	private void OnPlatformTextSynced(bool refused)
++	{
++		if (!_compositionChangedPending)
+ 		{
+-			Select(selectionStart, selectionLength);
++			return;
++		}
++
++		_compositionChangedPending = false;
++		if (_isComposing && !refused)
++		{
++			RaiseTextCompositionChanged();
+ 		}
+ 	}
+ 
+@@ -178,16 +195,11 @@ internal sealed partial class TextBoxCore : IImeSessionHost
+ 		// _isComposing still true from a stale CompositionStarted). Without this, all
+ 		// subsequent key events would be swallowed at the IsComposing check in OnKeyDown.
+ 		_compositionAppliedByPlatform = false;
++		_compositionChangedPending = false;
+ 		if (_isComposing)
+ 		{
+-			var startIndex = _compositionStartIndex;
+-			var length = _compositionLength;
+-			_isComposing = false;
+-			_compositionLength = 0;
+-			_compositionStartIndex = 0;
+-			_compositionResolvedLength = 0;
+-
+-			_host.RaiseTextCompositionEnded(new TextCompositionEndedEventArgs(startIndex, length));
++			var (startIndex, length) = ResetComposition();
++			RaiseTextCompositionEnded(startIndex, length);
+ 			InvalidateTextBoxRender();
+ 		}
+ 	}
+@@ -202,6 +214,7 @@ internal sealed partial class TextBoxCore : IImeSessionHost
+ 		_isComposing = true;
+ 		_compositionAppliedByPlatform = false;
+ 		_platformTextApplyInProgress = false;
++		_compositionChangedPending = false;
+ 		_compositionStartIndex = SelectionStart;
+ 		// The first ReplaceCompositionText replaces the selected range, matching normal typing behavior.
+ 		_compositionSelectionLength = SelectionLength;
+@@ -245,7 +258,12 @@ internal sealed partial class TextBoxCore : IImeSessionHost
+ 		_compositionLength = compositionText.Length;
+ 		_compositionResolvedLength = resolvedLength;
+ 
+-		_host.RaiseTextCompositionChanged(new TextCompositionChangedEventArgs(_compositionStartIndex, _compositionLength));
++		// Text the platform applied is synced after this call (see OnPlatformTextSynced).
++		_compositionChangedPending = textAlreadyApplied;
++		if (!textAlreadyApplied)
++		{
++			RaiseTextCompositionChanged();
++		}
+ 		InvalidateTextBoxRender();
+ 	}
+ 
+@@ -290,7 +308,8 @@ internal sealed partial class TextBoxCore : IImeSessionHost
+ 		_compositionLength = Math.Min(compositionText.Length, Text.Length - _compositionStartIndex);
+ 		_compositionResolvedLength = Math.Clamp(resolvedLength, 0, _compositionLength);
+ 
+-		_host.RaiseTextCompositionChanged(new TextCompositionChangedEventArgs(_compositionStartIndex, _compositionLength));
++		_compositionChangedPending = false;
++		RaiseTextCompositionChanged();
+ 		InvalidateTextBoxRender();
+ 	}
+ 
+@@ -302,22 +321,15 @@ internal sealed partial class TextBoxCore : IImeSessionHost
+ 		}
+ 
+ 		TrySetCurrentlyTyping(true);
+-		var startIndex = _compositionStartIndex;
+-		var committedLength = committedText.Length;
+-		if (textAlreadyApplied ? _wasPlatformSyncRefused : !ReplaceCompositionText(committedText))
++		if (!textAlreadyApplied)
+ 		{
+-			// A refused commit leaves the composition text that was already there, so report that range.
+-			startIndex = Math.Min(startIndex, Text.Length);
+-			committedLength = Math.Min(_compositionLength, Text.Length - startIndex);
++			ReplaceCompositionText(committedText);
+ 		}
+ 
+-		_isComposing = false;
+-		_compositionAppliedByPlatform = false;
+-		_compositionLength = 0;
+-		_compositionStartIndex = 0;
+-		_compositionResolvedLength = 0;
++		var (startIndex, _) = ResetComposition();
+ 
+-		_host.RaiseTextCompositionEnded(new TextCompositionEndedEventArgs(startIndex, committedLength));
++		// The committed text's own range, not clamped: Skia Android raises this before syncing that text.
++		_host.RaiseTextCompositionEnded(new TextCompositionEndedEventArgs(startIndex, committedText.Length));
+ 		InvalidateTextBoxRender();
+ 	}
+ 
+@@ -327,6 +339,7 @@ internal sealed partial class TextBoxCore : IImeSessionHost
+ 		{
+ 			_compositionAppliedByPlatform = false;
+ 			_platformTextApplyInProgress = false;
++			_compositionChangedPending = false;
+ 			return;
+ 		}
+ 
+@@ -336,14 +349,10 @@ internal sealed partial class TextBoxCore : IImeSessionHost
+ 			ReplaceCompositionText(string.Empty);
+ 		}
+ 
+-		_isComposing = false;
+-		_compositionAppliedByPlatform = false;
++		ResetComposition();
+ 		_platformTextApplyInProgress = false;
+-		_compositionLength = 0;
+-		_compositionStartIndex = 0;
+-		_compositionResolvedLength = 0;
+ 
+-		_host.RaiseTextCompositionEnded(new TextCompositionEndedEventArgs(startIndex, 0));
++		RaiseTextCompositionEnded(startIndex, 0);
+ 		InvalidateTextBoxRender();
+ 	}
+ 
+@@ -352,21 +361,49 @@ internal sealed partial class TextBoxCore : IImeSessionHost
+ 		if (!_isComposing)
+ 		{
+ 			_compositionAppliedByPlatform = false;
++			_compositionChangedPending = false;
+ 			return;
+ 		}
+ 
+ 		// Composition ended without explicit commit — keep text as-is (matches WinUI behavior).
+ 		// The composition text was already inserted via ProcessTextInput during OnImeCompositionUpdated.
+-		var startIndex = _compositionStartIndex;
+-		var length = _compositionLength;
++		var (startIndex, length) = ResetComposition();
++		RaiseTextCompositionEnded(startIndex, length);
++		InvalidateTextBoxRender();
++	}
++
++	// Clears the composition state and returns the range it covered.
++	private (int StartIndex, int Length) ResetComposition()
++	{
++		var range = (_compositionStartIndex, _compositionLength);
+ 		_isComposing = false;
+ 		_compositionAppliedByPlatform = false;
++		_compositionChangedPending = false;
+ 		_compositionLength = 0;
+ 		_compositionStartIndex = 0;
+ 		_compositionResolvedLength = 0;
++		return range;
++	}
+ 
+-		_host.RaiseTextCompositionEnded(new TextCompositionEndedEventArgs(startIndex, length));
+-		InvalidateTextBoxRender();
++	// The composition's range can outlast its text (a coercion or a deletion during the composition), so handlers get
++	// the part of it that is in the text.
++	private (int StartIndex, int Length) ClampToText(int startIndex, int length)
++	{
++		var textLength = Text.Length;
++		var start = Math.Clamp(startIndex, 0, textLength);
++		return (start, Math.Clamp(length, 0, textLength - start));
++	}
++
++	private void RaiseTextCompositionChanged()
++	{
++		var (start, length) = ClampToText(_compositionStartIndex, _compositionLength);
++		_host.RaiseTextCompositionChanged(new TextCompositionChangedEventArgs(start, length));
++	}
++
++	private void RaiseTextCompositionEnded(int startIndex, int length)
++	{
++		var (start, clampedLength) = ClampToText(startIndex, length);
++		_host.RaiseTextCompositionEnded(new TextCompositionEndedEventArgs(start, clampedLength));
+ 	}
+ 
+ 	void IImeSessionHost.OnCandidateWindowBoundsChanged(Rect bounds)
+@@ -457,18 +494,12 @@ internal sealed partial class TextBoxCore : IImeSessionHost
+ 			return;
+ 		}
+ 
+-		var startIndex = _compositionStartIndex;
+-		var length = _compositionLength;
+-		_isComposing = false;
+-		_compositionAppliedByPlatform = false;
+-		_compositionLength = 0;
+-		_compositionStartIndex = 0;
+-		_compositionResolvedLength = 0;
++		var (startIndex, length) = ResetComposition();
+ 
+ 		// End and restart the session so that further IME input still works
+ 		// while the active host reference stays in sync.
+ 		ImeSessionCoordinator.RestartSession(this);
+-		_host.RaiseTextCompositionEnded(new TextCompositionEndedEventArgs(startIndex, length));
++		RaiseTextCompositionEnded(startIndex, length);
+ 		InvalidateTextBoxRender();
+ 	}
+ 
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs
+index 390a3a8fe2e52d0d7bd3bc98bee386e0cd195c78..dc0ddcbb73247b81bb397e69e19be77d46117f67 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs
+@@ -128,8 +128,10 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 
+ 	// An edit the platform's input field already applied, with the caret it left there. Like a key the TextBox handles,
+ 	// it extends the current typing run: its own caret move doesn't end the run, so undo takes back the whole of it.
+-	internal void ApplyNativeInput(string text, int selectionStart, int selectionLength)
++	// Returns false when the TextBox refused the edit (read-only, MaxLength, BeforeTextChanging) and kept its text.
++	internal bool ApplyNativeInput(string text, int selectionStart, int selectionLength)
+ 	{
++		var textBefore = Text;
+ 		_isApplyingNativeInput = true;
+ 		try
+ 		{
+@@ -151,6 +153,10 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 		{
+ 			_isApplyingNativeInput = false;
+ 		}
++
++		var refused = Text == textBefore && text != textBefore;
++		OnPlatformTextSynced(refused);
++		return !refused;
+ 	}
+ 
+ 	// The platform's input field already applied this edit. It is typing, undoable like a key the TextBox handles, and a

@@ -1,0 +1,1011 @@
+diff --git a/doc/articles/features/custom-fonts.md b/doc/articles/features/custom-fonts.md
+index 9b067ce189ec9529191c4fd47589ae06ab6f6509..599ac45a096292354665d68d9fc1138a98362828 100644
+--- a/doc/articles/features/custom-fonts.md
++++ b/doc/articles/features/custom-fonts.md
+@@ -40,6 +40,23 @@ In order to use a custom font in your application:
+    > [!TIP]
+    > If your font is located in a **Class Library**, you'll need to use a path like `ms-appx:///MyClassLibrary1/Assets/Fonts/yourfont.ttf#Your Font Name`. You will need to replace `MyClassLibrary1` by the name class library project, or its `AssemblyName` if it was changed manually.
+ 
++## Listing several font families
++
++As on WinUI, a `FontFamily` can list several families, separated by commas. Each character is drawn with the first listed family that has it, and the [font fallback](#font-fallback-for-unsupported-codepoints) only applies to characters that none of them has. This is how an app picks the font for each script it shows, for example a Latin font for its own text and an Arabic or Hebrew font for user data:
++
++```xml
++<TextBlock FontFamily="ms-appx:///Assets/Fonts/OpenSans.ttf#Open Sans, ms-appx:///Assets/Fonts/NotoSansArabic-Regular.ttf#Noto Sans Arabic"
++           Text="Hello مرحبا" />
++```
++
++- A family is written as it would be on its own: an installed family name, or a font file with `#` and its family name. Spaces around each family are ignored.
++- A family *name* is found only where it is installed. The browser has no installed fonts, so a list meant for every platform names font files (`ms-appx:///...`). In the browser, a list can name one of the downloadable fallback families (such as `Noto Sans Arabic`); naming it doesn't download it. Until it is downloaded, by `FontFamilyHelper.PreloadAsync` or by text that needs it, the list passes it over. Text laid out while that download runs is laid out again when it arrives; text laid out before uses the family from its next layout. To draw with it from the first layout, and to have the first listed family set the text's own font, preload the list before showing the text.
++- A base character and the marks on it are drawn by one family when a listed family has them all.
++- `FontWeight`, `FontStyle` and `FontStretch` apply to each family, as they would to that family alone.
++- A family that can't be found is skipped. A font file that is still loading holds back the families after it until it has loaded, as a single font file would.
++- To write a comma inside a family name, double it (`,,`).
++- `FontFamilyHelper.PreloadAsync` given a list loads every listed family, and returns `true` only if each one loaded. A list with names that only some platforms have (`"Segoe UI, Roboto"`) therefore returns `false` where one is missing.
++
+ ## Variable fonts and font manifest
+ 
+ Variable fonts are font files that can store multiple variants. They contain axes that define an aspect of design that can be varied. Common axes are width (`wdth`), weight (`wght`), italic (`ital`), and slant (`slnt`).
+diff --git a/src/Uno.UI.Composition.Drawing/FontFallback.CoverageTable.cs b/src/Uno.UI.Composition.Drawing/FontFallback.CoverageTable.cs
+index c810405b076cd10aa43c9ada00b138b16b5383aa..c2a0d7a1603c5331900a3e0314ccab84719462b2 100644
+--- a/src/Uno.UI.Composition.Drawing/FontFallback.CoverageTable.cs
++++ b/src/Uno.UI.Composition.Drawing/FontFallback.CoverageTable.cs
+@@ -46,6 +46,8 @@ internal sealed class CoverageTableFontFallbackService : IFontFallbackService
+ 	private readonly Dictionary<string, Task<byte[]?>> _refetches = new();
+ 	private readonly Dictionary<int, Task<string?>> _familyForCodepoint = new();
+ 	private Task? _fetchTask;
++	// The families the running fetch asks for.
++	private readonly HashSet<string> _fetchingFamilies = new();
+ 
+ 	// These carry some letters only as symbol bases (Noto Sans Math has the basic Arabic letters for its Arabic math
+ 	// alphabet, without joining forms), so for a letter or mark a script font that covers it comes first.
+@@ -166,6 +168,15 @@ internal sealed class CoverageTableFontFallbackService : IFontFallbackService
+ 	/// <c>null</c>, with no request, for a family the table doesn't know. The fetch is the one the codepoints use, so a preload
+ 	/// and the text that needs the family make one request, and a family that failed to load isn't asked for again.
+ 	/// </summary>
++	public bool IsToFetch(string fontFamily) => KnownFamilies.Contains(fontFamily) && !_fetchedFonts.ContainsKey(fontFamily);
++
++	public Task? GetFetch(string fontFamily)
++		=> _fetchTask is { } fetch && !_fetchedFonts.ContainsKey(fontFamily) && (_requestedFamilies.Contains(fontFamily) || _fetchingFamilies.Contains(fontFamily))
++			? fetch
++			: null;
++
++	public bool? GetFetchResult(string fontFamily) => _fetchedFonts.TryGetValue(fontFamily, out var bytes) ? bytes is not null : null;
++
+ 	public async Task<bool?> FetchFontFamily(string fontFamily)
+ 	{
+ 		// Any other name (a URI font, say) is preloaded as before, from whatever thread.
+@@ -453,6 +464,7 @@ internal sealed class CoverageTableFontFallbackService : IFontFallbackService
+ 		var requested = _requestedFamilies.Where(family => !_fetchedFonts.ContainsKey(family)).ToList();
+ 		var families = requested.Concat(SelectMinimalCoveringFamilies(missingCodepoints).Where(family => !requested.Contains(family))).ToList();
+ 		_requestedFamilies.Clear();
++		_fetchingFamilies.UnionWith(families);
+ 		foreach (var family in families)
+ 		{
+ 			// The other families are on the same host: while downloads are paused, only what a preload asked for is tried.
+@@ -550,6 +562,7 @@ internal sealed class CoverageTableFontFallbackService : IFontFallbackService
+ 		else
+ 		{
+ 			_fetchTask = null;
++			_fetchingFamilies.Clear();
+ 		}
+ 	}
+ 
+diff --git a/src/Uno.UI.Composition.Drawing/FontFallback.Noto.cs b/src/Uno.UI.Composition.Drawing/FontFallback.Noto.cs
+index f709badded39aad260b1631f5860174ecae588c8..2bf73ea78411ff3f86f4220b6a7d572aee03c577 100644
+--- a/src/Uno.UI.Composition.Drawing/FontFallback.Noto.cs
++++ b/src/Uno.UI.Composition.Drawing/FontFallback.Noto.cs
+@@ -370,6 +370,14 @@ internal static class NotoFontFallbackService
+ 		public Task<bool?> FetchFontFamily(string fontFamily)
+ 			=> fontFamily == EmojiFallbackData.FontFamily ? _emojiService.FetchFontFamily(fontFamily) : _textService.FetchFontFamily(fontFamily);
+ 
++		public bool IsToFetch(string fontFamily) => ServiceFor(fontFamily).IsToFetch(fontFamily);
++
++		public Task? GetFetch(string fontFamily) => ServiceFor(fontFamily).GetFetch(fontFamily);
++
++		public bool? GetFetchResult(string fontFamily) => ServiceFor(fontFamily).GetFetchResult(fontFamily);
++
++		private IFontFallbackService ServiceFor(string fontFamily) => fontFamily == EmojiFallbackData.FontFamily ? _emojiService : _textService;
++
+ 		public void MarkFailedToLoad(string fontFamily)
+ 		{
+ 			if (fontFamily == EmojiFallbackData.FontFamily)
+diff --git a/src/Uno.UI.Composition.Drawing/FontFallback.cs b/src/Uno.UI.Composition.Drawing/FontFallback.cs
+index e9c1647893b7fe91165638a485ad73c4cff84aed..bf89e67081bdc03ba35f0974855900e5c957fc01 100644
+--- a/src/Uno.UI.Composition.Drawing/FontFallback.cs
++++ b/src/Uno.UI.Composition.Drawing/FontFallback.cs
+@@ -68,6 +68,24 @@ public static class FontFallback
+ 	internal static async Task<bool?> PreloadFamilyAsync(string family)
+ 		=> OperatingSystem.IsBrowser() ? await (_noto ??= NotoFontFallbackService.Instance).FetchFontFamily(family) : null;
+ 
++	/// <summary>
++	/// In the browser, whether the fallback downloads this family by name and hasn't fetched it: a FontFamily naming it finds
++	/// nothing until then, since naming a family doesn't download it. A family whose download failed isn't to download.
++	/// </summary>
++	internal static bool IsFamilyToDownload(string family)
++		=> OperatingSystem.IsBrowser() && (_noto ??= NotoFontFallbackService.Instance).IsToFetch(family);
++
++	/// <summary>The download running for the family (a preload, or text that needs it), or null when none is.</summary>
++	internal static Task? GetFamilyDownload(string family)
++		=> OperatingSystem.IsBrowser() ? (_noto ??= NotoFontFallbackService.Instance).GetFetch(family) : null;
++
++	/// <summary>
++	/// <c>true</c> once the fallback has downloaded the family, <c>false</c> if its download failed, <c>null</c> otherwise (not
++	/// downloaded yet, or not a family the fallback downloads).
++	/// </summary>
++	internal static bool? GetFamilyDownloadResult(string family)
++		=> OperatingSystem.IsBrowser() ? (_noto ??= NotoFontFallbackService.Instance).GetFetchResult(family) : null;
++
+ 	/// <summary>
+ 	/// Resolves a font that can render <paramref name="codepoint"/> via the platform fallback, or <c>null</c>. Callers
+ 	/// try their own installed-font lookup first and only reach here on a miss. Completes synchronously except for the
+diff --git a/src/Uno.UI.Composition.Drawing/IFontFallbackService.cs b/src/Uno.UI.Composition.Drawing/IFontFallbackService.cs
+index 2a3a12dc126e3eceebc82c725bb2d5f4dbed5e72..9abf635394d1436c0cc652b5022e3b8532119929 100644
+--- a/src/Uno.UI.Composition.Drawing/IFontFallbackService.cs
++++ b/src/Uno.UI.Composition.Drawing/IFontFallbackService.cs
+@@ -24,6 +24,18 @@ internal interface IFontFallbackService
+ 	/// </summary>
+ 	Task<bool?> FetchFontFamily(string fontFamily);
+ 
++	/// <summary>Whether this fallback downloads the family by name and hasn't asked for it yet, or got no answer.</summary>
++	bool IsToFetch(string fontFamily);
++
++	/// <summary>The fetch that is asking for the family now, or <c>null</c> when none is.</summary>
++	Task? GetFetch(string fontFamily);
++
++	/// <summary>
++	/// <c>true</c> once the family's bytes have been fetched, <c>false</c> if fetching them failed, <c>null</c> for a family not
++	/// fetched yet or one this fallback doesn't know.
++	/// </summary>
++	bool? GetFetchResult(string fontFamily);
++
+ 	/// <summary>
+ 	/// Records that a family's bytes didn't load as a font: it is treated as a family that failed to download, and the
+ 	/// codepoints that resolved to it look for another family.
+diff --git a/src/Uno.UI/UI/Xaml/Documents/Inline.cs b/src/Uno.UI/UI/Xaml/Documents/Inline.cs
+index a5abb97675a10e36792bcdfb4f9245ecbd319721..c0ed4adcf52aade72eda02d8540bb4f9641b38f7 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/Inline.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/Inline.cs
+@@ -87,6 +87,7 @@ namespace Microsoft.UI.Xaml.Documents
+ 
+ #nullable enable
+ 		private FontDetails? _fontInfo;
++		private string[]? _listedFamilies;
+ 
+ 		internal FontDetails FontInfo
+ 		{
+@@ -95,7 +96,9 @@ namespace Microsoft.UI.Xaml.Documents
+ 				if (_fontInfo is null)
+ 				{
+ 					var scaledSize = Uno.UI.Xaml.Core.TextScaleHelper.GetScaledFontSize(FontSize, Uno.UI.Xaml.Core.CoreServices.Instance.FontScale, IsTextScaleFactorEnabled && !Uno.UI.FeatureConfiguration.Font.IgnoreTextScaleFactor);
+-					var (details, task) = FontDetailsCache.GetFont(FontFamily?.Source, (float)scaledSize, FontWeight, FontStretch, FontStyle);
++					var fontFamily = FontFamily;
++					_listedFamilies = fontFamily?.ListedFamilies;
++					var (details, task) = FontDetailsCache.GetFont(fontFamily?.Source, (float)scaledSize, FontWeight, FontStretch, FontStyle);
+ 					if (task.IsCompletedSuccessfully)
+ 					{
+ 						_fontInfo = task.Result;
+@@ -114,6 +117,16 @@ namespace Microsoft.UI.Xaml.Documents
+ 			}
+ 		}
+ 
++		/// <summary>The families of a FontFamily list, read with <see cref="FontInfo"/>; null for a single family.</summary>
++		internal string[]? ListedFamilies
++		{
++			get
++			{
++				_ = FontInfo;
++				return _listedFamilies;
++			}
++		}
++
+ 		internal float LineHeight => FontInfo.LineHeight;
+ 
+ 		internal float AboveBaselineHeight => -FontInfo.FontHandle.Ascent;
+diff --git a/src/Uno.UI/UI/Xaml/Documents/Run.cs b/src/Uno.UI/UI/Xaml/Documents/Run.cs
+index 1606011d11df98890454b1c2a7059c8bb33c4a51..d38b452bed3096799283d31b1c5ff5ac70367bbb 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/Run.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/Run.cs
+@@ -113,6 +113,7 @@ namespace Microsoft.UI.Xaml.Documents
+ 
+ #nullable enable
+ 		private List<Segment>? _segments;
++		private global::System.Threading.Tasks.Task? _pendingListedFont;
+ 
+ 		internal IReadOnlyList<Segment> Segments => _segments ??= GetSegments();
+ 
+@@ -323,6 +324,10 @@ namespace Microsoft.UI.Xaml.Documents
+ 				{
+ 					currentFont = defaultFont;
+ 				}
++				else if (GetListedFont(codepoint) is { } listedFont)
++				{
++					currentFont = listedFont;
++				}
+ 				else
+ 				{
+ 					var match = FontProvider.Current.MatchCharacterAsync(codepoint, FontWeight, FontStretch, FontStyle, (float)FontSize);
+@@ -385,6 +390,35 @@ namespace Microsoft.UI.Xaml.Documents
+ 			return (leadingSpaces, trailingSpaces, lineBreakLength, segmentFont, i);
+ 		}
+ 
++		// A FontFamily list's own families come before the system fallback. The text is laid out again once a family that a
++		// character waits for has loaded.
++		private IFont? GetListedFont(int codepoint)
++		{
++			if (ListedFamilies is not { } families)
++			{
++				return null;
++			}
++
++			Span<char> characters = stackalloc char[2];
++			var length = new Rune(codepoint).EncodeToUtf16(characters);
++			var font = FontDetailsCache.GetListedFont(families, characters[..length], FontInfo.FontSize, FontWeight, FontStretch, FontStyle, out var pending);
++			if (pending is var (family, loading) && !ReferenceEquals(loading, _pendingListedFont))
++			{
++				// Held weakly, as UnicodeText does: a run that goes away while it waits can be collected.
++				_pendingListedFont = loading;
++				var weakRun = new WeakReference<Run>(this);
++				loading.ContinueWith(_ => NativeDispatcher.Main.Enqueue(() =>
++				{
++					if (weakRun.TryGetTarget(out var run) && FontFallback.GetFamilyDownloadResult(family) is not false)
++					{
++						run.OnFontLoaded();
++					}
++				}));
++			}
++
++			return font?.FontHandle;
++		}
++
+ 		// Two handles are the "same font" for segment-grouping when they refer to the same family (fallback
+ 		// resolution may return distinct IFont instances for the same physical font). An empty family name
+ 		// carries no identity, so it never matches: a font with no typeface would otherwise group with any other.
+diff --git a/src/Uno.UI/UI/Xaml/Documents/TextFormatting/FontDetailsCache.cs b/src/Uno.UI/UI/Xaml/Documents/TextFormatting/FontDetailsCache.cs
+index 4e12aba9fb7a071cc0a5222f4f6e7eafba9de334..4b6a341d47767da5cd3ea81643c76a62af8effce 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/TextFormatting/FontDetailsCache.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/TextFormatting/FontDetailsCache.cs
+@@ -2,11 +2,13 @@
+ using System;
+ using System.Collections.Generic;
+ using System.IO;
++using System.Text;
+ using System.Threading;
+ using System.Threading.Tasks;
+ using Uno.Extensions;
+ using Uno.Foundation.Logging;
+ using Uno.UI;
++using Microsoft.UI.Xaml.Media;
+ using Uno.UI.Composition.Drawing;
+ using Uno.UI.Xaml.Media;
+ using Windows.Storage;
+@@ -43,6 +45,11 @@ internal static class FontDetailsCache
+ 	private static Dictionary<FontEntry, CachedFont> _previousFonts = new();
+ 	private static readonly object _fontCacheGate = new();
+ 
++	// The families of FontFamily lists, each resolved on its own: null when it doesn't resolve, so that the next family
++	// is tried instead of the default font standing in. Same bounds as _fonts.
++	private static Dictionary<FontEntry, Task<FontDetails?>> _listedFonts = new();
++	private static Dictionary<FontEntry, Task<FontDetails?>> _previousListedFonts = new();
++
+ 	// Loaded URI font files, keyed by the manifest-resolved uri (which is the source uri when there is no
+ 	// manifest). An IFont bakes the size, so a new size of an already-loaded file must resolve synchronously —
+ 	// otherwise it briefly renders the default font (flicker) and the memoized sync FontDetails stays wrong.
+@@ -183,9 +190,49 @@ internal static class FontDetailsCache
+ 				: null);
+ 	}
+ 
++	// A FontFamily list draws with its first family that resolves, as WinUI's composite font family takes its line metrics and
++	// missing glyph from its first lookup (CCompositeFontFamily::DetermineDefaultLineMetrics, LookupNominalFontFace). A family
++	// still loading holds the later ones back, as a single font that is loading does.
++	private static Task<IFont?> GetFamilyFont(string name, FontWeight weight, FontStretch stretch, FontStyle style, float fontSize)
++		=> FontFamily.ParseFamilyList(name) switch
++		{
++			null => GetFontInternal(name, weight, stretch, style, fontSize),
++			[var single] => GetFontInternal(single, weight, stretch, style, fontSize),
++			var families => GetFirstListedFont(families, weight, stretch, style, fontSize),
++		};
++
++	private static async Task<IFont?> GetFirstListedFont(string[] families, FontWeight weight, FontStretch stretch, FontStyle style, float fontSize)
++	{
++		foreach (var family in families)
++		{
++			// A fallback family not downloaded yet is passed over, and no miss is kept for it; a download already running for it
++			// is waited for, as a font file that is loading is.
++			if (FontFallback.IsFamilyToDownload(family))
++			{
++				if (FontFallback.GetFamilyDownload(family) is not { } download)
++				{
++					continue;
++				}
++
++				await download;
++				if (FontFallback.GetFamilyDownloadResult(family) is not true)
++				{
++					continue;
++				}
++			}
++
++			if (await GetListedFont(family, fontSize, weight, stretch, style) is { } font)
++			{
++				return font.FontHandle;
++			}
++		}
++
++		return null;
++	}
++
+ 	private static CachedFont CreateFont(FontEntry key, FontWeight weight, FontStretch stretch, FontStyle style)
+ 	{
+-		var fontTask = GetFontInternal(key.Name, weight, stretch, style, key.FontSize);
++		var fontTask = GetFamilyFont(key.Name, weight, stretch, style, key.FontSize);
+ 
+ 		var canChange = !fontTask.IsCompleted; // don't read from task.IsCompleted again, it could've changed
+ 		var font = !canChange ? fontTask.Result : null;
+@@ -338,9 +385,144 @@ internal static class FontDetailsCache
+ 		{
+ 			_fonts.Clear();
+ 			_previousFonts.Clear();
++			_listedFonts.Clear();
++			_previousListedFonts.Clear();
++		}
++	}
++
++	/// <summary>
++	/// One family of a FontFamily list, resolved as it would be on its own, or null when it doesn't resolve (a family the
++	/// platform doesn't have, a font file that didn't load).
++	/// </summary>
++	public static Task<FontDetails?> GetListedFont(string family, float fontSize, FontWeight weight, FontStretch stretch, FontStyle style)
++	{
++		var key = new FontEntry(family, weight.Weight, stretch, style, fontSize);
++
++		lock (_fontCacheGate)
++		{
++			if (_listedFonts.TryGetValue(key, out var font))
++			{
++				return font;
++			}
++
++			if (!_previousListedFonts.Remove(key, out font))
++			{
++				font = ResolveListedFont(key, weight, stretch, style);
++			}
++
++			if (_listedFonts.Count >= MaxFontsPerGeneration)
++			{
++				_previousListedFonts = _listedFonts;
++				_listedFonts = new();
++			}
++
++			_listedFonts[key] = font;
++			return font;
++		}
++	}
++
++	private static async Task<FontDetails?> ResolveListedFont(FontEntry key, FontWeight weight, FontStretch stretch, FontStyle style)
++	{
++		try
++		{
++			// Null for a family the platform doesn't have: WinUI skips a family it can't find.
++			return await GetFontInternal(key.Name, weight, stretch, style, key.FontSize) is { } font
++				? FontDetails.Create(font, key.FontSize)
++				: null;
++		}
++		catch (Exception e)
++		{
++			typeof(FontDetailsCache).LogError()?.Error($"Failed to load {key}", e);
++			return null;
+ 		}
+ 	}
+ 
++	/// <summary>
++	/// The first of a FontFamily list's families that has a glyph for every codepoint of <paramref name="characters"/> (one
++	/// codepoint, or a cluster), as WinUI's composite font family maps characters to its families, in order, before the
++	/// system fallback (CCompositeFontFamily::CreateNew). Null when none has them, or when a family before the one that has
++	/// them is still loading. <paramref name="pending"/> then names a family to lay the text out again for.
++	/// </summary>
++	public static FontDetails? GetListedFont(
++		string[] families,
++		ReadOnlySpan<char> characters,
++		float fontSize,
++		FontWeight weight,
++		FontStretch stretch,
++		FontStyle style,
++		out (string family, Task font)? pending)
++	{
++		pending = null;
++		foreach (var family in families)
++		{
++			var font = GetLoadedListedFont(family, fontSize, weight, stretch, style, ref pending, out var holdsBack);
++			if (holdsBack)
++			{
++				return null;
++			}
++
++			if (font is not null && HasEveryCodepoint(font.FontHandle, characters))
++			{
++				return font;
++			}
++		}
++
++		return null;
++	}
++
++	/// <summary>
++	/// One family of a list, for the text being laid out: its font, or null while it is loading or when it can't be found. A
++	/// family still loading holds the later ones back (<paramref name="holdsBack"/>), as a single font that is loading does,
++	/// and is set as <paramref name="pending"/>. A fallback family not downloaded yet is passed over, with no miss kept for
++	/// it; while a download for it runs, that download is set as <paramref name="pending"/> unless another family already is.
++	/// </summary>
++	public static FontDetails? GetLoadedListedFont(
++		string family,
++		float fontSize,
++		FontWeight weight,
++		FontStretch stretch,
++		FontStyle style,
++		ref (string family, Task font)? pending,
++		out bool holdsBack)
++	{
++		holdsBack = false;
++		if (FontFallback.IsFamilyToDownload(family))
++		{
++			if (pending is null && FontFallback.GetFamilyDownload(family) is { } download)
++			{
++				pending = (family, download);
++			}
++
++			return null;
++		}
++
++		var font = GetListedFont(family, fontSize, weight, stretch, style);
++		if (!font.IsCompleted)
++		{
++			pending = (family, font);
++			holdsBack = true;
++			return null;
++		}
++
++		return font.Result;
++	}
++
++	internal static bool HasEveryCodepoint(IFont font, ReadOnlySpan<char> characters)
++	{
++		while (!characters.IsEmpty)
++		{
++			Rune.DecodeFromUtf16(characters, out var rune, out var length);
++			if (!font.ContainsGlyph(rune.Value))
++			{
++				return false;
++			}
++
++			characters = characters[length..];
++		}
++
++		return true;
++	}
++
+ 	// The provider resolves the codepoint through the installed fonts first, then its platform fallback (e.g. the
+ 	// browser's on-demand Noto fetch). An installed match completes synchronously, so the caller's IsCompleted
+ 	// fast-path keeps working; only a fetch defers.
+diff --git a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.Emoji.cs b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.Emoji.cs
+index 5d2ef92cbce1270f326f8fb6e1e29874e9106563..a0d05726f8ee4e6c6632f38f3113f7bf3d2f7191 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.Emoji.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.Emoji.cs
+@@ -47,6 +47,50 @@ internal readonly partial struct UnicodeText
+ 		return true;
+ 	}
+ 
++	// The first listed family that has the cluster as the text's own font would: a lone codepoint (or the base, for U+FE0E)
++	// takes the per-codepoint path to it (false), a colour font with every codepoint draws the sequence (true). Null when none
++	// does, or a family before it is still loading: the emoji font draws it until then (fontPending).
++	private static bool? ClaimListedEmoji(Inline inline, string[] families, string text, int index, int length, int codepoint, bool perCodepoint, bool asksForText, IFontCacheUpdateListener fontListener, out FontDetails? font, out bool fontPending)
++	{
++		font = null;
++		bool? claim = null;
++		(string family, global::System.Threading.Tasks.Task font)? pending = null;
++		foreach (var family in families)
++		{
++			var listed = FontDetailsCache.GetLoadedListedFont(family, inline.FontInfo.FontSize, inline.FontWeight, inline.FontStretch, inline.FontStyle, ref pending, out var holdsBack);
++			if (holdsBack)
++			{
++				break;
++			}
++
++			if (listed is null)
++			{
++				continue;
++			}
++
++			if (perCodepoint && listed.FontHandle.ContainsGlyph(codepoint))
++			{
++				claim = false;
++				break;
++			}
++
++			if (!asksForText && listed.FontHandle.HasColorGlyphs && HasEveryCodepoint(listed.FontHandle, text, index, length))
++			{
++				font = listed;
++				claim = true;
++				break;
++			}
++		}
++
++		fontPending = pending is not null;
++		if (pending is var (pendingFamily, loading))
++		{
++			ListenForFamily(pendingFamily, loading, fontListener);
++		}
++
++		return claim;
++	}
++
+ 	/// <summary>The number of clusters <see cref="GetEmojiClusterLength"/> has scanned, for tests.</summary>
+ 	internal static int EmojiClusterScansForTests { get; private set; }
+ 
+@@ -96,13 +140,25 @@ internal readonly partial struct UnicodeText
+ 			return length;
+ 		}
+ 
++		// The later families of a FontFamily list are the app's own fonts too, in order.
++		if (inline.ListedFamilies is { } families)
++		{
++			var listedClaim = ClaimListedEmoji(inline, families, text, index, length, codepoint, codepoints == 1 || asksForText, asksForText, fontListener, out var listedFont, out fontPending);
++			if (listedClaim is { } wholeInListed)
++			{
++				clusterFont = listedFont;
++				return wholeInListed ? length : 0;
++			}
++		}
++
+ 		var fontSize = (float)inline.FontSize;
+ 		if (asksForText)
+ 		{
+ 			// A text font that has the base, or else the per-codepoint path, which takes the emoji font rather than none.
+ 			var textFont = FontDetailsCache.GetTextPresentationFontForCodepoint(codepoint, fontSize, inline.FontWeight, inline.FontStretch, inline.FontStyle);
+-			clusterFont = TryGetLoadedFont(textFont, ~codepoint, fontListener, out fontPending);
+-			return clusterFont is not null || fontPending ? length : 0;
++			clusterFont = TryGetLoadedFont(textFont, ~codepoint, fontListener, out var textFontPending);
++			fontPending |= textFontPending;
++			return clusterFont is not null || textFontPending ? length : 0;
+ 		}
+ 
+ 		if (!(asksForEmoji || defaultsToEmoji))
+@@ -112,7 +168,8 @@ internal readonly partial struct UnicodeText
+ 
+ 		// Without the emoji font (it failed to load), the per-codepoint path still draws what a text font has.
+ 		var emojiFont = FontDetailsCache.GetFontForCodepoint(EmojiFontProbe, fontSize, inline.FontWeight, inline.FontStretch, inline.FontStyle);
+-		clusterFont = TryGetLoadedFont(emojiFont, EmojiFontProbe, fontListener, out fontPending);
+-		return clusterFont is not null || fontPending ? length : 0;
++		clusterFont = TryGetLoadedFont(emojiFont, EmojiFontProbe, fontListener, out var emojiFontPending);
++		fontPending |= emojiFontPending;
++		return clusterFont is not null || emojiFontPending ? length : 0;
+ 	}
+ }
+diff --git a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.ShapedText.cs b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.ShapedText.cs
+index 27a5fe0f29ad223c79d01d938ee6c8287b5fd0de..7bafe95c1d4999bf7e360fe74cdc95027547ab92 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.ShapedText.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.ShapedText.cs
+@@ -311,6 +311,8 @@ internal readonly partial struct UnicodeText
+ 				}
+ 
+ 				var currentFontDetails = state.FontInfo;
++				var listedFamilies = state.ListedFamilies;
++				fontPending |= listedFamilies is not null && HasListedFamilyToDownload(listedFamilies);
+ 				int currentScript = 0;
+ 				for (int i = 0, codepointLength; i < inlineText.Length; i += codepointLength)
+ 				{
+@@ -324,11 +326,24 @@ internal readonly partial struct UnicodeText
+ 					var emojiLength = findEmoji && StartsEmojiSequence(inlineText, i, codepoint, codepointLength)
+ 						? GetEmojiClusterLength(inline, inlineText, i, codepoint, fontListener, out clusterFont, out clusterFontPending)
+ 						: 0;
++					fontPending |= clusterFontPending;
+ 					if (emojiLength > 0)
+ 					{
+ 						codepointLength = emojiLength;
+ 						allAscii = false;
+-						fontPending |= clusterFontPending;
++					}
++
++					// A base and its marks stay in one family of a FontFamily list when one has them all, as CSS font matching does
++					// (WinUI splits such a cluster): split across fonts, a mark shapes apart from its base.
++					FontDetails? listedClusterFont = null;
++					if (listedFamilies is not null && emojiLength == 0)
++					{
++						var listedLength = GetListedClusterLength(inline, listedFamilies, inlineText, i, codepointLength, fontListener, out listedClusterFont, out var listedClusterPending);
++						fontPending |= listedClusterPending;
++						if (listedLength > 0)
++						{
++							codepointLength = listedLength;
++						}
+ 					}
+ 
+ 					// ASCII shortcut: the whole ASCII range is Latin letters (USCRIPT_LATIN=25) or Script=Common (0),
+@@ -363,6 +378,10 @@ internal readonly partial struct UnicodeText
+ 						// Until its font has loaded, the sequence stays whole in the text's font.
+ 						newFontDetails = clusterFont ?? state.FontInfo;
+ 					}
++					else if (listedClusterFont is not null)
++					{
++						newFontDetails = listedClusterFont;
++					}
+ 					else if (!state.FontInfo.FontHandle.ContainsGlyph(codepoint))
+ 					{
+ 						// A character several scripts share (Common or Inherited, e.g. tatweel, the Arabic comma, combining
+@@ -379,8 +398,17 @@ internal readonly partial struct UnicodeText
+ 						}
+ 						else
+ 						{
+-							newFontDetails = GetFallbackFont(codepoint, (float)state.FontSize, state.FontWeight, state.FontStretch, state.FontStyle, fontListener, out var pending) ?? state.FontInfo;
+-							fontPending |= pending;
++							var listedFont = GetListedFont(inline, listedFamilies, inlineText.AsSpan(i, codepointLength), fontListener, out var listedPending);
++							fontPending |= listedPending;
++							if (listedFont is not null)
++							{
++								newFontDetails = listedFont;
++							}
++							else
++							{
++								newFontDetails = GetFallbackFont(codepoint, (float)state.FontSize, state.FontWeight, state.FontStretch, state.FontStyle, fontListener, out var pending) ?? state.FontInfo;
++								fontPending |= pending;
++							}
+ 						}
+ 					}
+ 					else
+@@ -624,7 +652,9 @@ internal readonly partial struct UnicodeText
+ 		InlineObjectInfo? InlineObject,
+ 		TextAlignment? ParagraphAlignment,
+ 		ParagraphLayoutInfo? ParagraphLayout,
+-		Hyperlink? Hyperlink)
++		Hyperlink? Hyperlink,
++		// A FontFamily list's families, read with FontInfo: a list can change after its first family.
++		string[]? ListedFamilies)
+ 	{
+ 		// The brush is compared by reference, as the property system does: SolidColorBrush.Equals compares colors, and the
+ 		// layout draws with the brush it keeps, so an equal brush would leave the old one drawing.
+@@ -645,7 +675,11 @@ internal readonly partial struct UnicodeText
+ 			&& ReferenceEquals(InlineObject, other.InlineObject)
+ 			&& ParagraphAlignment == other.ParagraphAlignment
+ 			&& ReferenceEquals(ParagraphLayout, other.ParagraphLayout)
+-			&& ReferenceEquals(Hyperlink, other.Hyperlink);
++			&& ReferenceEquals(Hyperlink, other.Hyperlink)
++			&& ListedFamiliesEqual(ListedFamilies, other.ListedFamilies);
++
++		private static bool ListedFamiliesEqual(string[]? a, string[]? b)
++			=> ReferenceEquals(a, b) || (a is not null && b is not null && a.AsSpan().SequenceEqual(b));
+ 
+ 		public override int GetHashCode() => HashCode.Combine(RuntimeHelpers.GetHashCode(Inline), Text, FontInfo);
+ 
+@@ -683,7 +717,8 @@ internal readonly partial struct UnicodeText
+ 				run?.InlineObject,
+ 				run?.ParagraphAlignment,
+ 				run?.ParagraphLayout,
+-				TryGetHyperLink(inline));
++				TryGetHyperLink(inline),
++				inline.ListedFamilies);
+ 		}
+ 	}
+ 
+diff --git a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
+index 0d1cd7a262bc13e951e51aa68cb8322785fa35f5..94983900171c4761f7a4bbbec4cf4a8edb7c38d0 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
+@@ -315,7 +315,8 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 
+ 	private static readonly Brush _blackBrush = new SolidColorBrush(Colors.Black);
+ 	private static readonly Dictionary<int, HashSet<IFontCacheUpdateListener>> _codepointToListeners = new();
+-	private static readonly Dictionary<string, HashSet<IFontCacheUpdateListener>> _fontFamilyToListeners = new();
++	// Texts waiting for a family to load, held weakly: a text that goes away while it waits can be collected.
++	private static readonly Dictionary<string, ConditionalWeakTable<IFontCacheUpdateListener, object?>> _fontFamilyToListeners = new();
+ 	private readonly string _text;
+ 	private readonly List<(float prefixSummedHeight, List<(float sumUntilAfterCluster, LinkedListNode<Cluster> cluster)> prefixSummedWidths, Line line)> _xyTable;
+ 	private readonly List<(int start, int end, LinkedListNode<Cluster> cluster)> _indexToCluster;
+@@ -4121,6 +4122,70 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 		>= 0xE0000 and <= 0xE0FFF => true,
+ 		_ => false,
+ 	};
++	// A FontFamily list's own families come before the system fallback, in the run's font size and style.
++	private static FontDetails? GetListedFont(Inline inline, string[]? families, ReadOnlySpan<char> characters, IFontCacheUpdateListener fontListener, out bool fontPending)
++	{
++		fontPending = false;
++		if (families is null)
++		{
++			return null;
++		}
++
++		var font = FontDetailsCache.GetListedFont(families, characters, inline.FontInfo.FontSize, inline.FontWeight, inline.FontStretch, inline.FontStyle, out var pending);
++		if (pending is var (family, loading))
++		{
++			// A family before the one found, or the one wanted, is still loading: the result may change when it has.
++			fontPending = true;
++			ListenForFamily(family, loading, fontListener);
++		}
++
++		return font;
++	}
++
++	// A listed fallback family the browser hasn't downloaded is passed over until it has, and the text takes it from its next
++	// layout: a shaping made without it isn't kept.
++	private static bool HasListedFamilyToDownload(string[] families)
++	{
++		foreach (var family in families)
++		{
++			if (FontFallback.IsFamilyToDownload(family))
++			{
++				return true;
++			}
++		}
++
++		return false;
++	}
++
++	// Whether a character can continue the grapheme cluster before it, checked before the full grapheme scan: a mark, a
++	// joiner or other format character, a Hangul jamo, or a surrogate (emoji modifiers, tags and regional indicators).
++	private static bool CanExtendCluster(char next)
++		=> next >= 0x300
++			&& (char.IsSurrogate(next)
++				|| next is (>= (char)0x1100 and <= (char)0x11FF) or (>= (char)0xD7B0 and <= (char)0xD7FF)
++				|| CharUnicodeInfo.GetUnicodeCategory(next) is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark or UnicodeCategory.Format);
++
++	// The length of the cluster at index, with the first listed family that has all of it, when it has more than one codepoint
++	// and the text's own font lacks part of it. 0 otherwise: each codepoint then takes its font on its own.
++	private static int GetListedClusterLength(Inline inline, string[] families, string text, int index, int codepointLength, IFontCacheUpdateListener fontListener, out FontDetails? clusterFont, out bool fontPending)
++	{
++		clusterFont = null;
++		fontPending = false;
++
++		if (index + codepointLength >= text.Length || !CanExtendCluster(text[index + codepointLength]))
++		{
++			return 0;
++		}
++
++		var length = StringInfo.GetNextTextElementLength(text, index);
++		if (length <= codepointLength || FontDetailsCache.HasEveryCodepoint(inline.FontInfo.FontHandle, text.AsSpan(index, length)))
++		{
++			return 0;
++		}
++
++		clusterFont = GetListedFont(inline, families, text.AsSpan(index, length), fontListener, out fontPending);
++		return clusterFont is null ? 0 : length;
++	}
+ 
+ 	/// <param name="fontPending">
+ 	/// Whether a font that could take this codepoint is still loading: the listener is then invalidated when it loads,
+@@ -4143,19 +4208,7 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 		{
+ 			// Once loaded, the symbols font takes the codepoints it has, even from a fallback returned below.
+ 			fontPending = true;
+-			if (!_fontFamilyToListeners.TryGetValue(FeatureConfiguration.Font.SymbolsFont, out var fontFamilyListeners))
+-			{
+-				fontFamilyListeners = new();
+-				_fontFamilyToListeners[FeatureConfiguration.Font.SymbolsFont] = fontFamilyListeners;
+-			}
+-			if (fontFamilyListeners.Add(fontListener))
+-			{
+-				symbolsFontTask.loadedTask.ContinueWith(_ => NativeDispatcher.Main.Enqueue(() =>
+-				{
+-					fontFamilyListeners.Remove(fontListener);
+-					fontListener.Invalidate();
+-				}));
+-			}
++			ListenForFamily(FeatureConfiguration.Font.SymbolsFont, symbolsFontTask.loadedTask, fontListener);
+ 		}
+ 
+ 		var providerFallback = TryGetProviderFallbackFont(codepoint, fontSize, fontWeight, fontStretch, fontStyle, fontListener, out var providerPending);
+@@ -4261,6 +4314,41 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 		return null;
+ 	}
+ 
++	/// <summary>The texts waiting for a family to load. For tests.</summary>
++	internal static int FamilyListenersForTests(string family)
++		=> _fontFamilyToListeners.TryGetValue(family, out var listeners) ? listeners.Count() : 0;
++
++	/// <summary>The texts laid out again because a family they waited for loaded. For tests.</summary>
++	internal static int FamilyRelayoutsForTests { get; private set; }
++
++	// The text is laid out again once the family has loaded, but not after its download failed; a text waiting for a family
++	// is listed once.
++	private static void ListenForFamily(string family, global::System.Threading.Tasks.Task font, IFontCacheUpdateListener fontListener)
++	{
++		if (!_fontFamilyToListeners.TryGetValue(family, out var fontFamilyListeners))
++		{
++			fontFamilyListeners = new();
++			_fontFamilyToListeners[family] = fontFamilyListeners;
++		}
++
++		if (fontFamilyListeners.TryAdd(fontListener, null))
++		{
++			var weakListener = new WeakReference<IFontCacheUpdateListener>(fontListener);
++			font.ContinueWith(_ => NativeDispatcher.Main.Enqueue(() =>
++			{
++				if (weakListener.TryGetTarget(out var listener))
++				{
++					fontFamilyListeners.Remove(listener);
++					if (FontFallback.GetFamilyDownloadResult(family) is not false)
++					{
++						FamilyRelayoutsForTests++;
++						listener.Invalidate();
++					}
++				}
++			}));
++		}
++	}
++
+ 	// A lone surrogate shows up when an inline boundary splits a pair or a pair arrives one code unit at a time
+ 	// (typing, an IME commit). It reads as U+FFFD so script and font fallback see a valid code point.
+ 	private static int ReadCodepoint(string text, int index, out int length)
+diff --git a/src/Uno.UI/UI/Xaml/FontFamily.List.cs b/src/Uno.UI/UI/Xaml/FontFamily.List.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..1031f6be7b9b2f0cdd061288e3af0822e282b34a
+--- /dev/null
++++ b/src/Uno.UI/UI/Xaml/FontFamily.List.cs
+@@ -0,0 +1,122 @@
++#nullable enable
++
++using System;
++using System.Collections.Generic;
++using System.Globalization;
++using System.Text;
++using Uno.UI;
++
++namespace Microsoft.UI.Xaml.Media;
++
++public partial class FontFamily
++{
++	/// <summary>
++	/// The families of a comma-separated list, in order, each one written as a single family would be; null when the
++	/// source names one family.
++	/// </summary>
++	internal string[]? ListedFamilies { get; }
++
++	// Used before font fallback existed, so that these icon fonts draw with the symbols font everywhere.
++	private static bool IsSymbolsFontAlias(string familyName)
++		=> familyName.Contains("Segoe Fluent Icons", StringComparison.InvariantCultureIgnoreCase)
++			|| familyName.Contains("Segoe UI Symbol", StringComparison.InvariantCultureIgnoreCase)
++			|| familyName.Contains("Segoe MDL2 Assets", StringComparison.InvariantCultureIgnoreCase)
++			|| familyName.Equals("Symbols", StringComparison.InvariantCultureIgnoreCase);
++
++	/// <summary>
++	/// Splits a FontFamily value into its families as WinUI does (CCompositeFontFamily::CreateNew and ExtractSingleFamily,
++	/// CompositeFontFamily.cpp): a single ',' ends a family and ",," is a literal comma; a family is "[font uri#]name",
++	/// "%xx" in the name is a hex-encoded character, both parts are trimmed, and a family with no name is skipped.
++	/// </summary>
++	/// <returns>The families, or null when the value is a single family to use as written.</returns>
++	internal static string[]? ParseFamilyList(string source)
++	{
++		if (source.AsSpan().IndexOfAny(',', '%') < 0
++			&& (source.Length == 0 || (!char.IsWhiteSpace(source[0]) && !char.IsWhiteSpace(source[^1])))
++			&& !NeedsHashParsing(source))
++		{
++			return null;
++		}
++
++		var families = new List<string>();
++		var family = new StringBuilder();
++		for (var i = 0; i <= source.Length; i++)
++		{
++			if (i == source.Length || (source[i] == ',' && (i + 1 == source.Length || source[i + 1] != ',')))
++			{
++				if (ParseFamily(family.ToString()) is { } parsed)
++				{
++					families.Add(parsed);
++				}
++
++				family.Clear();
++			}
++			else
++			{
++				family.Append(source[i]);
++				if (source[i] == ',')
++				{
++					i++;
++				}
++			}
++		}
++
++		return families.ToArray();
++	}
++
++	// "#Name" (no font file) and spaces around the '#' are trimmed as WinUI does; a plain "uri#Name" is used as written.
++	private static bool NeedsHashParsing(string source)
++	{
++		var hash = source.IndexOf('#');
++		return hash == 0
++			|| (hash > 0 && (char.IsWhiteSpace(source[hash - 1]) || (hash + 1 < source.Length && char.IsWhiteSpace(source[hash + 1]))));
++	}
++
++	private static string? ParseFamily(string family)
++	{
++		var hashIndex = family.IndexOf('#');
++		var uri = hashIndex < 0 ? "" : family.Substring(0, hashIndex).Trim();
++		var name = (hashIndex < 0 ? family : family.Substring(hashIndex + 1)).Trim();
++
++		// A font file given without a family name keeps working as it does on its own; its uri is never decoded.
++		if (hashIndex < 0 && Uri.TryCreate(name, UriKind.Absolute, out _))
++		{
++			return name;
++		}
++
++		name = DecodeHexEscapes(name).Trim();
++		if (name.Length == 0)
++		{
++			return null;
++		}
++
++		var parsed = uri.Length > 0 ? uri + "#" + name : name;
++		return IsSymbolsFontAlias(parsed) ? FeatureConfiguration.Font.SymbolsFont : parsed;
++	}
++
++	private static string DecodeHexEscapes(string name)
++	{
++		if (!name.Contains('%'))
++		{
++			return name;
++		}
++
++		var decoded = new StringBuilder(name.Length);
++		for (var i = 0; i < name.Length; i++)
++		{
++			if (name[i] == '%'
++				&& i + 2 < name.Length
++				&& byte.TryParse(name.AsSpan(i + 1, 2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var value))
++			{
++				decoded.Append((char)value);
++				i += 2;
++			}
++			else
++			{
++				decoded.Append(name[i]);
++			}
++		}
++
++		return decoded.ToString();
++	}
++}
+diff --git a/src/Uno.UI/UI/Xaml/FontFamily.cs b/src/Uno.UI/UI/Xaml/FontFamily.cs
+index 7d61a15a50cf7586bc168990ea97002f4c9b41c3..820da4d71e378204852ff7471a5e7a2cb934c53d 100644
+--- a/src/Uno.UI/UI/Xaml/FontFamily.cs
++++ b/src/Uno.UI/UI/Xaml/FontFamily.cs
+@@ -14,11 +14,9 @@ namespace Microsoft.UI.Xaml.Media
+ 			Source = familyName;
+ 			Init(familyName);
+ 
+-			// A workaround before font fallback is supported. Issue: https://github.com/unoplatform/uno/issues/10148 
+-			if (familyName.Contains("Segoe Fluent Icons", StringComparison.InvariantCultureIgnoreCase) ||
+-				familyName.Contains("Segoe UI Symbol", StringComparison.InvariantCultureIgnoreCase) ||
+-				familyName.Contains("Segoe MDL2 Assets", StringComparison.InvariantCultureIgnoreCase) ||
+-				familyName.Equals("Symbols", StringComparison.InvariantCultureIgnoreCase))
++			// A list keeps its value as written, as on WinUI; its families are resolved one by one.
++			ListedFamilies = ParseFamilyList(familyName) is { Length: > 1 } families ? families : null;
++			if (ListedFamilies is null && IsSymbolsFontAlias(familyName))
+ 			{
+ 				Source = FeatureConfiguration.Font.SymbolsFont;
+ 			}
+diff --git a/src/Uno.UI/UI/Xaml/FontFamilyHelper.cs b/src/Uno.UI/UI/Xaml/FontFamilyHelper.cs
+index bcc4d3b8d8724a9066da2d3b27e845b93c115173..6c0aa033bd97f2bc8eb749e27b3dce015aaa17aa 100644
+--- a/src/Uno.UI/UI/Xaml/FontFamilyHelper.cs
++++ b/src/Uno.UI/UI/Xaml/FontFamilyHelper.cs
+@@ -20,9 +20,10 @@ internal static partial class FontFamilyHelper
+ 
+ 	/// <summary>
+ 	/// Pre-loads a font to minimize loading time and prevent potential text re-layouts. In the browser, a fallback family named
+-	/// here, such as Noto Color Emoji, is downloaded now rather than when text first needs it.
++	/// here, such as Noto Color Emoji, is downloaded now rather than when text first needs it. For a list, every listed family is
++	/// loaded, since text may draw with any of them.
+ 	/// </summary>
+-	/// <returns>True if the font asked for loaded, false if another font stands in for it.</returns>
++	/// <returns>True if the font asked for loaded (for a list, each of its families), false if another font stands in for it.</returns>
+ 	public static async Task<bool> PreloadAsync(
+ 		FontFamily family,
+ 		FontWeight weight,
+@@ -35,17 +36,28 @@ internal static partial class FontFamilyHelper
+ 			return false;
+ 		}
+ 
++		// size doesn't matter here, we're just preloading the typeface
++		// Default value of the font is of type double and boxed in object
++		var fontSize = (float)(double)TextBlock.FontSizeProperty.Metadata.DefaultValue;
++		if (family.ListedFamilies is { } families)
++		{
++			var loaded = await Task.WhenAll(families.Select(listed => PreloadListedAsync(listed, fontSize, weight, stretch, style)));
++			return loaded.All(static each => each);
++		}
++
+ 		if (await global::Uno.UI.Composition.Drawing.FontFallback.PreloadFamilyAsync(family.Source) is false)
+ 		{
+ 			return false;
+ 		}
+ 
+-		// size doesn't matter here, we're just preloading the typeface
+-		// Default value of the font is of type double and boxed in object
+-		var fontSize = (float)(double)TextBlock.FontSizeProperty.Metadata.DefaultValue;
+ 		return await FontDetailsCache.LoadRequestedFontAsync(family.Source, fontSize, weight, stretch, style);
+ 	}
+ 
++	// The fallback download first, so that the family is there when the cache looks it up.
++	private static async Task<bool> PreloadListedAsync(string family, float fontSize, FontWeight weight, FontStretch stretch, FontStyle style)
++		=> await global::Uno.UI.Composition.Drawing.FontFallback.PreloadFamilyAsync(family) is not false
++			&& await FontDetailsCache.GetListedFont(family, fontSize, weight, stretch, style) is not null;
++
+ 	/// <summary>
+ 	/// Pre-loads a font to minimize loading time and prevent potential text re-layouts.
+ 	/// </summary>

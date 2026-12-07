@@ -1,0 +1,194 @@
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_CalendarView.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_CalendarView.cs
+index 851920d88f5f4e51f6474b5d35ec1177d3c2e4df..8ec75c7782faee847057e06899e0e506c1bf23f3 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_CalendarView.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_CalendarView.cs
+@@ -5,6 +5,7 @@ using System.Linq;
+ using System.Reflection;
+ using System.Threading.Tasks;
+ using Microsoft.UI.Xaml;
++using Microsoft.UI.Xaml.Automation.Peers;
+ using Microsoft.UI.Xaml.Controls;
+ using Microsoft.UI.Xaml.Input;
+ using Microsoft.UI.Xaml.Media;
+@@ -344,6 +345,22 @@ public class Given_CalendarView
+ 			timeoutMS: 3000);
+ 	}
+ 
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25572")]
++	public async Task When_Date_Selected_Then_Value_Is_The_Long_Date()
++	{
++		var calendarView = new CalendarView() { Language = "en-US" };
++		calendarView.SetDisplayDate(new DateTimeOffset(new DateTime(2024, 1, 15)));
++		calendarView.SelectedDates.Add(new DateTimeOffset(new DateTime(2024, 1, 15)));
++		TestServices.WindowHelper.WindowContent = calendarView;
++		await TestServices.WindowHelper.WaitForLoaded(calendarView);
++
++		// The selected date from "day month.full year", as in WinRT.
++		var peer = FrameworkElementAutomationPeer.CreatePeerForElement(calendarView);
++		var value = (Microsoft.UI.Xaml.Automation.Provider.IValueProvider)peer.GetPattern(PatternInterface.Value);
++		Assert.AreEqual("January 15, 2024", value.Value);
++	}
++
+ 	[TestMethod]
+ 	public async Task When_English_Language()
+ 	{
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_DatePicker.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_DatePicker.cs
+index e6a875746f74494a8713a04f5e7f1997ce94c2b6..627da2c668ef35ed5546e1a831e7d7078b127171 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_DatePicker.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_DatePicker.cs
+@@ -4,6 +4,7 @@ using System.Globalization;
+ using System.Linq;
+ using System.Threading.Tasks;
+ using AwesomeAssertions.Execution;
++using Microsoft.UI.Xaml.Automation;
+ using Microsoft.UI.Xaml.Automation.Peers;
+ using Microsoft.UI.Xaml.Automation.Provider;
+ using Microsoft.UI.Xaml.Controls;
+@@ -120,6 +121,21 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			Assert.AreEqual(expectedMonth, monthTextBlock.Text);
+ 		}
+ 
++		[TestMethod]
++		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25572")]
++		public async Task When_Date_Selected_Then_Automation_Name_Has_The_Long_Date()
++		{
++			using var lang = SetAmbiantLanguage("en-US");
++
++			var datePicker = new DatePicker { Header = "Birthday", SelectedDate = new DateTimeOffset(new DateTime(2024, 1, 15)) };
++			TestServices.WindowHelper.WindowContent = datePicker;
++			await TestServices.WindowHelper.WaitForIdle();
++
++			// "<header> <date> date picker", the date from "day month.full year", as in WinRT.
++			var flyoutButton = (ButtonBase)VisualTreeUtils.FindVisualChildByName(datePicker, "FlyoutButton");
++			StringAssert.StartsWith(AutomationProperties.GetName(flyoutButton), "Birthday January 15, 2024");
++		}
++
+ 		[TestMethod]
+ 		[PlatformSensitive]
+ 		public async Task When_CanadaEnglish_Culture_Column_Order()
+@@ -133,10 +149,10 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 
+ 			await TestServices.WindowHelper.WaitForIdle();
+ 
+-			// en-CA uses yyyy/mm/dd
+-			CheckDateTimeTextBlockPartPosition(datePicker, "YearTextBlock", expectedColumn: 0);
+-			CheckDateTimeTextBlockPartPosition(datePicker, "MonthTextBlock", expectedColumn: 2);
+-			CheckDateTimeTextBlockPartPosition(datePicker, "DayTextBlock", expectedColumn: 4);
++			// As in WinUI, the columns follow "day month.full year", which is en-CA's long date (January 15, 2024).
++			CheckDateTimeTextBlockPartPosition(datePicker, "YearTextBlock", expectedColumn: 4);
++			CheckDateTimeTextBlockPartPosition(datePicker, "MonthTextBlock", expectedColumn: 0);
++			CheckDateTimeTextBlockPartPosition(datePicker, "DayTextBlock", expectedColumn: 2);
+ 		}
+ 
+ 		[TestMethod]
+@@ -158,10 +174,10 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 
+ 			await TestServices.WindowHelper.WaitForIdle();
+ 
+-			// fr-CA uses yyyy/mm/dd
+-			CheckDateTimeTextBlockPartPosition(datePicker, "YearTextBlock", expectedColumn: 0);
++			// As in WinUI, the columns follow "day month.full year", which is fr-CA's long date (15 janvier 2024).
++			CheckDateTimeTextBlockPartPosition(datePicker, "YearTextBlock", expectedColumn: 4);
+ 			CheckDateTimeTextBlockPartPosition(datePicker, "MonthTextBlock", expectedColumn: 2);
+-			CheckDateTimeTextBlockPartPosition(datePicker, "DayTextBlock", expectedColumn: 4);
++			CheckDateTimeTextBlockPartPosition(datePicker, "DayTextBlock", expectedColumn: 0);
+ 		}
+ 
+ 		[TestMethod]
+diff --git a/src/Uno.UI.RuntimeTests/Windows/Globalization/Given_DateTimeFormatter.cs b/src/Uno.UI.RuntimeTests/Windows/Globalization/Given_DateTimeFormatter.cs
+index c61a4688f40afefc642790a202559d4e31895871..0c66b3219f336a9a32cad543f9e183c4a34a76a8 100644
+--- a/src/Uno.UI.RuntimeTests/Windows/Globalization/Given_DateTimeFormatter.cs
++++ b/src/Uno.UI.RuntimeTests/Windows/Globalization/Given_DateTimeFormatter.cs
+@@ -59,6 +59,8 @@ public class Given_DateTimeFormatter
+ 	[DataRow("dayofweek month day", "en-US", 13, "Monday, January 15")]
+ 	[DataRow("dayofweek month day", "de-DE", 13, "Montag, 15. Januar")]
+ 	[DataRow("year", "en-US", 13, "2024")]
++	[DataRow("day month year", "en-US", 13, "January 15, 2024")]
++	[DataRow("day month.full year", "de-DE", 13, "15. Januar 2024")]
+ 	public void When_Template_Names_Some_Parts_Then_Format_Has_Only_Those(string template, string language, int hour, string expected)
+ 	{
+ 		var formatter = new DateTimeFormatter(template, new[] { language });
+diff --git a/src/Uno.UI.UnitTests/Windows_Globalization/Given_CalendarFormatter.cs b/src/Uno.UI.UnitTests/Windows_Globalization/Given_CalendarFormatter.cs
+index 97d7c374676f9e188401381c30db9ce25ad97b53..7a9a650165ecbfbfe2dd29e06dfdabc948b8ec34 100644
+--- a/src/Uno.UI.UnitTests/Windows_Globalization/Given_CalendarFormatter.cs
++++ b/src/Uno.UI.UnitTests/Windows_Globalization/Given_CalendarFormatter.cs
+@@ -9,13 +9,18 @@ namespace Uno.UI.Tests.Windows_Globalization
+ 	[UITestClass]
+ 	public class Given_CalendarFormatter
+ 	{
++		// As in WinRT, the long date without the day of week. A packaged WinRT probe on Windows 11 gives these
++		// patterns for every language but en-GB, whose row comes from .NET's data.
+ 		[TestMethod]
+-		[DataRow("day month year", "en-US", "{month.integer}/{day.integer}/{year.full}")]
+-		[DataRow("day month year", "en-CA", "{year.full}-{month.integer(2)}-{day.integer(2)}")]
+-		[DataRow("day month year", "en-GB", "{day.integer(2)}/{month.integer(2)}/{year.full}")]
+-		[DataRow("day month year", "fr-CA", "{year.full}-{month.integer(2)}-{day.integer(2)}")]
+-		[DataRow("day month year", "fr-FR", "{day.integer(2)}/{month.integer(2)}/{year.full}")]
+-		[DataRow("day month year", "hu-HU", "{year.full}. {month.integer(2)}. {day.integer(2)}.")]
++		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25572")]
++		[DataRow("day month year", "en-US", "{month.full} {day.integer}, {year.full}")]
++		[DataRow("day month year", "en-CA", "{month.full} {day.integer}, {year.full}")]
++		[DataRow("day month year", "en-GB", "{day.integer} {month.full} {year.full}")]
++		[DataRow("day month year", "fr-CA", "{day.integer} {month.full} {year.full}")]
++		[DataRow("day month year", "fr-FR", "{day.integer} {month.full} {year.full}")]
++		[DataRow("day month year", "hu-HU", "{year.full}. {month.full} {day.integer}.")]
++		[DataRow("day month year", "ja-JP", "{year.full}年{month.integer}月{day.integer}日")]
++		[DataRow("day month year", "ko-KR", "{year.full}년 {month.integer}월 {day.integer}일")]
+ 		public void When_UsingVariousLanguages(string format, string language, string expectedPattern)
+ 		{
+ 			var sut = new DateTimeFormatter(format, new[] { language });
+diff --git a/src/Uno.WinRT/Globalization/DateTimeFormatting/DateTimeFormatter.cs b/src/Uno.WinRT/Globalization/DateTimeFormatting/DateTimeFormatter.cs
+index c934964a75cdeb254cb9e3d7df4149aabdb3bacf..1a3a80e8f5815ed6039476ea93bb151042bade06 100644
+--- a/src/Uno.WinRT/Globalization/DateTimeFormatting/DateTimeFormatter.cs
++++ b/src/Uno.WinRT/Globalization/DateTimeFormatting/DateTimeFormatter.cs
+@@ -538,7 +538,9 @@ public sealed partial class DateTimeFormatter
+ 			{
+ 				(false, false, false, false) => string.Empty,
+ 				(true, true, true, true) => ConstructPattern(dateFormat.LongDatePattern),
+-				(true, true, true, false) => ConstructPattern(dateFormat.ShortDatePattern),
++
++				// The grammar calls it a short date, but WinRT gives the long date without the day of week.
++				(true, true, true, false) => RemoveFields(ConstructPattern(dateFormat.LongDatePattern), DayOfWeekFieldRegex()),
+ 				(true, true, false, false) => ConstructPattern(dateFormat.YearMonthPattern),
+ 				(false, true, true, true) => RemoveFields(ConstructPattern(dateFormat.LongDatePattern), YearOrEraFieldRegex()),
+ 				(false, true, true, false) => ConstructPattern(dateFormat.MonthDayPattern),
+@@ -875,6 +877,7 @@ public sealed partial class DateTimeFormatter
+ 
+ 	// Removes the matching fields with the text that only separated or qualified them: the separator before
+ 	// the last field and anything after it (", 2024", " 2024 г."), or the text up to the next field ("2024年").
++	// Text glued to the field before the last one stays ("15日" in "15日月曜日", "15." in "15., hétfő").
+ 	private static string RemoveFields(string pattern, Regex fields)
+ 	{
+ 		while (fields.Match(pattern) is { Success: true } field)
+@@ -884,6 +887,11 @@ public sealed partial class DateTimeFormatter
+ 			if (end < 0)
+ 			{
+ 				start = pattern.LastIndexOf('}', field.Index) + 1;
++				while (start < field.Index && !IsSeparator(pattern[start]))
++				{
++					start++;
++				}
++
+ 				end = pattern.Length;
+ 			}
+ 
+@@ -891,6 +899,8 @@ public sealed partial class DateTimeFormatter
+ 		}
+ 
+ 		return pattern;
++
++		static bool IsSeparator(char c) => char.IsWhiteSpace(c) || c is ',' or '\u060C' or '/' or '-';
+ 	}
+ 
+ 	[GeneratedRegex(@"('[^']+')")]
+@@ -908,6 +918,9 @@ public sealed partial class DateTimeFormatter
+ 	[GeneratedRegex(@"\{era[^}]*\}")]
+ 	private static partial Regex EraFieldRegex();
+ 
++	[GeneratedRegex(@"\{dayofweek[^}]*\}")]
++	private static partial Regex DayOfWeekFieldRegex();
++
+ 	[GeneratedRegex(@"\{period[^}]*\}")]
+ 	private static partial Regex PeriodFieldRegex();
+ 

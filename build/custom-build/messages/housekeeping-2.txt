@@ -1,0 +1,5 @@
+chore(popup): Drop a stale note at the flyout clamp
+
+The calendar flyout's presenter is measured with the visible area now
+(Fit calendar flyouts to visible area), so it no longer overflows an
+area smaller than the window. The note at the clamp still said it did.

@@ -1,0 +1,15 @@
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextLayoutView.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextLayoutView.skia.cs
+index 67c875ad1f..cfdc8f6a90 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextLayoutView.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextLayoutView.skia.cs
+@@ -716,8 +716,8 @@ public class Given_TextLayoutView
+ 				var inRoot = new Point(caret.X + 2, caret.Y + caret.Height / 2);
+ 				var inBox = box.TransformToVisual(null).Inverse!.TransformPoint(inRoot);
+ 
+-				var holding = new Microsoft.UI.Input.HoldingEventArgs(1, Microsoft.UI.Input.PointerDeviceType.Touch, inBox, Microsoft.UI.Input.HoldingState.Started);
+-				box.SafeRaiseEvent(UIElement.HoldingEvent, new HoldingRoutedEventArgs(box, holding, box));
++				var holding = new Microsoft.UI.Input.HoldingEventArgs(1, Microsoft.UI.Input.PointerDeviceType.Touch, inBox, inRoot, Microsoft.UI.Input.HoldingState.Started);
++				box.SafeRaiseEvent(UIElement.HoldingEvent, new HoldingRoutedEventArgs(box, holding));
+ 				await WindowHelper.WaitForIdle();
+ 				carets[pass] = (box.Document.Selection.StartPosition, box.Document.Selection.EndPosition);
+ 			}

@@ -1,0 +1,679 @@
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock.cs
+index c93cb73890d67b5ceeae5ed183ea92d8ec1b5a1b..34175d3b3801d6f9c464b10c0e89c977e8c99f98 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock.cs
+@@ -881,6 +881,348 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 				Assert.AreSame(measured, SUT.ParsedText);
+ 			}
+ 		}
++
++		private static string LinesOfText(int count) => string.Join("\n", Enumerable.Range(0, count).Select(i => $"line {i} lorem ipsum dolor sit amet"));
++
++		// The layouts measure made: TextLayoutVersion counts them.
++		[TestMethod]
++		[DataRow("InvalidateMeasure", DisplayName = "InvalidateMeasure")]
++		[DataRow("AncestorHeight", DisplayName = "An ancestor's height changes, one line")]
++		[DataRow("GridRow", DisplayName = "A sibling's row grows in a Grid, one line")]
++		[DataRow("NoWrapWidth", DisplayName = "An ancestor's width changes, one left-aligned line")]
++		[DataRow("UnrelatedProperty", DisplayName = "A property the layout doesn't read (Opacity, Tag)")]
++		public async Task When_Measured_Again_With_Unchanged_Inputs_Then_The_Layout_Is_Kept(string scenario)
++		{
++			var SUT = new TextBlock { Text = scenario == "InvalidateMeasure" ? LinesOfText(40) : "Hello", TextWrapping = scenario == "InvalidateMeasure" ? TextWrapping.Wrap : TextWrapping.NoWrap };
++			var sibling = new Border { Height = 50 };
++			var grid = new Grid { Width = 300, Height = 200, RowDefinitions = { new RowDefinition(), new RowDefinition { Height = GridLength.Auto } } };
++			Grid.SetRow(sibling, 1);
++			grid.Children.Add(SUT);
++			grid.Children.Add(sibling);
++			WindowHelper.WindowContent = grid;
++			await WindowHelper.WaitForLoaded(SUT);
++			await WindowHelper.WaitForIdle();
++			var version = SUT.TextLayoutVersion;
++			var layout = SUT.ParsedText;
++			var measuredWithSize = global::Microsoft.UI.Xaml.Controls.Primitives.LayoutInformation.GetAvailableSize(SUT);
++
++			switch (scenario)
++			{
++				case "InvalidateMeasure": SUT.InvalidateMeasure(); break;
++				case "AncestorHeight": grid.Height = 260; break;
++				case "GridRow": sibling.Height = 90; break;
++				case "NoWrapWidth": grid.Width = 340; break;
++				case "UnrelatedProperty": SUT.Opacity = 0.5; SUT.Tag = "x"; SUT.InvalidateMeasure(); break;
++			}
++			SUT.UpdateLayout();
++			await WindowHelper.WaitForIdle();
++
++			if (scenario is "AncestorHeight" or "GridRow" or "NoWrapWidth")
++			{
++				Assert.AreNotEqual(measuredWithSize, global::Microsoft.UI.Xaml.Controls.Primitives.LayoutInformation.GetAvailableSize(SUT), "The scenario measures the text at another size.");
++			}
++			Assert.AreEqual(version, SUT.TextLayoutVersion, "No new layout.");
++			Assert.AreSame(layout, SUT.ParsedText);
++		}
++
++		[TestMethod]
++		[DataRow("Text")]
++		[DataRow("RunTextInPlace")]
++		[DataRow("InheritedFontSize")]
++		[DataRow("InheritedFlowDirection")]
++		[DataRow("IsTextScaleFactorEnabled")]
++		[DataRow("FontLoaded")]
++		[DataRow("WidthBelowAPixel")]
++		[DataRow("HeightDropsALine")]
++		[DataRow("HeightRestoresALine")]
++		[DataRow("Foreground")]
++		[DataRow("RunForeground")]
++		[DataRow("MaxLines")]
++		[DataRow("TextAlignment")]
++		[DataRow("LineHeight")]
++		[DataRow("CharacterSpacing")]
++		[DataRow("TextDecorations")]
++		[DataRow("FontWeight")]
++		[DataRow("TextTrimming")]
++		[DataRow("SpellCheck")]
++		[DataRow("DefaultTabStop")]
++		[DataRow("EndingParagraphLayout")]
++		[DataRow("EndingParagraphAlignment")]
++		[DataRow("AlignmentIncludesTrailingWhitespace")]
++		[DataRow("IgnoreTrailingCharacterSpacing")]
++		[DataRow("CustomTextLayout")]
++		[DataRow("SystemTextScale")]
++		public async Task When_A_Layout_Input_Changes_Then_Measure_Lays_Out_Again(string input)
++		{
++			var run = new Run { Text = "line 0 lorem ipsum dolor sit amet" };
++			var SUT = new TextBlock { TextWrapping = TextWrapping.Wrap, UseLayoutRounding = false };
++			SUT.Inlines.Add(run);
++			SUT.Inlines.Add(new LineBreak());
++			SUT.Inlines.Add(new Run { Text = "line 1 lorem ipsum" });
++			var host = new UserControl { Content = SUT, UseLayoutRounding = false };
++			var root = new Border { Width = 300, Height = 400, Child = host, UseLayoutRounding = false };
++			WindowHelper.WindowContent = root;
++			await WindowHelper.WaitForLoaded(SUT);
++			await WindowHelper.WaitForIdle();
++
++			Assert.AreEqual(2, SUT.ParsedText.VisualLineCount);
++			var linesHeight = SUT.DesiredSize.Height;
++			if (input == "HeightRestoresALine")
++			{
++				root.Height = linesHeight / 2;
++				await WindowHelper.WaitForIdle();
++				Assert.AreEqual(1, SUT.ParsedText.VisualLineCount, "Measured at a height that drops a line.");
++			}
++			var version = SUT.TextLayoutVersion;
++			var lines = SUT.ParsedText.VisualLineCount;
++			var fontScale = Uno.UI.Xaml.Core.CoreServices.Instance.FontScale;
++			var customLayout = new CountingTextLayout();
++
++			try
++			{
++				switch (input)
++				{
++					case "Text": SUT.Text = "other"; break;
++					case "RunTextInPlace": run.Text = "changed in place"; break;
++					case "InheritedFontSize": host.FontSize = 30; break;
++					case "InheritedFlowDirection": root.FlowDirection = FlowDirection.RightToLeft; break;
++					case "IsTextScaleFactorEnabled": SUT.IsTextScaleFactorEnabled = false; break;
++					case "FontLoaded": ((UnicodeText.IFontCacheUpdateListener)SUT).Invalidate(); break;
++					case "WidthBelowAPixel": root.Width = 299.6; break;
++					case "HeightDropsALine": root.Height = linesHeight / 2; break;
++					case "HeightRestoresALine": root.Height = 400; break;
++					case "Foreground": SUT.Foreground = new SolidColorBrush(Microsoft.UI.Colors.Red); break;
++					case "RunForeground": run.Foreground = new SolidColorBrush(Microsoft.UI.Colors.Red); break;
++					case "MaxLines": SUT.MaxLines = 1; break;
++					case "TextAlignment": SUT.TextAlignment = TextAlignment.Right; break;
++					case "LineHeight": SUT.LineHeight = 40; break;
++					case "CharacterSpacing": SUT.CharacterSpacing = 100; break;
++					case "TextDecorations": SUT.TextDecorations = TextDecorations.Underline; break;
++					case "FontWeight": SUT.FontWeight = Microsoft.UI.Text.FontWeights.Bold; break;
++					case "TextTrimming": SUT.TextTrimming = TextTrimming.CharacterEllipsis; break;
++					case "SpellCheck": SUT.IsSpellCheckEnabled = true; break;
++					case "DefaultTabStop": SUT.DefaultTabStop = 100; break;
++					// The paragraph and tab settings a RichEditBox sets on its display block.
++					case "EndingParagraphLayout": SUT.EndingParagraphLayout = new ParagraphLayoutInfo { LeftIndent = 10 }; break;
++					case "EndingParagraphAlignment": SUT.EndingParagraphAlignment = TextAlignment.Right; break;
++					case "AlignmentIncludesTrailingWhitespace": SUT.AlignmentIncludesTrailingWhitespace = true; break;
++					case "IgnoreTrailingCharacterSpacing": SUT.IgnoreTrailingCharacterSpacing = true; break;
++					case "CustomTextLayout": SUT.CustomTextLayout = customLayout; break;
++					case "SystemTextScale": Uno.UI.Xaml.Core.CoreServices.Instance.UpdateFontScale(fontScale * 1.5); break;
++				}
++				SUT.UpdateLayout();
++				await WindowHelper.WaitForIdle();
++			}
++			finally
++			{
++				if (input == "SystemTextScale")
++				{
++					Uno.UI.Xaml.Core.CoreServices.Instance.UpdateFontScale(fontScale);
++				}
++			}
++
++			Assert.IsGreaterThan(version, SUT.TextLayoutVersion, "Measure laid the text out again.");
++			if (input == "CustomTextLayout")
++			{
++				Assert.IsGreaterThan(0, customLayout.Layouts, "The custom layout laid the text out.");
++			}
++			if (input == "HeightDropsALine")
++			{
++				Assert.IsLessThan(lines, SUT.ParsedText.VisualLineCount);
++			}
++			else if (input == "HeightRestoresALine")
++			{
++				Assert.IsGreaterThan(lines, SUT.ParsedText.VisualLineCount);
++			}
++		}
++
++		private sealed class CountingTextLayout : ICustomTextLayout
++		{
++			internal int Layouts { get; private set; }
++
++			public IParsedText Create(Size availableSize, Inline[] inlines, FontDetails defaultFontDetails, UnicodeText.IFontCacheUpdateListener fontListener, Brush defaultForeground, TextAlignment? textAlignment, out Size size)
++			{
++				Layouts++;
++				size = default;
++				return Microsoft.UI.Xaml.Documents.ParsedText.Empty;
++			}
++		}
++
++		// No run carries these on an empty text: only the property hook reaches the layout (the caret side, the line height).
++		[TestMethod]
++		[DataRow("FlowDirection")]
++		[DataRow("IsTextScaleFactorEnabled")]
++		public async Task When_An_Inherited_Input_Changes_On_An_Empty_Text_Then_Measure_Lays_Out_Again(string input)
++		{
++			// Sized: an empty text has no size of its own to be loaded with.
++			var SUT = new TextBlock { Width = 100, Height = 20 };
++			var root = new Border { Width = 300, Height = 100, Child = SUT };
++			WindowHelper.WindowContent = root;
++			await WindowHelper.WaitForLoaded(SUT);
++			await WindowHelper.WaitForIdle();
++			var version = SUT.TextLayoutVersion;
++
++			if (input == "FlowDirection")
++			{
++				root.FlowDirection = FlowDirection.RightToLeft;
++			}
++			else
++			{
++				SUT.IsTextScaleFactorEnabled = false;
++			}
++			SUT.UpdateLayout();
++
++			Assert.IsGreaterThan(version, SUT.TextLayoutVersion, "Measure laid the text out again.");
++		}
++
++		// Each changes only the size the text is offered: the layout is kept when that size is one it doesn't depend on,
++		// and it is the layout a new one would be.
++		[TestMethod]
++		[DataRow("Margin")]
++		[DataRow("Width")]
++		[DataRow("Height")]
++		[DataRow("MinWidth")]
++		[DataRow("MinHeight")]
++		[DataRow("MaxWidth")]
++		[DataRow("MaxHeight")]
++		[DataRow("HorizontalAlignment")]
++		[DataRow("VerticalAlignment")]
++		[DataRow("Visibility")]
++		public async Task When_A_Layout_Property_Of_The_Block_Changes_Then_The_Layout_Is_Kept(string property)
++		{
++			var SUT = new TextBlock { Text = "Hello" };
++			WindowHelper.WindowContent = new Grid { Width = 300, Height = 200, Children = { SUT } };
++			await WindowHelper.WaitForLoaded(SUT);
++			await WindowHelper.WaitForIdle();
++			var version = SUT.TextLayoutVersion;
++			var layout = SUT.ParsedText;
++
++			switch (property)
++			{
++				case "Margin": SUT.Margin = new Thickness(10, 20, 30, 40); break;
++				case "Width": SUT.Width = 250; break;
++				case "Height": SUT.Height = 50; break;
++				case "MinWidth": SUT.MinWidth = 350; break;
++				case "MinHeight": SUT.MinHeight = 150; break;
++				case "MaxWidth": SUT.MaxWidth = 250; break;
++				case "MaxHeight": SUT.MaxHeight = 30; break;
++				case "HorizontalAlignment": SUT.HorizontalAlignment = HorizontalAlignment.Center; break;
++				case "VerticalAlignment": SUT.VerticalAlignment = VerticalAlignment.Bottom; break;
++				case "Visibility":
++					SUT.Visibility = Visibility.Collapsed;
++					SUT.UpdateLayout();
++					SUT.Visibility = Visibility.Visible;
++					break;
++			}
++			SUT.UpdateLayout();
++
++			Assert.AreEqual(version, SUT.TextLayoutVersion, "No new layout.");
++			Assert.AreSame(layout, SUT.ParsedText);
++
++			// The kept layout is the one a new layout at this size gives.
++			var keptSize = SUT.DesiredSize;
++			var keptLines = SUT.ParsedText.VisualLineCount;
++			SUT.InvalidateTextLayout();
++			SUT.UpdateLayout();
++			Assert.AreEqual(version + 1, SUT.TextLayoutVersion, "A new layout.");
++			Assert.AreEqual(keptSize, SUT.DesiredSize);
++			Assert.AreEqual(keptLines, SUT.ParsedText.VisualLineCount);
++		}
++
++		[TestMethod]
++		public async Task When_A_Long_Text_Is_Collapsed_Then_Shown_Then_Nothing_Is_Laid_Out_Again()
++		{
++			var SUT = new TextBlock { Text = LinesOfText(200), TextWrapping = TextWrapping.Wrap };
++			WindowHelper.WindowContent = new Grid { Width = 300, Height = 400, Children = { SUT } };
++			await WindowHelper.WaitForLoaded(SUT);
++			await WindowHelper.WaitForIdle();
++			var version = SUT.TextLayoutVersion;
++
++			SUT.Visibility = Visibility.Collapsed;
++			SUT.UpdateLayout();
++			SUT.Visibility = Visibility.Visible;
++			SUT.UpdateLayout();
++
++			Assert.AreEqual(version, SUT.TextLayoutVersion);
++		}
++
++		[TestMethod]
++		public async Task When_Text_Has_An_Inline_Object_Then_A_Measure_Lays_It_Out_Again()
++		{
++			// An object run, as RichEditBox's inline images are.
++			var SUT = new TextBlock();
++			SUT.Inlines.Add(new Run { Text = "before " });
++			SUT.Inlines.Add(new Run { Text = "\uFFFC", InlineObject = new InlineObjectInfo(null, null, 20, 10, 8, Microsoft.UI.Text.VerticalCharacterAlignment.Baseline) });
++			WindowHelper.WindowContent = new Grid { Width = 300, Height = 200, Children = { SUT } };
++			await WindowHelper.WaitForLoaded(SUT);
++			await WindowHelper.WaitForIdle();
++			Assert.IsTrue(SUT.ParsedText is UnicodeText { HasInlineObjects: true }, "The layout has an inline object.");
++			var version = SUT.TextLayoutVersion;
++
++			// Laying the text out is what measures its inline objects.
++			SUT.InvalidateMeasure();
++			SUT.UpdateLayout();
++
++			Assert.IsGreaterThan(version, SUT.TextLayoutVersion);
++		}
++
++		[TestMethod]
++		public async Task When_TextBox_Alignment_Becomes_Explicit_Then_Its_Display_Is_Laid_Out_Again()
++		{
++			var SUT = new TextBox { Width = 300, Text = "abc" };
++			WindowHelper.WindowContent = SUT;
++			await WindowHelper.WaitForLoaded(SUT);
++			await WindowHelper.WaitForIdle();
++			var displayBlock = SUT.Core.TextBoxView.DisplayBlock;
++			var version = displayBlock.TextLayoutVersion;
++
++			// The same value as the default: only the display block's adjusted alignment (from the text, or Left) changes.
++			SUT.TextAlignment = TextAlignment.Left;
++			displayBlock.InvalidateMeasure();
++			SUT.UpdateLayout();
++
++			Assert.IsGreaterThan(version, displayBlock.TextLayoutVersion);
++		}
++
++		[TestMethod]
++		public async Task When_RichEditBox_Header_Changes_Then_Its_Display_Is_Laid_Out_Again()
++		{
++			// A paint-only refresh of the display block: a kept layout wouldn't repaint it.
++			var SUT = new RichEditBox { Width = 300, Height = 120, IsSpellCheckEnabled = false };
++			SUT.Document.SetText(Microsoft.UI.Text.TextSetOptions.None, "abc");
++			WindowHelper.WindowContent = SUT;
++			await WindowHelper.WaitForLoaded(SUT);
++			await WindowHelper.WaitForIdle();
++			var displayBlock = ((IImeSessionHost)SUT).TextBoxView!.DisplayBlock;
++			var version = displayBlock.TextLayoutVersion;
++
++			SUT.Header = "Header";
++			SUT.UpdateLayout();
++
++			Assert.IsGreaterThan(version, displayBlock.TextLayoutVersion);
++		}
++
++		[TestMethod]
++		public async Task When_Measured_Again_Then_The_Bytes_Do_Not_Grow_With_The_Text()
++		{
++			var bytes = new List<long>();
++			foreach (var count in new[] { 50, 5_000 })
++			{
++				var SUT = new TextBlock { Text = LinesOfText(count), TextWrapping = TextWrapping.Wrap };
++				// A bounded height: in an unbounded one, arrange lays a multi-line text out again at its own height.
++				WindowHelper.WindowContent = new Grid { Width = 400, Height = 600, Children = { SUT } };
++				await WindowHelper.WaitForLoaded(SUT);
++				await WindowHelper.WaitForIdle();
++
++				SUT.InvalidateMeasure();
++				var before = GC.GetAllocatedBytesForCurrentThread();
++				SUT.UpdateLayout();
++				bytes.Add(GC.GetAllocatedBytesForCurrentThread() - before);
++			}
++
++			Console.WriteLine($"A re-measure allocated {bytes[0]} B at 50 lines, {bytes[1]} B at 5,000 lines.");
++			Assert.IsLessThan(1024 * 1024, bytes[1], $"A re-measure of 5,000 lines allocated {bytes[1]} B; laying them out allocates tens of MB.");
++		}
+ #endif
+ 
+ 		[TestMethod]
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.rendering.cs b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.rendering.cs
+index ffded02a2707939e7ed9f2cbcaed9f04680ce6e8..d7b8a671de2d09a25dca7edec59cfebf5d8bfd0c 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.rendering.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.rendering.cs
+@@ -150,7 +150,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 			if (mathLayout is null)
+ 			{
+ 				_renderedTextLength = textLength;
+-				block.InvalidateMeasure();
++				block.InvalidateTextLayout();
+ 			}
+ 			else
+ 			{
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.uno.cs b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.uno.cs
+index 2be37d3bdc8e760561a5768579a9739653c97134..e18ceaaa0d0d305f285acb38946f13b8acc3a81a 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.uno.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.uno.cs
+@@ -598,7 +598,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 
+ 		internal bool IsHeightAnimationRunningForTesting => m_isAnimatingHeight;
+ 
+-		private void InvalidateView() => _textBoxView?.DisplayBlock.InvalidateMeasure();
++		private void InvalidateView() => _textBoxView?.DisplayBlock.InvalidateTextLayout();
+ 
+ 		private UIElement? FindMaterializedHeaderPresenter()
+ 		{
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.CustomLayout.cs b/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.CustomLayout.cs
+index 98a207dc2a6ca0a080cf4dcc31a3eb6d6fcbc7a2..6001d2bb3ff8a765d19b0d386bc2814ada865164 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.CustomLayout.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.CustomLayout.cs
+@@ -16,7 +16,7 @@ partial class TextBlock
+ 			if (!ReferenceEquals(_customTextLayout, value))
+ 			{
+ 				_customTextLayout = value;
+-				InvalidateMeasure();
++				InvalidateTextLayout();
+ 			}
+ 		}
+ 	}
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs b/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
+index 6c8f5492278646a64c5cf6779f6402b10dc75d8b..263aeff3aad1b86de7f42aad819427608ba40d9e 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
+@@ -1463,9 +1463,56 @@ namespace Microsoft.UI.Xaml.Controls
+ 		private void InvalidateTextBlock()
+ 		{
+ 			InvalidateTextBlockPartial();
++			InvalidateTextLayout();
++		}
++
++		// A measure keeps the layout it has unless an input of the layout changed: every such change comes through here.
++		// A bare InvalidateMeasure (an ancestor, a sibling, the app) re-measures without laying the text out again.
++		internal void InvalidateTextLayout()
++		{
++			_lastParsedTextCreationValues.availableSize = Size.Empty;
+ 			InvalidateMeasure();
+ 		}
+ 
++		// A property that affects measure is treated as an input of the layout, which covers the ones without a callback
++		// of their own, inherited ones included (FlowDirection, IsTextScaleFactorEnabled), except the element's own
++		// layout properties below.
++		internal override void OnPropertyChanged2(DependencyPropertyChangedEventArgs args)
++		{
++			base.OnPropertyChanged2(args);
++			if (args.Property.Metadata is FrameworkPropertyMetadata metadata
++				&& metadata.Options.HasAffectsMeasure()
++				&& !ChangesOnlyTheOfferedSize(args.Property))
++			{
++				_lastParsedTextCreationValues.availableSize = Size.Empty;
++			}
++		}
++
++		// The text is never laid out from these: they change the size measure offers it (the size check compares that),
++		// or whether it is measured at all (Visibility).
++		private static bool ChangesOnlyTheOfferedSize(DependencyProperty property)
++			=> property == MarginProperty
++			|| property == WidthProperty
++			|| property == HeightProperty
++			|| property == MinWidthProperty
++			|| property == MinHeightProperty
++			|| property == MaxWidthProperty
++			|| property == MaxHeightProperty
++			|| property == HorizontalAlignmentProperty
++			|| property == VerticalAlignmentProperty
++			|| property == VisibilityProperty;
++
++		// Whether the layout the block has is the one laying the text out in availableSize would give: no input changed
++		// since (an input change empties the size it was made for), and the size is the same or one the layout doesn't
++		// depend on. Measure asks for an exact match; arrange may accept a size its own rounding produces.
++		private bool IsTextLayoutValidFor(Size availableSizeWithoutPadding, bool exact)
++			=> !_lastParsedTextCreationValues.availableSize.IsEmpty
++			&& _lastParsedTextCreationValues.alignment == GetAdjustedTextAlignment()
++			&& (_lastParsedTextCreationValues.availableSize == availableSizeWithoutPadding
++				|| (exact
++					? ParsedText is UnicodeText parsed && parsed.IsLayoutExactFor(availableSizeWithoutPadding)
++					: ParsedText.IsLayoutValidFor(availableSizeWithoutPadding)));
++
+ 		partial void InvalidateTextBlockPartial();
+ 
+ 		protected override AutomationPeer OnCreateAutomationPeer() => new TextBlockAutomationPeer(this);
+@@ -1556,6 +1603,9 @@ namespace Microsoft.UI.Xaml.Controls
+ 		private Range? _selectionAtFlyoutClosingPress;
+ 
+ 		private (Size availableSize, Size outSize, TextAlignment? alignment) _lastParsedTextCreationValues = (Size.Empty, Size.Empty, TextAlignment.Left);
++
++		// The width the text was last laid out at, which an input change keeps (it empties the size above).
++		private double _lastTextLayoutWidth = double.NaN;
+ 		private IParsedText _parsedText = Microsoft.UI.Xaml.Documents.ParsedText.Empty;
+ 
+ 		// Draw replays the parsed text, so a new parse (in measure or arrange) is what calls for a repaint; an arrange
+@@ -1589,7 +1639,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 				if (!ReferenceEquals(_endingParagraphLayout, value))
+ 				{
+ 					_endingParagraphLayout = value;
+-					InvalidateMeasure();
++					InvalidateTextLayout();
+ 				}
+ 			}
+ 		}
+@@ -1603,7 +1653,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 				if (_endingParagraphAlignment != value)
+ 				{
+ 					_endingParagraphAlignment = value;
+-					InvalidateMeasure();
++					InvalidateTextLayout();
+ 				}
+ 			}
+ 		}
+@@ -1617,7 +1667,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 				if (_alignmentIncludesTrailingWhitespace != value)
+ 				{
+ 					_alignmentIncludesTrailingWhitespace = value;
+-					InvalidateMeasure();
++					InvalidateTextLayout();
+ 				}
+ 			}
+ 		}
+@@ -1631,7 +1681,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 				if (_ignoreTrailingCharacterSpacing != value)
+ 				{
+ 					_ignoreTrailingCharacterSpacing = value;
+-					InvalidateMeasure();
++					InvalidateTextLayout();
+ 				}
+ 			}
+ 		}
+@@ -1720,7 +1770,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 				{
+ 					_isSpellCheckEnabled = value;
+ 					// The corrections are computed with the layout.
+-					InvalidateMeasure();
++					InvalidateTextLayout();
+ 				}
+ 			}
+ 		}
+@@ -1735,7 +1785,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 				if (!_defaultTabStop.Equals(value))
+ 				{
+ 					_defaultTabStop = value;
+-					InvalidateMeasure();
++					InvalidateTextLayout();
+ 				}
+ 			}
+ 		}
+@@ -1761,26 +1811,39 @@ namespace Microsoft.UI.Xaml.Controls
+ 		{
+ 			var padding = Padding;
+ 			var availableSizeWithoutPadding = availableSize.Subtract(padding).AtLeastZero();
+-			if (ParsedText is MathParsedText)
++			// A measure keeps the layout when nothing it depends on changed. Not one with inline objects (laying it out is
++			// what measures them) or one from a math layout. A TextBlock's own text must also still read as it was shaped: a
++			// TextBox's display block is told of every change to its text.
++			Size desiredSize;
++			if (ParsedText is UnicodeText { HasInlineObjects: false } parsed
++				&& (OwningTextBox is not null || parsed.IsShapingCurrentFor(Inlines.TraversedTree.leafTree, FlowDirection, IgnoresInheritedCharacterSpacing()))
++				&& IsTextLayoutValidFor(availableSizeWithoutPadding, exact: true))
+ 			{
+-				ParsedText = Microsoft.UI.Xaml.Documents.ParsedText.Empty;
++				desiredSize = _lastParsedTextCreationValues.outSize;
+ 			}
+-			// Unwrapped, untrimmed text breaks into the same lines and has the same size at any width, which only places the
+-			// lines (alignment, right-to-left). An unbounded measure, as a horizontally scrolling viewer gives, lays it out at the
+-			// width it was last laid out at, the arrange's, so the arrange keeps it instead of laying the text out again.
+-			var layoutSize = availableSizeWithoutPadding;
+-			if (double.IsPositiveInfinity(layoutSize.Width)
+-				&& TextWrapping == TextWrapping.NoWrap
+-				&& TextTrimming == TextTrimming.None
+-				&& _lastParsedTextCreationValues.availableSize.Width is var lastWidth
+-				&& double.IsFinite(lastWidth))
++			else
+ 			{
+-				layoutSize.Width = lastWidth;
+-			}
++				if (ParsedText is MathParsedText)
++				{
++					ParsedText = Microsoft.UI.Xaml.Documents.ParsedText.Empty;
++				}
++				// Unwrapped, untrimmed text breaks into the same lines and has the same size at any width, which only places the
++				// lines (alignment, right-to-left). An unbounded measure, as a horizontally scrolling viewer gives, lays it out at the
++				// width it was last laid out at, the arrange's, so the arrange keeps it instead of laying the text out again.
++				var layoutSize = availableSizeWithoutPadding;
++				if (double.IsPositiveInfinity(layoutSize.Width)
++					&& TextWrapping == TextWrapping.NoWrap
++					&& TextTrimming == TextTrimming.None
++					&& _lastTextLayoutWidth is var lastWidth
++					&& double.IsFinite(lastWidth))
++				{
++					layoutSize.Width = lastWidth;
++				}
+ 
+-			ParsedText = ParseText(layoutSize, out var desiredSize);
+-			_textLayoutWidth = availableSizeWithoutPadding.Width;
+-			_textLayoutVersion++;
++				ParsedText = ParseText(layoutSize, out desiredSize);
++				_textLayoutWidth = availableSizeWithoutPadding.Width;
++				_textLayoutVersion++;
++			}
+ 
+ 			desiredSize = desiredSize.Add(padding);
+ 
+@@ -1860,6 +1923,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 			}
+ 
+ 			_lastParsedTextCreationValues = (availableSizeWithoutPadding, size, adjustedTextAlignment);
++			_lastTextLayoutWidth = availableSizeWithoutPadding.Width;
+ 			return ret;
+ 		}
+ 
+@@ -1936,19 +2000,14 @@ namespace Microsoft.UI.Xaml.Controls
+ 			var padding = Padding;
+ 			var availableSizeWithoutPadding = finalSize.Subtract(padding);
+ 
+-			// There's no reason to re-parse the text if the available size hasn't changed since the last measure/arrange.
+-			// Note that MeasureOverride doesn't have these checks. If something in the text block has changed that would
+-			// require a re-parse, the ParseText call during the measure pass will catch it. There are no changes that
+-			// would require a re-parse that would invalidate arrange but not measure, except TextAlignment, which we explicitly check.
+-			// A size change only counts in a dimension the layout used: a single left-aligned line is arranged at any height.
++			// The same check as measure's: arrange lays the text out again only for a size the layout depends on, or an
++			// input that changed since (TextAlignment is the one an arrange alone can see change).
+ 			var arrangedSize = _lastParsedTextCreationValues.outSize;
+-			var sizeChanged = _lastParsedTextCreationValues.availableSize != availableSizeWithoutPadding
+-				&& !ParsedText.IsLayoutValidFor(availableSizeWithoutPadding);
+-			if (_lastParsedTextCreationValues.alignment != GetAdjustedTextAlignment())
++			if (_lastParsedTextCreationValues.availableSize.IsEmpty || _lastParsedTextCreationValues.alignment != GetAdjustedTextAlignment())
+ 			{
+ 				ParsedText = ParseText(availableSizeWithoutPadding, out arrangedSize);
+ 			}
+-			else if (sizeChanged)
++			else if (!IsTextLayoutValidFor(availableSizeWithoutPadding, exact: false))
+ 			{
+ 				if (CustomTextLayout is null
+ 					&& ParsedText is UnicodeText measured
+@@ -2310,7 +2369,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 			}
+ 		}
+ 
+-		void UnicodeText.IFontCacheUpdateListener.Invalidate() => InvalidateMeasure();
++		void UnicodeText.IFontCacheUpdateListener.Invalidate() => InvalidateTextLayout();
+ 
+ 		void IBlock.Invalidate(bool updateText) => InvalidateInlineAndRequireRepaint();
+ 		string IBlock.GetText() => Text;
+diff --git a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.ShapedText.cs b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.ShapedText.cs
+index 46c718b127a64c668e35f40dcff9a36ffb0b9eb7..73bbb9c1ccf345df255cea168721d6764e0a619c 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.ShapedText.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.ShapedText.cs
+@@ -184,7 +184,7 @@ internal readonly partial struct UnicodeText
+ 			return _lineOpportunityBreaks;
+ 		}
+ 
+-		private bool Matches(Inline[] inlines, FlowDirection flowDirection, bool ignoreCharacterSpacing, bool paragraphDirectionFromRuns, FlowDirection? paragraphDirection)
++		internal bool Matches(Inline[] inlines, FlowDirection flowDirection, bool ignoreCharacterSpacing, bool paragraphDirectionFromRuns, FlowDirection? paragraphDirection)
+ 		{
+ 			if (_inlineStates is null
+ 				|| _flowDirection != flowDirection
+diff --git a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
+index d2ffb73d8b89c1eed9afeb8e01c5875b554dac94..2d3f05a470871981f80968abad00b0e91c505b29 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
+@@ -1325,7 +1325,14 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 	/// Whether laying the same text out in <paramref name="availableSize"/> would give this exact result, because the
+ 	/// dimensions that differ from the size this was parsed with are not ones the layout depends on.
+ 	/// </summary>
+-	internal bool IsLayoutValidFor(Size availableSize)
++	internal bool IsLayoutValidFor(Size availableSize) => IsLayoutExactFor(availableSize);
++
++	/// <summary>
++	/// Whether a new layout in <paramref name="availableSize"/> would be exactly this one: the dimensions that differ are
++	/// not ones the layout used. Measure relies on it; <see cref="IsLayoutValidFor"/> is arrange's, which may allow for
++	/// the rounding of arrange sizes.
++	/// </summary>
++	internal bool IsLayoutExactFor(Size availableSize)
+ 		=> (!_layoutUsesAvailableWidth || availableSize.Width == _availableSize.Width)
+ 		&& (!_layoutUsesAvailableHeight || availableSize.Height == _availableSize.Height);
+ 
+@@ -1453,6 +1460,14 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 		}
+ 	}
+ 
++	internal bool HasInlineObjects => _inlineObjects is not null;
++
++	// Whether this layout kept its shaping and the inlines still read as they did for it, by the shaping's own comparison: it
++	// sees what changes without invalidating the block (a Run's rich formatting, the UI culture, the symbols font).
++	// A TextBlock's layout: its paragraphs take their direction from the text.
++	internal bool IsShapingCurrentFor(Inline[] inlines, FlowDirection flowDirection, bool ignoreCharacterSpacing)
++		=> _shapedText is { } shaped && shaped.Matches(inlines, flowDirection, ignoreCharacterSpacing, paragraphDirectionFromRuns: false, paragraphDirection: null);
++
+ 	// Printable ASCII (plus tab) has no mandatory line breaks and needs no ICU break analysis for NoWrap text.
+ 	private static bool IsAsciiWithoutLineBreaks(string text)
+ 	{
+diff --git a/src/Uno.UI/UI/Xaml/Internal/CoreServices.cs b/src/Uno.UI/UI/Xaml/Internal/CoreServices.cs
+index 1f5c0d0ff02804170d871fea917ad48fe23976d6..72f933fffadd6ae9a6eede33788a9b91d3e12f71 100644
+--- a/src/Uno.UI/UI/Xaml/Internal/CoreServices.cs
++++ b/src/Uno.UI/UI/Xaml/Internal/CoreServices.cs
+@@ -322,7 +322,11 @@ namespace Uno.UI.Xaml.Core
+ 
+ 		private static void InvalidateTextScaleRecursive(UIElement element)
+ 		{
+-			if (element is TextBlock or RichTextBlock)
++			if (element is TextBlock textBlockToScale)
++			{
++				textBlockToScale.InvalidateTextLayout();
++			}
++			else if (element is RichTextBlock)
+ 			{
+ 				element.InvalidateMeasure();
+ 			}

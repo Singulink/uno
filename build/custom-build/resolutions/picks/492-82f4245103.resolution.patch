@@ -1,0 +1,33 @@
+diff --git a/src/Uno.UI/UI/Xaml/Documents/RichTextServices/Skia/ISkiaParagraphSource.cs b/src/Uno.UI/UI/Xaml/Documents/RichTextServices/Skia/ISkiaParagraphSource.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..357ec1117fb42bd88d2869808a945bb3cfaa616c
+--- /dev/null
++++ b/src/Uno.UI/UI/Xaml/Documents/RichTextServices/Skia/ISkiaParagraphSource.cs
+@@ -0,0 +1,27 @@
++﻿// Copyright (c) Microsoft Corporation. All rights reserved.
++// Licensed under the MIT License. See LICENSE in the project root for license information.
++
++#nullable enable
++
++namespace Microsoft.UI.Xaml.Documents.RichTextServices;
++
++/// <summary>
++/// Uno-specific bridge between a <see cref="TextSource"/> and the Skia
++/// <see cref="ParsedText"/> engine. WinUI feeds the line formatter character
++/// runs one at a time; Uno's ParsedText lays out a whole paragraph in a single
++/// pass from its leaf inlines, so the Uno text source exposes that input here.
++/// </summary>
++internal interface ISkiaParagraphSource
++{
++	// The pre-order leaf inlines of the paragraph, as consumed by ParsedText.
++	Inline[] GetLeafInlines();
++
++	// The default line height (the default font's size), used when the paragraph
++	// is empty.
++	float DefaultLineHeight { get; }
++
++	// Creates and formats the ObjectRun of an InlineUIContainer, measuring its child against the embedded element host.
++	// Like WinUI's GetTextRun it is only called for objects the layout reaches, so a continuation never formats (and
++	// re-hosts) the objects of a previous link.
++	(ObjectRun Run, ObjectRunMetrics Metrics)? FormatInlineObject(InlineUIContainer container, float paragraphWidth);
++}

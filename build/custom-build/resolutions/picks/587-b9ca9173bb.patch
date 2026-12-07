@@ -1,0 +1,13 @@
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextLineMetrics.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextLineMetrics.cs
+index 815ed482c2..2b362bbd32 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextLineMetrics.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextLineMetrics.cs
+@@ -500,7 +500,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 				var loupe = new TextBoxTouchLoupe();
+ 				try
+ 				{
+-					loupe.Show(textBox.XamlRoot!, block, block.ParsedText.GetRectForIndex(0), block.TransformToVisual(null));
++					loupe.Show(textBox.XamlRoot!, block, block.ParsedText.GetRectForIndex(0), block.TransformToVisual(null), block.ParsedText.GetRectForIndex(0).Left);
+ 					await WindowHelper.WaitForIdle();
+ 
+ 					Assert.AreEqual(block.BaselineOffset, loupe.TextForTesting.BaselineOffset, Tolerance, "Baseline of the magnified copy");

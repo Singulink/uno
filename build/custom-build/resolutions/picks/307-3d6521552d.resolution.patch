@@ -1,0 +1,133 @@
+diff --git a/src/Uno.UI.Composition.Skia/Composition/Uno/Drawing/SkiaFontFace.cs b/src/Uno.UI.Composition.Skia/Composition/Uno/Drawing/SkiaFontFace.cs
+index 2db9105d890182b5052c16b8352b1429ae66ad4c..fb8e58f4649ed0c1c177383f86e8c5f6dd489209 100644
+--- a/src/Uno.UI.Composition.Skia/Composition/Uno/Drawing/SkiaFontFace.cs
++++ b/src/Uno.UI.Composition.Skia/Composition/Uno/Drawing/SkiaFontFace.cs
+@@ -158,10 +158,21 @@ internal sealed class SkiaFontFace
+ 		return new HbBlob(handle.AddrOfPinnedObject(), bytes.Length, HarfBuzzSharp.MemoryMode.ReadOnly, handle.Free);
+ 	}
+ 
++	// Whether the face has the sfnt tables HarfBuzz shapes with. A Type 1 or bitmap font opened through FreeType has none,
++	// and GetTableTags throws for it.
++	internal static bool HasFontTables(SKTypeface typeface)
++		=> typeface.TryGetTableTags(out var tags) && tags is { Length: > 0 };
++
+ 	private static bool HasColorTables(SKTypeface typeface, out bool colrOnly)
+ 	{
++		colrOnly = false;
++		if (!typeface.TryGetTableTags(out var tags) || tags is null)
++		{
++			return false;
++		}
++
+ 		bool colr = false, other = false;
+-		foreach (var tag in typeface.GetTableTags())
++		foreach (var tag in tags)
+ 		{
+ 			colr |= tag == _colrTag;
+ 			other |= tag == _cbdtTag || tag == _sbixTag || tag == _svgTag;
+diff --git a/src/Uno.UI.Composition.Skia/Composition/Uno/Drawing/SkiaFontProvider.cs b/src/Uno.UI.Composition.Skia/Composition/Uno/Drawing/SkiaFontProvider.cs
+index c40031406a9b958c5a5763cc78a65afbe990fcb5..85fe77a9ea5c013aea879351dcb23ff53b64195b 100644
+--- a/src/Uno.UI.Composition.Skia/Composition/Uno/Drawing/SkiaFontProvider.cs
++++ b/src/Uno.UI.Composition.Skia/Composition/Uno/Drawing/SkiaFontProvider.cs
+@@ -6,6 +6,7 @@ using System.Collections.Generic;
+ using System.IO;
+ using System.Threading.Tasks;
+ using SkiaSharp;
++using Uno.Foundation.Logging;
+ using Windows.UI.Text;
+ 
+ namespace Uno.UI.Composition.Drawing;
+@@ -41,6 +42,9 @@ internal sealed class SkiaFontProvider : IFontProvider
+ 	// shaping (e.g. Arabic joining).
+ 	private readonly Dictionary<(string Family, int Weight, FontStretch Stretch, FontStyle Style, float Size), IFont> _matchedFamilyCache = new();
+ 	private readonly object _matchCharacterGate = new();
++	// Codepoints whose installed match is a face without sfnt tables: later lookups go straight to the shared fallback.
++	private readonly HashSet<int> _tableLessMatches = new();
++	private readonly HashSet<string> _loggedTableLessFamilies = new();
+ 	// Typefaces don't depend on the size, so a new FontSize only costs an SKFont. A miss is cached too: the
+ 	// "still loading" path probes a family that isn't installed once per size.
+ 	private readonly Dictionary<(string Family, int Weight, FontStretch Stretch, FontStyle Style), SkiaFontFace?> _familyFaces = new();
+@@ -113,7 +117,9 @@ internal sealed class SkiaFontProvider : IFontProvider
+ 			? SKTypeface.FromData(skData, 0)
+ 			: SelectFaceByFamily(skData, familyNameHint);
+ 
+-		return typeface is null ? null : new SkiaFontFace(ApplyVariableFontAxes(typeface, weight, stretch, style));
++		return typeface is null || !SkiaFontFace.HasFontTables(typeface)
++			? null
++			: new SkiaFontFace(ApplyVariableFontAxes(typeface, weight, stretch, style));
+ 	}
+ 
+ 	public IFont? MatchFamily(string familyName, FontWeight weight, FontStretch stretch, FontStyle style, float fontSize)
+@@ -136,7 +142,10 @@ internal sealed class SkiaFontProvider : IFontProvider
+ 				var typeface = FamilyExists(familyName)
+ 					? SKTypeface.FromFamilyName(familyName, weight.ToSkiaWeight(), stretch.ToSkiaWidth(), style.ToSkiaSlant())
+ 					: null;
+-				face = typeface is null || typeface.IsEmpty ? null : new SkiaFontFace(ApplyVariableFontAxes(typeface, weight, stretch, style));
++				// A face without sfnt tables (a Type 1 file of the family, as fontconfig may pick) can't be shaped either.
++				face = typeface is null || typeface.IsEmpty || !SkiaFontFace.HasFontTables(typeface)
++					? null
++					: new SkiaFontFace(ApplyVariableFontAxes(typeface, weight, stretch, style));
+ 				_familyFaces[key] = face;
+ 			}
+ 
+@@ -178,7 +187,29 @@ internal sealed class SkiaFontProvider : IFontProvider
+ 			}
+ 		}
+ 
+-		var typeface = SKFontManager.Default.MatchCharacter(codepoint);
++		bool tableLess;
++		lock (_matchCharacterGate)
++		{
++			tableLess = _tableLessMatches.Contains(codepoint);
++		}
++
++		var typeface = tableLess ? null : SKFontManager.Default.MatchCharacter(codepoint);
++		if (typeface is not null && !SkiaFontFace.HasFontTables(typeface))
++		{
++			// A face without sfnt tables (a Type 1 or bitmap font, which fontconfig matches on Linux) can't be shaped:
++			// HarfBuzz reads every table from it. Look further, as for a character no installed font covers.
++			lock (_matchCharacterGate)
++			{
++				_tableLessMatches.Add(codepoint);
++				if (_loggedTableLessFamilies.Add(typeface.FamilyName) && this.Log().IsEnabled(LogLevel.Debug))
++				{
++					this.Log().Debug($"Font fallback skips '{typeface.FamilyName}' (first for U+{codepoint:X4}): it has no sfnt tables to shape with.");
++				}
++			}
++
++			typeface = null;
++		}
++
+ 		if (typeface is null)
+ 		{
+ 			// Not among the installed fonts — hand off to the shared platform fallback (browser Noto / Android system).
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Documents/Given_UnicodeText.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Documents/Given_UnicodeText.skia.cs
+index 3d2ddb1c8bd359c6033c981072c891aa67007fd6..f29d6d10e209b1f040718d7a3e2770e9a88235b1 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Documents/Given_UnicodeText.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Documents/Given_UnicodeText.skia.cs
+@@ -235,5 +235,25 @@ public class Given_UnicodeText
+ 
+ 		Assert.AreEqual(Escape(Emoji), Escape(textBox.Text));
+ 	}
++
++	[TestMethod]
++	[DataRow(0xF6D9)] // Adobe Symbol's private-use characters, which fontconfig matches to URW's Type 1 symbol font
++	[DataRow(0xF8E8)]
++	public async Task When_Fallback_Font_Has_No_Tables_The_Character_Still_Draws(int codepoint)
++	{
++		// A font without sfnt tables (Type 1, bitmap) can't be shaped: fallback skips it, and the character takes another
++		// font's glyph or the missing-glyph box, which both take width. It must neither throw nor vanish (no width).
++		var ab = new TextBlock { Text = "ab", FontSize = 24, HorizontalAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Left };
++		var between = new TextBlock { Text = $"a{char.ConvertFromUtf32(codepoint)}b", FontSize = 24, HorizontalAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Left };
++		var panel = new StackPanel();
++		panel.Children.Add(ab);
++		panel.Children.Add(between);
++		await UITestHelper.Load(panel, x => x.IsLoaded);
++		await Task.Delay(500);
++		between.InvalidateMeasure();
++		await TestServices.WindowHelper.WaitForIdle();
++
++		Assert.IsTrue(between.ActualWidth > ab.ActualWidth + 1, $"U+{codepoint:X4} should take a glyph's width ({between.ActualWidth} against {ab.ActualWidth})");
++	}
+ }
+ #endif

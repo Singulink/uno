@@ -1,0 +1,628 @@
+diff --git a/src/Uno.UI.Runtime.WebAssembly.Browser/UI/Xaml/Controls/TextBox/BrowserInvisibleTextBoxViewExtension.cs b/src/Uno.UI.Runtime.WebAssembly.Browser/UI/Xaml/Controls/TextBox/BrowserInvisibleTextBoxViewExtension.cs
+index 5a990c5ca14ab760db31dc4cef79ae0189a83a4d..b7e0301b6d21bb8f064f70f32f718a1367ac11d3 100644
+--- a/src/Uno.UI.Runtime.WebAssembly.Browser/UI/Xaml/Controls/TextBox/BrowserInvisibleTextBoxViewExtension.cs
++++ b/src/Uno.UI.Runtime.WebAssembly.Browser/UI/Xaml/Controls/TextBox/BrowserInvisibleTextBoxViewExtension.cs
+@@ -15,6 +15,13 @@ namespace Uno.UI.Runtime;
+ 
+ internal partial class BrowserInvisibleTextBoxViewExtension : IOverlayTextBoxViewExtension
+ {
++	// The text the shared input holds, as the TextBox holds it (\r line breaks), and the version the browser gave that value:
++	// a keystroke is written and read as an edit of it (see SetText and OnInputTextEdited). Null when unknown.
++	private static string? _elementText;
++	private static int _elementVersion = -1;
++	// The text of an edit the browser applied, while the TextBox applies it: the input holds it already.
++	private static string? _textFromNative;
++
+ 	private readonly TextBoxView _view;
+ 	private bool _isNativeInputActive;
+ 	private bool _isNativeInputReadOnly;
+@@ -87,9 +94,75 @@ internal partial class BrowserInvisibleTextBoxViewExtension : IOverlayTextBoxVie
+ 		}
+ 	}
+ 
++	private static void SetElementText(string? text, int version)
++	{
++		_elementText = text;
++		_elementVersion = text is null ? -1 : version;
++	}
++
++	// A keystroke the browser applied outside a composition, as an edit of the text the input held at the given version.
++	// Returns false when the whole text is needed instead: the TextBox doesn't know that version, or no TextBox has focus.
++	[JSExport]
++	private static bool OnInputTextEdited(int fromVersion, int toVersion, int length, int start, int removedLength, string inserted, int selectionStart, int selectionLength)
++	{
++		if (_elementText is not { } elementText
++			|| _elementVersion != fromVersion
++			|| elementText.Length != length
++			|| start < 0 || removedLength < 0 || start + removedLength > length
++			|| WasmImeTextBoxExtension.Instance.IsComposing
++			|| FocusManager.GetFocusedElement(WebAssemblyWindowWrapper.Instance.XamlRoot!) is not ITextBoxHost { Core: { } core })
++		{
++			SetElementText(null, -1);
++			return false;
++		}
++
++		// The same text the whole value would give: the input's \n line breaks are the TextBox's \r.
++		var text = string.Concat(elementText.AsSpan(0, start), inserted.Replace('\n', '\r'), elementText.AsSpan(start + removedLength));
++		SetElementText(text, toVersion);
++		RunSyncingFromNative(() =>
++		{
++			_textFromNative = text;
++			try
++			{
++				core.ApplyNativeInput(text, selectionStart, selectionLength);
++			}
++			finally
++			{
++				_textFromNative = null;
++			}
++		});
++		return true;
++	}
++
++	// An undo or redo of the input's own (the macOS Edit menu, a keyboard's undo key): the TextBox owns the undo history,
++	// as on WinUI, and the input's would replay keystrokes written to it. Returns false when no TextBox has focus.
++	[JSExport]
++	private static bool OnNativeHistoryCommand(bool redo)
++	{
++		if (FocusManager.GetFocusedElement(WebAssemblyWindowWrapper.Instance.XamlRoot!) is not ITextBoxHost { Core: { } core })
++		{
++			return false;
++		}
++
++		RunFromNative(() =>
++		{
++			if (redo)
++			{
++				core.Redo();
++			}
++			else
++			{
++				core.Undo();
++			}
++		});
++		return true;
++	}
++
+ 	[JSExport]
+ 	private static void OnInputTextChanged(string text, int selectionStart, int selectionLength) => RunSyncingFromNative(() =>
+ 	{
++		// The TextBox writes back what the input holds next (see SetText).
++		SetElementText(null, -1);
+ 		var xamlRoot = WebAssemblyWindowWrapper.Instance.XamlRoot;
+ 		var ime = WasmImeTextBoxExtension.Instance;
+ 		// We are expecting this to be called only when the TextBox is focused, as it's the result of an interaction with the native HTML input.
+@@ -311,6 +384,8 @@ internal partial class BrowserInvisibleTextBoxViewExtension : IOverlayTextBoxVie
+ 	public void StartEntry(bool suppressSoftwareKeyboard = false)
+ 	{
+ 		_suppressSoftwareKeyboard = suppressSoftwareKeyboard;
++		// The input takes this TextBox's text, which its next keystroke writes whole.
++		SetElementText(null, -1);
+ 		_isNativeInputReadOnly = GetIsReadOnly();
+ 		var host = _view.Host;
+ 		_isNativeInputActive = NativeMethods.Focus(
+@@ -346,16 +421,29 @@ internal partial class BrowserInvisibleTextBoxViewExtension : IOverlayTextBoxVie
+ 				// taken over the shared input (focus moving between TextBoxes).
+ 				NativeMethods.Blur(_view.Host?.Owner.Visual.Handle ?? 0);
+ 			}
++			SetElementText(null, -1);
+ 			_isNativeInputActive = false;
+ 			_suppressSoftwareKeyboard = false;
+ 		}
+ 	}
+ 
+-	internal static void DetachNativeInputPreservingFocus() => NativeMethods.Detach();
++	internal static void DetachNativeInputPreservingFocus()
++	{
++		SetElementText(null, -1);
++		NativeMethods.Detach();
++	}
+ 
+-	internal static void InvalidateComposition() => NativeMethods.InvalidateComposition();
++	internal static void InvalidateComposition()
++	{
++		SetElementText(null, -1);
++		NativeMethods.InvalidateComposition();
++	}
+ 
+-	internal static void RestartComposition() => NativeMethods.RestartComposition();
++	internal static void RestartComposition()
++	{
++		SetElementText(null, -1);
++		NativeMethods.RestartComposition();
++	}
+ 
+ 	/// <summary>
+ 	/// A TextBox took focus or, having it already, was tapped: on iOS the native input is focused again, which
+@@ -447,7 +535,92 @@ internal partial class BrowserInvisibleTextBoxViewExtension : IOverlayTextBoxVie
+ 			// when this TextBox is the one in focus
+ 			return;
+ 		}
+-		NativeMethods.SetText(text);
++
++		// The TextBox took the browser's edit as is, and nothing was written to the input in between (a handler setting Text
++		// to something else and back would have).
++		if (_textFromNative is { } fromNative
++			&& ReferenceEquals(_elementText, fromNative)
++			&& string.Equals(text, fromNative, StringComparison.Ordinal))
++		{
++			return;
++		}
++
++		// A keystroke the multi-line TextBox applied (desktop keyboards) is written as an edit, a Text set by its handlers
++		// included: the browser lays out its textarea again for a whole value, an input costs the same either way. Outside a
++		// keystroke (focus, an app's Text, paste, undo, a composition, an edit of the browser's that the TextBox changed) the
++		// whole text is written, which also resets what the browser and the soft keyboard know of it.
++		if (_view.Core is { IsApplyingKeystroke: true, AcceptsReturn: true, IsPassword: false } && TryWriteEdit(text))
++		{
++			return;
++		}
++
++		var version = NativeMethods.SetText(text);
++		SetElementText(version >= 0 ? text : null, version);
++	}
++
++	// Edits longer than this (a TextChanging handler replacing the text, say) are written whole.
++	private const int MaxEditLength = 256;
++
++	private static bool TryWriteEdit(string text)
++	{
++		if (_elementText is not { } elementText)
++		{
++			return false;
++		}
++
++		var (start, removedLength, insertedLength) = FindEdit(elementText, text);
++		if (removedLength == 0 && insertedLength == 0)
++		{
++			// Nothing to edit: the whole write compares with the input itself.
++			return false;
++		}
++
++		if (removedLength > MaxEditLength || insertedLength > MaxEditLength)
++		{
++			return false;
++		}
++
++		var version = NativeMethods.ApplyEdit(_elementVersion, elementText.Length, start, removedLength, text.Substring(start, insertedLength));
++		SetElementText(version >= 0 ? text : null, version);
++		return version >= 0;
++	}
++
++	// The edit that turns before into after: the range of before it replaces and the length of what it puts there. A
++	// surrogate pair stays whole on both sides: a lone surrogate doesn't survive the trip between .NET and JavaScript.
++	internal static (int Start, int RemovedLength, int InsertedLength) FindEdit(string before, string after)
++	{
++		var start = before.AsSpan().CommonPrefixLength(after);
++		if (start > 0 && char.IsHighSurrogate(before[start - 1]))
++		{
++			start--;
++		}
++
++		var suffix = CommonSuffixLength(before.AsSpan(start), after.AsSpan(start));
++		if (suffix > 0 && char.IsLowSurrogate(before[^suffix]))
++		{
++			suffix--;
++		}
++
++		return (start, before.Length - start - suffix, after.Length - start - suffix);
++	}
++
++	private static int CommonSuffixLength(ReadOnlySpan<char> a, ReadOnlySpan<char> b)
++	{
++		const int Chunk = 64;
++		var max = Math.Min(a.Length, b.Length);
++		var length = 0;
++		// Whole chunks first, which compare vectorized.
++		while (max - length >= Chunk && a.Slice(a.Length - length - Chunk, Chunk).SequenceEqual(b.Slice(b.Length - length - Chunk, Chunk)))
++		{
++			length += Chunk;
++		}
++
++		while (length < max && a[a.Length - 1 - length] == b[b.Length - 1 - length])
++		{
++			length++;
++		}
++
++		return length;
+ 	}
+ 
+ 	public void ReplaceText(int start, int length, string replacement)
+@@ -556,7 +729,10 @@ internal partial class BrowserInvisibleTextBoxViewExtension : IOverlayTextBoxVie
+ 		public static partial void Initialize();
+ 
+ 		[JSImport("globalThis.Uno.UI.Runtime.BrowserInvisibleTextBoxViewExtension.setText")]
+-		public static partial void SetText(string text);
++		public static partial int SetText(string text);
++
++		[JSImport("globalThis.Uno.UI.Runtime.BrowserInvisibleTextBoxViewExtension.applyEdit")]
++		public static partial int ApplyEdit(int version, int length, int start, int removedLength, string inserted);
+ 
+ 		[JSImport("globalThis.Uno.UI.Runtime.BrowserInvisibleTextBoxViewExtension.replaceText")]
+ 		public static partial void ReplaceText(int start, int length, string replacement);
+diff --git a/src/Uno.UI.Runtime.WebAssembly.Browser/ts/Runtime/BrowserInvisibleTextBoxViewExtension.ts b/src/Uno.UI.Runtime.WebAssembly.Browser/ts/Runtime/BrowserInvisibleTextBoxViewExtension.ts
+index aab4b1eac7a54be56bf0639e568e5bdea94b8a8a..d3860ef8f8b71cd08ad5a2ee1258f3bb96c1b1cd 100644
+--- a/src/Uno.UI.Runtime.WebAssembly.Browser/ts/Runtime/BrowserInvisibleTextBoxViewExtension.ts
++++ b/src/Uno.UI.Runtime.WebAssembly.Browser/ts/Runtime/BrowserInvisibleTextBoxViewExtension.ts
+@@ -59,19 +59,20 @@
+ 		// the semantic input. A notification queued for the UI thread carries the count it was taken at, so the TextBox
+ 		// can tell it is behind one of them (see getSelectionState).
+ 		private static pushGeneration: number = 0;
+-		// The presses of Enter that are down, by the code of their key ("" for an event that has none, as a
+-		// soft keyboard's), so that each is raised once: those whose keydown was seen as Enter's (the ones
+-		// BrowserKeyboardInputSource tells the key of are raised by it), and those the line break raised,
+-		// release included. A press can outlive the input it started on (a handler moving focus off it),
+-		// so an entry lasts until the keyup of its key, wherever that goes, or its next keydown. A keyup that
+-		// never comes (the page losing focus while the key is down) leaves the entry until that keydown; a
+-		// keyup of the key that comes before it, with no keydown of its own, is taken for the lost one.
+-		private static enterKeyDowns = new Set<string>();
+-		private static enterLineBreaks = new Set<string>();
+-		// The code of the last keydown when it can be Enter's: the line break that follows is that key's.
+-		private static lastKeyDownEnterCode: string = "";
+-		// Whether BrowserKeyboardInputSource raised the last keydown as Enter's by its key, as it has no code.
+-		private static lastKeyDownNamedEnter: boolean;
++		// The value the TextBox was last told the input holds, and its version: a keystroke travels as an edit of that value
++		// only (see applyEdit and syncEditFromInput). Any other change of the value goes through the whole text.
++		private static managedValue: string | null = null;
++		private static managedVersion: number = 0;
++		// Set while applyEdit writes a keystroke the TextBox already applied: the input event it raises isn't the user's.
++		private static isWritingEdit: boolean;
++		// Longer edits (a word replaced by a TextChanging handler, say) are written whole.
++		private static readonly maxEditLength = 256;
++		// Chromium's editing lays out just around an edit and applies no text substitutions on its typing path; other engines
++		// keep the whole write (see isChromium).
++		public static readonly writesEdits: boolean = BrowserInvisibleTextBoxViewExtension.isChromium(
++			navigator.userAgent,
++			((navigator as any).userAgentData?.brands as { brand: string }[] | undefined)?.map(b => b.brand) ?? null);
++		private static enterHandledByKeyDown: boolean;
+ 		private static compositionGeneration: number = 0;
+ 
+ 		private static waitingAsyncOnSelectionChange: boolean;
+@@ -89,6 +90,20 @@
+ 		// Text changes are synced via the oninput handler instead.
+ 		private static readonly ANDROID_IME_KEYCODE = 229;
+ 
++		// Whether the engine is Blink. userAgentData names it, but exists only on HTTPS and localhost. Elsewhere the user agent:
++		// every Blink browser (Chrome, Edge, Opera, Samsung Internet, Chrome on Android) carries a "Chrome/" token, which
++		// Safari and Firefox don't. On iOS every browser is WebKit, and its Chrome and Edge say "CriOS/" and "EdgiOS/" instead;
++		// iPhone, iPad and iPod are excluded too, in case one says "Chrome/". A browser forging Chrome's user agent passes,
++		// and still can't corrupt text: applyEdit checks the result of every edit it writes.
++		public static isChromium(userAgent: string, brands: string[] | null): boolean {
++			if (brands !== null) {
++				return brands.includes("Chromium");
++			}
++			return /\bChrom(e|ium)\/\d/.test(userAgent)
++				&& !/\b(iPhone|iPad|iPod|CriOS|EdgiOS|FxiOS|OPiOS)\b/.test(userAgent)
++				&& !/\bFirefox\//.test(userAgent);
++		}
++
+ 		public static getNativePasteSourceLimit(): number {
+ 			BrowserInvisibleTextBoxViewExtension.initialize();
+ 			return BrowserInvisibleTextBoxViewExtension._exports.GetNativePasteSourceLimit();
+@@ -322,6 +337,7 @@
+ 			input.style.top = BrowserInvisibleTextBoxViewExtension.keepsInputOffscreen ? BrowserInvisibleTextBoxViewExtension.offscreenTop : "0px";
+ 			input.style.left = "0px";
+ 			input.value = text;
++			BrowserInvisibleTextBoxViewExtension.managedValue = null;
+ 			BrowserInvisibleTextBoxViewExtension.pushGeneration++;
+ 			input.readOnly = isReadOnly;
+ 
+@@ -338,13 +354,15 @@
+ 			// composition to the value themselves, and event order around compositionend varies by browser.
+ 			input.oninput = ev => {
+ 				let input = ev.target as HTMLInputElement;
+-				if (input !== BrowserInvisibleTextBoxViewExtension.inputElement) {
++				if (input !== BrowserInvisibleTextBoxViewExtension.inputElement || BrowserInvisibleTextBoxViewExtension.isWritingEdit) {
+ 					// A replaced input would push its text into the TextBox that now owns the shared input.
+ 					return;
+ 				}
+ 				if (BrowserInvisibleTextBoxViewExtension.isComposing && isActiveComposition()) {
+ 					BrowserInvisibleTextBoxViewExtension.syncCompositionInput(input, ev as InputEvent, isActiveComposition);
+-				} else {
++				} else if (WebAssemblyThreading.isThreadingEnabled()
++					// The ranged read needs the TextBox's answer at once, which a queued call can't give.
++					|| !BrowserInvisibleTextBoxViewExtension.syncEditFromInput(input, ev as InputEvent)) {
+ 					BrowserInvisibleTextBoxViewExtension.syncTextFromInput(input);
+ 				}
+ 			};
+@@ -400,7 +418,19 @@
+ 				// Handle Enter key from Android virtual keyboards which don't fire keydown events.
+ 				// Android keyboards typically fire beforeinput with inputType "insertLineBreak" or "insertParagraph" instead.
+ 				input.addEventListener("beforeinput", (ev: InputEvent) => {
+-					if ((ev.inputType === "insertLineBreak" || ev.inputType === "insertParagraph") && !BrowserInvisibleTextBoxViewExtension.acceptsReturn) {
++					// The input's own undo history holds the keystrokes written to it (see applyEdit): the TextBox's is the one.
++					// Not while composing: the IME owns the text then. Not when uncancellable: the input would undo as well.
++					if ((ev.inputType === "historyUndo" || ev.inputType === "historyRedo")
++						&& ev.cancelable
++						&& !BrowserInvisibleTextBoxViewExtension.isComposing
++						&& !BrowserInvisibleTextBoxViewExtension.isCompositionReported
++						&& input === BrowserInvisibleTextBoxViewExtension.inputElement
++						&& BrowserInvisibleTextBoxViewExtension._exports.OnNativeHistoryCommand(ev.inputType === "historyRedo")) {
++						ev.preventDefault();
++						return;
++					}
++					if ((ev.inputType === "insertLineBreak" || ev.inputType === "insertParagraph") && !BrowserInvisibleTextBoxViewExtension.acceptsReturn
++						&& !BrowserInvisibleTextBoxViewExtension.isWritingEdit) {
+ 						ev.preventDefault();
+ 
+ 						// The line break the browser sets out to insert for a keydown BrowserKeyboardInputSource
+@@ -663,7 +693,98 @@
+ 			return input === BrowserInvisibleTextBoxViewExtension.inputElement && generation === BrowserInvisibleTextBoxViewExtension.compositionGeneration;
+ 		}
+ 
++		// A keystroke the browser applied outside a composition, sent as the edit it made to the value the TextBox holds:
++		// the whole text doesn't cross to .NET, and nothing comes back when the TextBox takes the edit as is. Returns false
++		// when the TextBox needs the whole text instead (the value it holds is unknown here, or another element has focus).
++		private static syncEditFromInput(input: HTMLInputElement | HTMLTextAreaElement, ev: InputEvent): boolean {
++			const before = BrowserInvisibleTextBoxViewExtension.managedValue;
++			const value = input.value;
++			// An undo or redo of the browser's own puts back text the TextBox may never have had as one edit.
++			if (before === null || before === value || ev.inputType?.startsWith("history")) {
++				return false;
++			}
++
++			const caret = input.selectionStart === input.selectionEnd ? input.selectionEnd : null;
++			const [start, removed, inserted] = BrowserInvisibleTextBoxViewExtension.findEdit(before, value, caret);
++			const fromVersion = BrowserInvisibleTextBoxViewExtension.managedVersion;
++			BrowserInvisibleTextBoxViewExtension.syncedValue = value;
++			const toVersion = BrowserInvisibleTextBoxViewExtension.markManaged(input);
++			const backward = input.selectionDirection == "backward";
++			return BrowserInvisibleTextBoxViewExtension._exports.OnInputTextEdited(
++				fromVersion,
++				toVersion,
++				before.length,
++				start,
++				removed,
++				inserted,
++				backward ? input.selectionEnd : input.selectionStart,
++				backward ? input.selectionStart - input.selectionEnd : input.selectionEnd - input.selectionStart);
++		}
++
++		// The edit that turns before into after: the range of before it replaces, and what it puts there. A keyboard's edit
++		// ends at the caret: two string comparisons confirm it, and only the edited characters are scanned. A surrogate pair
++		// stays whole on both sides: a lone surrogate doesn't survive the trip between JavaScript and .NET.
++		private static findEdit(before: string, after: string, caret: number | null): [number, number, string] {
++			const delta = after.length - before.length;
++			let start = -1;
++			let endBefore = 0;
++			let endAfter = 0;
++			if (caret !== null && caret <= after.length && caret - delta >= 0 && caret - delta <= before.length
++				&& after.substring(caret) === before.substring(caret - delta)) {
++				let s = Math.min(caret, caret - delta);
++				while (s > 0 && before.charCodeAt(s - 1) !== after.charCodeAt(s - 1)) {
++					s--;
++				}
++				if (before.substring(0, s) === after.substring(0, s)) {
++					start = s;
++					endBefore = caret - delta;
++					endAfter = caret;
++				}
++			}
++
++			if (start < 0) {
++				const shorter = Math.min(before.length, after.length);
++				start = 0;
++				while (start < shorter && before.charCodeAt(start) === after.charCodeAt(start)) {
++					start++;
++				}
++				let suffix = 0;
++				const maxSuffix = shorter - start;
++				while (suffix < maxSuffix && before.charCodeAt(before.length - 1 - suffix) === after.charCodeAt(after.length - 1 - suffix)) {
++					suffix++;
++				}
++				endBefore = before.length - suffix;
++				endAfter = after.length - suffix;
++			}
++
++			if (start > 0 && BrowserInvisibleTextBoxViewExtension.isHighSurrogate(before.charCodeAt(start - 1))) {
++				start--;
++			}
++			if (endBefore < before.length && BrowserInvisibleTextBoxViewExtension.isLowSurrogate(before.charCodeAt(endBefore))) {
++				endBefore++;
++				endAfter++;
++			}
++
++			return [start, endBefore - start, after.substring(start, endAfter)];
++		}
++
++		private static isHighSurrogate(c: number) {
++			return c >= 0xD800 && c <= 0xDBFF;
++		}
++
++		private static isLowSurrogate(c: number) {
++			return c >= 0xDC00 && c <= 0xDFFF;
++		}
++
++		// Records the input's value as the one the TextBox holds, under a new version.
++		private static markManaged(input: HTMLInputElement | HTMLTextAreaElement): number {
++			BrowserInvisibleTextBoxViewExtension.managedValue = input.value;
++			return ++BrowserInvisibleTextBoxViewExtension.managedVersion;
++		}
++
+ 		private static syncTextFromInput(input: HTMLInputElement | HTMLTextAreaElement) {
++			// The TextBox gets the whole text and decides what the input holds next (see setText).
++			BrowserInvisibleTextBoxViewExtension.managedValue = null;
+ 			BrowserInvisibleTextBoxViewExtension.syncedValue = input.value;
+ 			const [start, length] = BrowserInvisibleTextBoxViewExtension.selectionOf(input);
+ 			if (WebAssemblyThreading.isThreadingEnabled()) {
+@@ -1056,6 +1177,7 @@
+ 			BrowserInvisibleTextBoxViewExtension.inputElement?.blur();
+ 			BrowserInvisibleTextBoxViewExtension.inputElement?.remove();
+ 			BrowserInvisibleTextBoxViewExtension.inputElement = null;
++			BrowserInvisibleTextBoxViewExtension.managedValue = null;
+ 			// The removed input's compositionend is ignored, so a composition still open on it ends here: when the TextBox
+ 			// keeps focus (accessibility handing it over to its semantic element), nothing else would end it.
+ 			if (wasComposing) {
+@@ -1099,7 +1221,8 @@
+ 			return BrowserInvisibleTextBoxViewExtension.inputElement != null;
+ 		}
+ 
+-		public static setText(text: string) {
++		// Returns the version under which the input holds the text (see applyEdit), or -1 while a composition keeps its value.
++		public static setText(text: string): number {
+ 			const input = BrowserInvisibleTextBoxViewExtension.inputElement;
+ 			if (input != null) {
+ 				// While a composition edits the text, the browser owns the value: overwriting it would destroy the
+@@ -1107,7 +1230,8 @@
+ 				// unless the TextBox refused the edit or cut its text before the composition: it then ends the composition first.
+ 				if (BrowserInvisibleTextBoxViewExtension.isCompositionReported) {
+ 					BrowserInvisibleTextBoxViewExtension.pendingText = BrowserInvisibleTextBoxViewExtension.asInputValue(input, text) === input.value ? null : text;
+-					return;
++					BrowserInvisibleTextBoxViewExtension.managedValue = null;
++					return -1;
+ 				}
+ 				BrowserInvisibleTextBoxViewExtension.pendingText = null;
+ 
+@@ -1132,7 +1256,82 @@
+ 					BrowserInvisibleTextBoxViewExtension.waitingSelectionValue = input.value;
+ 					BrowserInvisibleTextBoxViewExtension.syncedValue = input.value;
+ 				}
++				return BrowserInvisibleTextBoxViewExtension.markManaged(input);
++			}
++			return -1;
++		}
++
++		// Writes a keystroke the TextBox applied as an edit of the value it was last told the input holds (version), through
++		// the browser's editing: assigning the whole value makes the browser lay out all of it again, a cost that grows with
++		// the text. Returns the new version, or -1 when the TextBox must write the whole text: the input's value isn't that
++		// one any more, a composition owns it, or the browser didn't apply the edit exactly.
++		public static applyEdit(version: number, length: number, start: number, removed: number, inserted: string): number {
++			const input = BrowserInvisibleTextBoxViewExtension.inputElement;
++			const before = input?.value;
++			if (!(input instanceof HTMLTextAreaElement)
++				|| !BrowserInvisibleTextBoxViewExtension.writesEdits
++				// Threaded: the TextBox's text is written whole, as every other write there.
++				|| WebAssemblyThreading.isThreadingEnabled()
++				|| version !== BrowserInvisibleTextBoxViewExtension.managedVersion
++				|| before !== BrowserInvisibleTextBoxViewExtension.managedValue
++				|| before.length !== length
++				|| BrowserInvisibleTextBoxViewExtension.isComposing
++				|| BrowserInvisibleTextBoxViewExtension.isCompositionReported
++				// WebKit may reveal the caret after an edit, which on iOS would pan the page to the off-screen input.
++				|| BrowserInvisibleTextBoxViewExtension.keepsInputOffscreen
++				|| document.activeElement !== input
++				|| input.readOnly
++				|| start < 0 || removed < 0 || start + removed > length
++				|| removed > BrowserInvisibleTextBoxViewExtension.maxEditLength
++				|| inserted.length > BrowserInvisibleTextBoxViewExtension.maxEditLength) {
++				return -1;
++			}
++
++			// The TextBox's line breaks are one \r each, a textarea's one \n: an edit whose text changes length here (an input
++			// strips line breaks) doesn't index the value the same way.
++			const text = BrowserInvisibleTextBoxViewExtension.asInputValue(input, inserted);
++			if (text.length !== inserted.length) {
++				return -1;
++			}
++
++			const selectionStart = input.selectionStart;
++			const selectionEnd = input.selectionEnd;
++			const selectionDirection = input.selectionDirection;
++			const end = start + removed;
++			let applied = false;
++			BrowserInvisibleTextBoxViewExtension.isWritingEdit = true;
++			try {
++				input.setSelectionRange(start, end);
++				applied = typeof document.execCommand === "function"
++					&& (text.length > 0
++						? document.execCommand("insertText", false, text)
++						: document.execCommand("delete", false));
++			} catch {
++				// Removed or wrapped by the page: the whole text is written instead.
++				applied = false;
++			} finally {
++				BrowserInvisibleTextBoxViewExtension.isWritingEdit = false;
++			}
++			BrowserInvisibleTextBoxViewExtension.pushGeneration++;
++
++			const after = input.value;
++			if (!applied
++				|| after.length !== length - removed + text.length
++				|| !after.startsWith(text, start)
++				|| after.substring(0, start) !== before.substring(0, start)
++				|| after.substring(start + text.length) !== before.substring(end)) {
++				// The setText that follows puts the whole text back.
++				BrowserInvisibleTextBoxViewExtension.managedValue = null;
++				return -1;
++			}
++
++			// Where the TextBox's caret was: it moves it on its own if the keystroke moved it.
++			if (selectionStart !== null && selectionEnd !== null) {
++				const restoredStart = Math.min(selectionStart, after.length);
++				input.setSelectionRange(restoredStart, Math.max(restoredStart, Math.min(selectionEnd, after.length)), selectionDirection);
+ 			}
++			BrowserInvisibleTextBoxViewExtension.syncedValue = after;
++			return BrowserInvisibleTextBoxViewExtension.markManaged(input);
+ 		}
+ 
+ 		public static replaceText(start: number, length: number, replacement: string) {
+@@ -1146,6 +1345,7 @@
+ 			input.setRangeText(replacement, start, end, "preserve");
+ 			BrowserInvisibleTextBoxViewExtension.pushGeneration++;
+ 			BrowserInvisibleTextBoxViewExtension.syncedValue = input.value;
++			BrowserInvisibleTextBoxViewExtension.managedValue = null;
+ 		}
+ 
+ 		public static invalidateComposition() {
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs
+index f9657593b652cd6d74effff83c9f79121d1fa700..3fc42ba0cb9eef787a860e1d0db5590d8da6b52f 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs
+@@ -75,6 +75,12 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 
+ 	internal bool IsApplyingNativeInput => _isApplyingNativeInput;
+ 
++	// Set while a key typed into the TextBox itself changes its text: the platform's input field can take that change as an
++	// edit of the text it holds rather than the whole text.
++	private bool _isApplyingKeystroke;
++
++	internal bool IsApplyingKeystroke => _isApplyingKeystroke;
++
+ 	private SelectionDetails _selectionWhenTypingStarted;
+ 	private string _textWhenTypingStarted;
+ 	// Whether the open typing run has changed the text; a run whose keys were all refused or cancelled is no undo step.
+@@ -1283,7 +1289,9 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 		text = string.Concat(text.AsSpan(0, start), new ReadOnlySpan<char>(in character), text.AsSpan(end));
+ 
+ 		_pendingSelection = (start + 1, 0);
+-		ProcessTextInputKeepingHistory(text);
++		ProcessKeystroke(text);
++		_clearHistoryOnTextChanged = true;
++		_suppressCurrentlyTyping = false;
+ 	}
+ 
+ 	private void OnKeyDownSkia(KeyRoutedEventArgs args)
+@@ -1473,9 +1481,9 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 			_pendingSelection = (selectionStart, selectionLength);
+ 		}
+ 
+-		var record = _pendingHistoryRecord;
+-		_pendingHistoryRecord = null;
+-		ProcessTextInputKeepingHistory(text, record);
++		ProcessKeystroke(text);
++		_clearHistoryOnTextChanged = true;
++		_suppressCurrentlyTyping = false;
+ 
+ 		// don't change the caret offset when moving up and down
+ 		if (args.Key is VirtualKey.Up or VirtualKey.Down)
+@@ -1486,6 +1494,20 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 		}
+ 	}
+ 
++	private void ProcessKeystroke(string text)
++	{
++		var wasApplyingKeystroke = _isApplyingKeystroke;
++		_isApplyingKeystroke = true;
++		try
++		{
++			ProcessTextInput(text);
++		}
++		finally
++		{
++			_isApplyingKeystroke = wasApplyingKeystroke;
++		}
++	}
++
+ 	internal void SetPendingSelection(int selectionStart, int selectionLength)
+ 		=> _pendingSelection = (selectionStart, selectionLength);
+ 

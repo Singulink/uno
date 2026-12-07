@@ -1,0 +1,877 @@
+diff --git a/src/Uno.UI/FeatureConfiguration.cs b/src/Uno.UI/FeatureConfiguration.cs
+index 8bfffd25899be274ed44fc8c9a17570970a560f5..17a10bc59f2da72ae120e57acdef2985b5428071 100644
+--- a/src/Uno.UI/FeatureConfiguration.cs
++++ b/src/Uno.UI/FeatureConfiguration.cs
+@@ -251,7 +251,8 @@ namespace Uno.UI
+ 			public static int MaxBitmapImageCacheCount { get; set; } = 100;
+ 
+ 			/// <summary>
+-			/// On platforms that support caching BitmapImage assets, this enables caching.
++			/// Enables the bitmap cache: BitmapImages that load the same UriSource with the same decode size share one download
++			/// and one decode, which is released like any other once nothing displays it (see <see cref="MaxUndisplayedImageBytes"/>).
+ 			/// </summary>
+ 			public static bool EnableBitmapImageCache { get; set; } = true;
+ 
+@@ -259,8 +260,7 @@ namespace Uno.UI
+ 			/// The memory, in bytes, that decoded images nothing displays may keep (0 or more). Such an image keeps its pixels
+ 			/// for 1 second, as on WinUI, in case it is displayed again; past this limit the oldest are released first, at the
+ 			/// end of the next layout pass, and with 0 every one of them is. An image counts 4 bytes per pixel of its decoded
+-			/// frames. Where the renderer keeps a separate copy for the texture (e.g. WebGPU), it counts too. Images shared
+-			/// through the bitmap cache are not counted.
++			/// frames and of the texture drawn from it, an image shared through the bitmap cache once.
+ 			/// </summary>
+ 			/// <remarks>
+ 			/// Defaults: 128 MB on desktop, 64 MB on Android, iOS and tvOS, 32 MB on WebAssembly (its memory is capped at 2 GB
+diff --git a/src/Uno.UI/UI/Xaml/Media/ImageData.cs b/src/Uno.UI/UI/Xaml/Media/ImageData.cs
+index bde8f12f8b981b9f339f55dd5cb933ebb60de812..4c4a0f8d6d3b0905a162b5495561cd5f85dcb61b 100644
+--- a/src/Uno.UI/UI/Xaml/Media/ImageData.cs
++++ b/src/Uno.UI/UI/Xaml/Media/ImageData.cs
+@@ -47,12 +47,17 @@ internal partial struct ImageData
+ 	/// Whether the data is shared by every source that loads the same cached key, in which case no single source may
+ 	/// release it. Travels with the result so a cancelled or superseded open releases exactly what it owned.
+ 	/// </summary>
+-	public bool IsShared { get; private init; }
++	public bool IsShared => Share is not null;
+ 
+ 	/// <summary>
+-	/// Returns this data marked as shared (see <see cref="IsShared"/>).
++	/// The decode this data is shared through, which releases it once nothing displays it.
+ 	/// </summary>
+-	internal ImageData AsShared() => this with { IsShared = true };
++	public SharedImageDecode? Share { get; private init; }
++
++	/// <summary>
++	/// Returns this data marked as shared through <paramref name="share"/>.
++	/// </summary>
++	internal ImageData AsShared(SharedImageDecode share) => this with { Share = share };
+ 
+ 	public ImageDataKind Kind { get; }
+ 
+diff --git a/src/Uno.UI/UI/Xaml/Media/ImageSource.crossruntime.cs b/src/Uno.UI/UI/Xaml/Media/ImageSource.crossruntime.cs
+index 48fc4cf4a3d3dba096c9401396b4002d2d8fd0b2..2b4debf6083fa5991ea747d6607dad9d6238c59f 100644
+--- a/src/Uno.UI/UI/Xaml/Media/ImageSource.crossruntime.cs
++++ b/src/Uno.UI/UI/Xaml/Media/ImageSource.crossruntime.cs
+@@ -57,19 +57,32 @@ namespace Microsoft.UI.Xaml.Media
+ 
+ 			// Replaced, releasable and held by none: its wait to be released.
+ 			internal PendingImageReleases.Entry Wait;
++
++			// For data the cache shares, this source's use of it while a subscription holds it (SharedImageDecode).
++			internal SharedImageDecode.SourceUse Use;
+ 		}
+ 
+ 		// Changes whenever _imageData is replaced.
+ 		private int _dataVersion;
+ 
++		// What the shared decodes this source uses refer to it by, so they don't keep it alive.
++		private WeakReference<ImageSource> _weakSelf;
++
+ 		// The wait of what this source decoded while nothing subscribes to it.
+ 		private PendingImageReleases.Entry _pendingRelease;
+ 
++		private Vector2? _releasedPixelSize;
++
+ 		/// <summary>
+ 		/// The pixel size of what this source released because nothing displayed it, until it opens again or changes: an
+ 		/// Image measures with it meanwhile, so it doesn't collapse while the source decodes or downloads again.
+ 		/// </summary>
+-		internal Vector2? ReleasedPixelSize { get; private set; }
++		internal Vector2? ReleasedPixelSize
++		{
++			// A shared decode released because nothing displayed it stays this source's data until it opens again.
++			get => _releasedPixelSize ?? (_imageData.Share is { IsReleased: true } share ? share.ReleasedPixelSize : null);
++			private set => _releasedPixelSize = value;
++		}
+ 
+ 		protected ImageSource()
+ 		{
+@@ -140,7 +153,7 @@ namespace Microsoft.UI.Xaml.Media
+ 
+ 			CancelPendingRelease();
+ 
+-			if (_imageData.HasData)
++			if (HasLiveData)
+ 			{
+ 				subscription.Deliver(_imageData);
+ 			}
+@@ -376,6 +389,20 @@ namespace Microsoft.UI.Xaml.Media
+ 			held.Count += change;
+ 			Debug.Assert(held.Count >= 0, "A subscription let go of a surface it did not hold.");
+ 
++			// A shared decode counts this source as one of its users while any of its subscriptions holds it.
++			if (held.Data.Share is { } share)
++			{
++				if (change > 0 && held.Count == 1 && !share.IsReleased)
++				{
++					held.Use = share.AddSource(_weakSelf ??= new(this));
++				}
++				else if (held.Count == 0 && held.Use is { } use)
++				{
++					held.Use = null;
++					share.RemoveSource(use);
++				}
++			}
++
+ 			if (change > 0 && held.Wait is { } wait)
+ 			{
+ 				// Held again: it no longer waits.
+@@ -552,7 +579,8 @@ namespace Microsoft.UI.Xaml.Media
+ 				return held.Data;
+ 			}
+ 
+-			return ReferenceEquals(surface, _imageData.CompositionSurface) ? _imageData : default;
++			// A shared decode no subscription holds waits on its own: the subscriber becomes one of its users again.
++			return ReferenceEquals(surface, _imageData.CompositionSurface) ? _imageData : SharedImageDecode.FindLive(surface);
+ 		}
+ 
+ 		// A failure stays until the source changes, as on WinUI, where a source that needs no reload is not reloaded for an
+@@ -577,7 +605,11 @@ namespace Microsoft.UI.Xaml.Media
+ 		/// Indicates that this source has already been opened
+ 		/// (So the onSourceOpened callback of Subscribe will be invoked synchronously!)
+ 		/// </summary>
+-		internal bool IsOpened => _imageData.HasData;
++		internal bool IsOpened => HasLiveData;
++
++		// A source keeps shared data while nothing subscribes to it, but the shared decode may be released meanwhile: the
++		// source then has no data, and its next subscriber opens it again.
++		private bool HasLiveData => _imageData.HasData && _imageData.Share is not { IsReleased: true };
+ 
+ 		private protected void InvalidateSource()
+ 		{
+@@ -648,25 +680,34 @@ namespace Microsoft.UI.Xaml.Media
+ 			// releases what it produced, unless it is the one surface a WriteableBitmap opens into.
+ 			void Complete(ImageData data)
+ 			{
+-				if (!ct.IsCancellationRequested)
++				try
+ 				{
+-					_isOpening = false;
+-					try
+-					{
+-						OnOpened(data);
+-					}
+-					finally
++					if (!ct.IsCancellationRequested)
+ 					{
+-						// Kept through the delivery; an open its listeners started meanwhile keeps its own.
+-						if (!_isOpening)
++						_isOpening = false;
++						try
+ 						{
+-							KeepWeakCallbacksWhileOpening(false);
++							OnOpened(data);
++						}
++						finally
++						{
++							// Kept through the delivery; an open its listeners started meanwhile keeps its own.
++							if (!_isOpening)
++							{
++								KeepWeakCallbacksWhileOpening(false);
++							}
+ 						}
+ 					}
++					else if (!ReferenceEquals(data.CompositionSurface, _imageData.CompositionSurface))
++					{
++						ReleaseSurface(data);
++					}
+ 				}
+-				else if (!ReferenceEquals(data.CompositionSurface, _imageData.CompositionSurface))
++				finally
+ 				{
+-					ReleaseSurface(data);
++					// A shared result comes with its open as one of its users, which ends once the subscriptions it was delivered
++					// to hold it, even if one of them threw.
++					data.Share?.EndOpen();
+ 				}
+ 			}
+ 		}
+diff --git a/src/Uno.UI/UI/Xaml/Media/Imaging/BitmapImage.cs b/src/Uno.UI/UI/Xaml/Media/Imaging/BitmapImage.cs
+index 850438afd3f835ee70fbcddc3b7e51ff94710065..107c06f6c6ae85fca5c1305ee052c96828450e26 100644
+--- a/src/Uno.UI/UI/Xaml/Media/Imaging/BitmapImage.cs
++++ b/src/Uno.UI/UI/Xaml/Media/Imaging/BitmapImage.cs
+@@ -201,21 +201,16 @@ namespace Microsoft.UI.Xaml.Media.Imaging
+ 
+ 		private readonly record struct BitmapImageCacheKey(Uri Uri, int? DecodeWidth, int? DecodeHeight);
+ 
+-		private static readonly LRUCache<BitmapImageCacheKey, Task<ImageData>> _bitmapImageCache = new(FeatureConfiguration.Image.MaxBitmapImageCacheCount);
+-
+ 		// Test hook: resolves the uri like the loader does so tests can observe cache membership for a key.
+ 		internal static async Task<Task<ImageData>> GetCachedImageDataTaskForTesting(Uri uri, int? decodeWidth, int? decodeHeight)
+ 		{
+ 			uri = await TryResolveLocalResource(uri);
+-			return _bitmapImageCache.TryGetValue(new BitmapImageCacheKey(uri, decodeWidth, decodeHeight), out var imageDataTask) ? imageDataTask : null;
++			return SharedImageDecode.GetLoadForTesting(new BitmapImageCacheKey(uri, decodeWidth, decodeHeight));
+ 		}
+ 
+ 		// TODO: Introduce LRU caching if needed
+ 		private static readonly Dictionary<string, string> _scaledBitmapPathCache = new();
+ 
+-		private static bool IsFailedLoad(Task<ImageData> load)
+-			=> load.IsFaulted || (load.IsCompletedSuccessfully && load.Result.Kind == ImageDataKind.Error);
+-
+ 		private protected override bool TryOpenSourceAsync(CancellationToken ct, int? targetWidth, int? targetHeight, out Task<ImageData> asyncImage)
+ 		{
+ 			asyncImage = TryOpenSourceAsync(ct);
+@@ -311,87 +306,75 @@ namespace Microsoft.UI.Xaml.Media.Imaging
+ 
+ 					var useCache = FeatureConfiguration.Image.EnableBitmapImageCache
+ 						&& !CreateOptions.HasFlag(BitmapCreateOptions.IgnoreImageCache);
+-					var cacheKey = new BitmapImageCacheKey(uri, decodeWidth, decodeHeight);
+ 
+-					Task<ImageData> imageDataTask = null;
++					// A cached load is shared by every BitmapImage opening the same key, so it never runs on a single
++					// requester's token (cancelling one must not fail the others). Only an uncached load is cancelled with its
++					// sole requester.
++					SharedImageDecode share = null;
++					Task<ImageData> imageDataTask;
+ 
+-					if (useCache && _bitmapImageCache.TryGetValue(cacheKey, out imageDataTask) && IsFailedLoad(imageDataTask))
++					if (useCache)
+ 					{
+-						// A lookup can see a load that just failed before its eviction continuation below has run
+-						// (e.g. an immediate retry from ImageFailed); treat it as a miss so the retry downloads again.
+-						_bitmapImageCache.Remove(cacheKey, imageDataTask);
+-						imageDataTask = null;
+-					}
++						share = SharedImageDecode.GetOrStart(
++							new BitmapImageCacheKey(uri, decodeWidth, decodeHeight),
++							() => ImageSourceHelpers.GetImageDataFromUriAsCompositionSurface(uri, CancellationToken.None, decodeWidth, decodeHeight));
+ 
+-					if (imageDataTask is null)
++						share.BeginOpen();
++						imageDataTask = share.Load;
++					}
++					else
+ 					{
+-						// A cached load is shared by every BitmapImage opening the same key, so it never runs on a single
+-						// requester's token (cancelling one must not fail the others); releasing a request leaves the shared
+-						// download running (MUX Reference: ImageCache::OnRequestReleasing — ImageCache.cpp). Only an
+-						// uncached load is cancelled with its sole requester.
+-						var loadCt = useCache ? CancellationToken.None : ct;
+-
+ 						imageDataTask = Task.Run(async () =>
+ 						{
+ 							try
+ 							{
+-								var imageData = await ImageSourceHelpers.GetImageDataFromUriAsCompositionSurface(uri, loadCt, decodeWidth, decodeHeight);
+-
+-								// A cached result is shared by every source that loads the same key, so it is the cache's to
+-								// release: marked once here, on the task every sharer awaits.
+-								return useCache ? imageData.AsShared() : imageData;
++								return await ImageSourceHelpers.GetImageDataFromUriAsCompositionSurface(uri, ct, decodeWidth, decodeHeight);
+ 							}
+ 							catch (Exception e)
+ 							{
+ 								return ImageData.FromError(e);
+ 							}
+-						}, loadCt);
++						}, ct);
++					}
+ 
+-						if (useCache)
++					// This open stays a user of a shared result until its source counts its own use (ImageSource.Open), so
++					// that nothing releases the result in between. Any other way out, cancelled, failed or a handler that
++					// throws, ends that use here; the shared load keeps running for its other users.
++					var handedOver = false;
++					try
++					{
++						ImageData imageData;
++
++						try
+ 						{
+-							_bitmapImageCache.Add(cacheKey, imageDataTask);
++							imageData = await imageDataTask.WaitAsync(ct);
+ 
+-							// A failed load must not keep failing later requesters. WinUI's provider store does not own its
+-							// ImageCache, so a failed one is dropped once released and the next request downloads again
+-							// (MUX Reference: ImageProvider::OnImageCacheInvalidated — ImageProvider.cpp); the LRU owns its
+-							// entries, so drop a failed load as soon as it completes, and only while it is still the stored
+-							// one (MUX Reference: ImageProvider::RemoveImageCache — ImageProvider.cpp).
++							// The shared load may have completed between the cancellation and the await.
++							ct.ThrowIfCancellationRequested();
++						}
++						catch (OperationCanceledException) when (ct.IsCancellationRequested && share is null)
++						{
++							// The decode cannot be stopped and this requester will never show its result, so release the
++							// surface it produces instead of leaving it to finalization.
+ 							_ = imageDataTask.ContinueWith(
+-								t =>
+-								{
+-									if (IsFailedLoad(t))
+-									{
+-										_bitmapImageCache.Remove(cacheKey, t);
+-									}
+-								},
++								static t => ReleaseSurface(t.Result),
+ 								CancellationToken.None,
+-								TaskContinuationOptions.ExecuteSynchronously,
++								TaskContinuationOptions.OnlyOnRanToCompletion | TaskContinuationOptions.ExecuteSynchronously,
+ 								TaskScheduler.Default);
++							throw;
+ 						}
+-					}
+-
+-					ImageData imageData;
+ 
+-					try
+-					{
+-						imageData = await imageDataTask.WaitAsync(ct);
+-
+-						// The shared load may have completed between the cancellation and the await.
+-						ct.ThrowIfCancellationRequested();
++						var published = Publish(imageData, version, ct);
++						handedOver = published.IsShared;
++						return published;
+ 					}
+-					catch (OperationCanceledException) when (ct.IsCancellationRequested)
++					finally
+ 					{
+-						// The decode cannot be stopped and this requester will never show its result, so release the surface
+-						// it produces instead of leaving it to finalization (a cached result is shared and stays the cache's).
+-						_ = imageDataTask.ContinueWith(
+-							static t => ReleaseSurface(t.Result),
+-							CancellationToken.None,
+-							TaskContinuationOptions.OnlyOnRanToCompletion | TaskContinuationOptions.ExecuteSynchronously,
+-							TaskScheduler.Default);
+-						throw;
++						if (share is not null && !handedOver)
++						{
++							share.EndOpen();
++						}
+ 					}
+-
+-					return Publish(imageData, version, ct);
+ 				}
+ 			}
+ 			catch (OperationCanceledException) when (ct.IsCancellationRequested)
+diff --git a/src/Uno.UI/UI/Xaml/Media/SharedImageDecode.cs b/src/Uno.UI/UI/Xaml/Media/SharedImageDecode.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..58dedc0a6bc33b743669cf431ee03583b548a14e
+--- /dev/null
++++ b/src/Uno.UI/UI/Xaml/Media/SharedImageDecode.cs
+@@ -0,0 +1,257 @@
++#nullable enable
++
++using System;
++using System.Collections.Generic;
++using System.Diagnostics.CodeAnalysis;
++using System.Runtime.CompilerServices;
++using System.Threading;
++using System.Threading.Tasks;
++using Microsoft.UI.Composition;
++using Uno.UI.Dispatching;
++using Uno.UI.Xaml.Media;
++
++namespace Microsoft.UI.Xaml.Media;
++
++/// <summary>
++/// One load and decode shared by every source that opens the same key through the bitmap cache, as WinUI's ImageCache is
++/// shared by the BitmapImages that use it (MUX Reference: ImageProvider::EnsureCacheEntry — ImageProvider.cpp). It is
++/// released like a decode a source owns once nothing displays it (see <see cref="PendingImageReleases"/>), and leaves the
++/// cache then, so the next open decodes it again. UI thread only, except <see cref="Load"/>.
++/// </summary>
++internal sealed class SharedImageDecode
++{
++	// Not owning, as WinUI's provider store does not own its ImageCache (MUX Reference: ImageProvider::GetImageCache —
++	// ImageProvider.cpp): a decode lives while an open waits for it, a source holds it or it waits for its release.
++	private static readonly Dictionary<object, WeakReference<SharedImageDecode>> _decodes = new();
++	private static int _sweepAt = 64;
++
++	// The decode each shared surface comes from, so a subscriber that comes back still drawing one can use it again.
++	private static readonly ConditionalWeakTable<ICompositionSurface, SharedImageDecode> _bySurface = new();
++
++	private readonly object _key;
++
++	// The opens waiting for the result. Each hands its use over to its source with the result.
++	private int _opens;
++
++	// The uses of the sources whose subscribers show it, each holding its source weakly: a source collected while still
++	// subscribed (an ImageBrush keeps its subscription for its lifetime) never ends its use, so a dead one is dropped once it
++	// is found. A source that keeps the result while nothing subscribes to it is not one: it opens its source again if the
++	// result was released. In the order they began, so a scan stops at the first live one and drops the dead ones before it.
++	private readonly LinkedList<SourceUse> _sources = new();
++
++	private PendingImageReleases.Entry? _pendingRelease;
++
++	private SharedImageDecode(object key, Func<Task<ImageData>> load)
++	{
++		_key = key;
++
++		// Never on a requester's token, so cancelling one does not fail the others, as WinUI keeps the download running when
++		// a request is released (MUX Reference: ImageCache::OnRequestReleasing — ImageCache.cpp).
++		Load = Task.Run(async () =>
++		{
++			ImageData data;
++			try
++			{
++				data = await load();
++			}
++			catch (Exception e)
++			{
++				data = ImageData.FromError(e);
++			}
++
++			if (data.CompositionSurface is not CompositionImageSurface surface)
++			{
++				return data;
++			}
++
++			_bySurface.AddOrUpdate(surface, this);
++			return data.AsShared(this);
++		});
++
++		_ = Load.ContinueWith(
++			static (_, state) => NativeDispatcher.Main.Enqueue(((SharedImageDecode)state!).OnLoadCompleted),
++			this,
++			CancellationToken.None,
++			TaskContinuationOptions.ExecuteSynchronously,
++			TaskScheduler.Default);
++	}
++
++	/// <summary>
++	/// The shared load. A successful result is marked with this decode (<see cref="ImageData.Share"/>).
++	/// </summary>
++	internal Task<ImageData> Load { get; }
++
++	/// <summary>
++	/// Whether the decoded pixels were released because nothing displayed them.
++	/// </summary>
++	internal bool IsReleased { get; private set; }
++
++	/// <summary>
++	/// The pixel size of the decode, once its pixels are released.
++	/// </summary>
++	internal global::System.Numerics.Vector2? ReleasedPixelSize { get; private set; }
++
++	// A failed load must not keep failing later requesters: WinUI drops an ImageCache once released, so the next request
++	// downloads again (MUX Reference: ImageProvider::OnImageCacheInvalidated — ImageProvider.cpp).
++	private bool IsFailed => Load.IsCompleted && Load.Result.Share != this;
++
++	/// <summary>
++	/// Returns the decode shared for <paramref name="key"/>, starting it with <paramref name="load"/> when there is none.
++	/// </summary>
++	internal static SharedImageDecode GetOrStart(object key, Func<Task<ImageData>> load)
++	{
++		// A lookup can see a load that just failed before its completion was handled (e.g. an immediate retry from
++		// ImageFailed); treat it as a miss so the retry loads again.
++		if (!TryGet(key, out var decode) || decode.IsFailed)
++		{
++			decode = new SharedImageDecode(key, load);
++			_decodes[key] = new(decode);
++			SweepCollected();
++		}
++
++		return decode;
++	}
++
++	internal static Task<ImageData>? GetLoadForTesting(object key) => TryGet(key, out var decode) ? decode.Load : null;
++
++	/// <summary>
++	/// The shared data drawn from <paramref name="surface"/>, unless it was released.
++	/// </summary>
++	internal static ImageData FindLive(ICompositionSurface surface)
++		=> _bySurface.TryGetValue(surface, out var decode) && !decode.IsReleased && decode.Load.IsCompletedSuccessfully ? decode.Load.Result : default;
++
++	private static bool TryGet(object key, [NotNullWhen(true)] out SharedImageDecode? decode)
++	{
++		decode = null;
++		return _decodes.TryGetValue(key, out var weak) && weak.TryGetTarget(out decode);
++	}
++
++	// Drops the keys of collected decodes, at most once each time the table doubles.
++	private static void SweepCollected()
++	{
++		if (_decodes.Count >= _sweepAt)
++		{
++			foreach (var (key, weak) in _decodes)
++			{
++				if (!weak.TryGetTarget(out _))
++				{
++					_decodes.Remove(key);
++				}
++			}
++
++			_sweepAt = Math.Max(64, _decodes.Count * 2);
++		}
++	}
++
++	/// <summary>
++	/// Counts an open that waits for the result, which keeps it from being released until <see cref="EndOpen"/>.
++	/// </summary>
++	internal void BeginOpen()
++	{
++		_opens++;
++		CancelPendingRelease();
++	}
++
++	internal void EndOpen()
++	{
++		_opens--;
++		ScheduleReleaseIfUnused();
++	}
++
++	/// <summary>
++	/// A source's use of the result, which keeps it from being released until <see cref="RemoveSource"/> ends it, or until
++	/// the source is collected.
++	/// </summary>
++	internal sealed class SourceUse(WeakReference<ImageSource> source)
++	{
++		private readonly WeakReference<ImageSource> _source = source;
++
++		internal LinkedListNode<SourceUse>? Node;
++
++		internal bool IsAlive => _source.TryGetTarget(out _);
++	}
++
++	internal SourceUse AddSource(WeakReference<ImageSource> source)
++	{
++		var use = new SourceUse(source);
++		use.Node = _sources.AddLast(use);
++		CancelPendingRelease();
++		return use;
++	}
++
++	internal void RemoveSource(SourceUse use)
++	{
++		if (use.Node is { List: not null } node)
++		{
++			_sources.Remove(node);
++		}
++
++		ScheduleReleaseIfUnused();
++	}
++
++	// Drops the dead uses in front, each once, and stops at the first live one.
++	private bool HasLiveSource()
++	{
++		while (_sources.First is { } first)
++		{
++			if (first.Value.IsAlive)
++			{
++				return true;
++			}
++
++			_sources.RemoveFirst();
++		}
++
++		return false;
++	}
++
++	private void CancelPendingRelease()
++	{
++		if (_pendingRelease is { } pending)
++		{
++			PendingImageReleases.Remove(pending);
++			_pendingRelease = null;
++		}
++	}
++
++	private void OnLoadCompleted()
++	{
++		if (IsFailed)
++		{
++			RemoveFromCache();
++		}
++		else
++		{
++			// A load whose requesters were all cancelled still produces its result, which then waits like any other.
++			ScheduleReleaseIfUnused();
++		}
++	}
++
++	private void ScheduleReleaseIfUnused()
++	{
++		if (_opens == 0 && _pendingRelease is null && !IsReleased && Load.IsCompleted && !IsFailed && !HasLiveSource())
++		{
++			_pendingRelease = PendingImageReleases.Add(Surface.DecodedByteCount, Release);
++		}
++	}
++
++	private void Release()
++	{
++		_pendingRelease = null;
++		IsReleased = true;
++		ReleasedPixelSize = Surface.Size;
++		RemoveFromCache();
++		Surface.ReleaseFrames();
++	}
++
++	private CompositionImageSurface Surface => (CompositionImageSurface)Load.Result.CompositionSurface!;
++
++	private void RemoveFromCache()
++	{
++		// Only while it is still the stored one (MUX Reference: ImageProvider::RemoveImageCache — ImageProvider.cpp).
++		if (TryGet(_key, out var stored) && stored == this)
++		{
++			_decodes.Remove(_key);
++		}
++	}
++}
+diff --git a/src/Uno.WinRT/Collections/LruCache.cs b/src/Uno.WinRT/Collections/LruCache.cs
+index c532a8b5c98684ddcba53210bb269233bea54f34..beb42815c189aebd44f83076b82be4175c9b2538 100644
+--- a/src/Uno.WinRT/Collections/LruCache.cs
++++ b/src/Uno.WinRT/Collections/LruCache.cs
+@@ -8,7 +8,7 @@ using System.Threading.Tasks;
+ namespace Uno.Collections;
+ 
+ 
+-// TODO: Remove this in the next major release. Use LRUCache instead
++// TODO: Remove this in the next major release.
+ public partial class LruCache<TKey, TValue>
+ {
+ 	// essentially, a KeyValuePair where the value is mutable
+diff --git a/src/Uno.WinRT/Helpers/LRUCache.cs b/src/Uno.WinRT/Helpers/LRUCache.cs
+deleted file mode 100644
+index d32d18580c0ccd58b8333ff75c7d1db8134cd6c7..0000000000000000000000000000000000000000
+--- a/src/Uno.WinRT/Helpers/LRUCache.cs
++++ /dev/null
+@@ -1,249 +0,0 @@
+-﻿#nullable enable
+-
+-using System;
+-using System.Collections.Generic;
+-using System.Diagnostics;
+-using Uno.Buffers;
+-using Uno.Foundation.Logging;
+-using Windows.System;
+-
+-namespace Uno.Helpers
+-{
+-	internal class LRUCache<TKey, TValue> where TKey : notnull
+-	{
+-		private readonly Logger _log = typeof(LRUCache<TKey, TValue>).Log();
+-		private readonly Stopwatch _watch = Stopwatch.StartNew();
+-		private readonly Dictionary<TKey, LinkedListNode<KeyEntry>> _table = new();
+-		private readonly LinkedList<KeyEntry> _queue = new();
+-		private readonly object _gate = new();
+-
+-		private readonly TimeSpan _lowMemoryTrimInterval = TimeSpan.FromMinutes(5);
+-		private readonly TimeSpan _mediumMemoryTrimInterval = TimeSpan.FromMinutes(3);
+-		private readonly TimeSpan _highMemoryTrimInterval = TimeSpan.FromMinutes(1);
+-		private readonly TimeSpan _overLimitMemoryTrimInterval = TimeSpan.FromMinutes(.5);
+-		private readonly TimeSpan _scavengeInterval = TimeSpan.FromMinutes(.5);
+-
+-		private readonly DefaultArrayPoolPlatformProvider _platformProvider = new();
+-
+-		/// <summary>Determines if automatic memory management is enabled</summary>
+-		private readonly bool _automaticManagement;
+-
+-		private int _capacity;
+-		private TimeSpan _lastScavenge;
+-
+-		private readonly record struct KeyEntry(TKey key, TValue val, TimeSpan LastUse);
+-
+-		public int Capacity
+-		{
+-			get => _capacity;
+-			set
+-			{
+-				if (value <= 0)
+-				{
+-					throw new ArgumentOutOfRangeException(nameof(value), value, "Capacity must be greater than zero.");
+-				}
+-				lock (_gate)
+-				{
+-					while (_queue.Count > Capacity)
+-					{
+-						var last = _queue.Last!.Value.key;
+-						_table.Remove(last);
+-						_queue.RemoveLast();
+-
+-						if (_log.IsEnabled(LogLevel.Trace))
+-						{
+-							_log.Trace($"Evicting [{last}] during downsizing {typeof(LRUCache<TKey, TValue>).Name} from {Capacity} to {value}");
+-						}
+-					}
+-					_capacity = value;
+-				}
+-			}
+-		}
+-
+-		public LRUCache(int capacity)
+-		{
+-			Capacity = capacity;
+-			_automaticManagement = WinRTFeatureConfiguration.ArrayPool.EnableAutomaticMemoryManagement && _platformProvider.CanUseMemoryManager;
+-
+-			if (_automaticManagement)
+-			{
+-				if (_log.IsEnabled(LogLevel.Debug))
+-				{
+-					_log.Debug($"Using automatic memory management");
+-				}
+-
+-				_platformProvider.RegisterTrimCallback(_ => Trim(), _gate);
+-			}
+-			else
+-			{
+-				if (_log.IsEnabled(LogLevel.Debug))
+-				{
+-					_log.Debug($"Using manual memory management");
+-				}
+-			}
+-		}
+-
+-		/// <summary>
+-		/// Gets a potentially cached value for the given key
+-		/// </summary>
+-		public bool TryGetValue(TKey key, out TValue? value)
+-		{
+-			Scavenge();
+-
+-			lock (_gate)
+-			{
+-				if (_table.TryGetValue(key, out var result))
+-				{
+-					if (_log.IsEnabled(LogLevel.Trace))
+-					{
+-						_log.Trace($"Reusing cached value for [{key}]");
+-					}
+-
+-					var entry = result.Value;
+-					result.Value = entry with { LastUse = _watch.Elapsed };
+-					_queue.Remove(result);
+-					_queue.AddFirst(result);
+-
+-					value = entry.val;
+-					return true;
+-				}
+-				else
+-				{
+-					value = default;
+-					return false;
+-				}
+-			}
+-		}
+-
+-		public void Remove(TKey key)
+-		{
+-			lock (_gate)
+-			{
+-				if (_table.Remove(key, out var node))
+-				{
+-					_queue.Remove(node);
+-				}
+-			}
+-		}
+-
+-		/// <summary>
+-		/// Removes the entry for <paramref name="key"/> only if it still holds <paramref name="value"/>,
+-		/// so a stale removal cannot drop a newer entry that replaced it.
+-		/// </summary>
+-		public void Remove(TKey key, TValue value)
+-		{
+-			lock (_gate)
+-			{
+-				if (_table.TryGetValue(key, out var node) && ReferenceEquals(node.Value.val, value))
+-				{
+-					_table.Remove(key);
+-					_queue.Remove(node);
+-				}
+-			}
+-		}
+-
+-		public TValue this[TKey key]
+-		{
+-			set => Add(key, value);
+-		}
+-
+-		public void Add(TKey key, TValue value)
+-		{
+-			lock (_gate)
+-			{
+-				if (_queue.Count == Capacity)
+-				{
+-					var last = _queue.Last!.Value.key;
+-					_table.Remove(last);
+-					_queue.RemoveLast();
+-
+-					if (_log.IsEnabled(LogLevel.Trace))
+-					{
+-						_log.Trace($"{typeof(LRUCache<TKey, TValue>).Name} is full. Evicting [{last}]");
+-					}
+-				}
+-
+-				if (_log.IsEnabled(LogLevel.Trace))
+-				{
+-					_log.Trace($"Caching key [{key}]");
+-				}
+-
+-				var node = new LinkedListNode<KeyEntry>(new KeyEntry(key, value, _watch.Elapsed));
+-				_queue.AddFirst(node);
+-				_table[key] = node;
+-			}
+-		}
+-
+-		private bool Trim()
+-		{
+-			if (!_automaticManagement)
+-			{
+-				return false;
+-			}
+-
+-			var threshold = _platformProvider.AppMemoryUsageLevel switch
+-			{
+-				AppMemoryUsageLevel.Low => _lowMemoryTrimInterval,
+-				AppMemoryUsageLevel.Medium => _mediumMemoryTrimInterval,
+-				AppMemoryUsageLevel.High => _highMemoryTrimInterval,
+-				AppMemoryUsageLevel.OverLimit => _overLimitMemoryTrimInterval,
+-				_ => _lowMemoryTrimInterval
+-			};
+-
+-			if (_log.IsEnabled(LogLevel.Trace))
+-			{
+-				_log.Trace($"Memory pressure is {_platformProvider.AppMemoryUsageLevel}, using trim interval of {threshold}");
+-			}
+-
+-			Trim(threshold);
+-
+-			return true;
+-		}
+-
+-		private void Scavenge()
+-		{
+-			if (!_automaticManagement)
+-			{
+-				if (_lastScavenge + _scavengeInterval < _watch.Elapsed)
+-				{
+-					_lastScavenge = _watch.Elapsed;
+-					Trim(_lowMemoryTrimInterval);
+-				}
+-			}
+-		}
+-
+-		private void Trim(TimeSpan interval)
+-		{
+-			lock (_gate)
+-			{
+-				int trimmedCount = 0;
+-
+-				foreach (var entry in _table.Values)
+-				{
+-					var node = entry.Value;
+-					if (node.LastUse + interval < _watch.Elapsed)
+-					{
+-						_table.Remove(node.key);
+-						_queue.Remove(node);
+-						trimmedCount++;
+-					}
+-				}
+-
+-				if (trimmedCount > 0)
+-				{
+-					if (_log.IsEnabled(LogLevel.Debug))
+-					{
+-						_log.Debug($"Trimming {trimmedCount} bitmap unused since {interval}");
+-					}
+-				}
+-				else
+-				{
+-					if (_log.IsEnabled(LogLevel.Trace))
+-					{
+-						_log.Trace($"Nothing to trim for the past {interval}");
+-					}
+-				}
+-			}
+-		}
+-	}
+-}

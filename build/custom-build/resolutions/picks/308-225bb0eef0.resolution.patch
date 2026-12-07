@@ -1,0 +1,766 @@
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.Bidi.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.Bidi.cs
+index e01c1c8682242c9a9b95d4bd2afc501df9343166..a4e8a889c8dcee1a9b70f35ce47f4119df233506 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.Bidi.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.Bidi.cs
+@@ -56,6 +56,29 @@ public partial class Given_RichEditBox
+ 		}
+ 	}
+ 
++	[TestMethod]
++	[DataRow(FlowDirection.LeftToRight)]
++	[DataRow(FlowDirection.RightToLeft)]
++	public async Task When_Information_Separator_In_Text(FlowDirection flowDirection)
++	{
++		// U+001E is a paragraph separator to the bidi algorithm, but, as on WinUI, the text stays on one line.
++		try
++		{
++			var (host, sut) = await ShowRichEditBox(flowDirection);
++			const string text = "abc\u001Edéf";
++			sut.Document.SetText(TextSetOptions.None, text);
++			sut.Document.GetRange(0, text.Length).CharacterFormat.ForegroundColor = Colors.Red;
++
++			var (top, bottom) = InkY(await Capture(host), Colors.Red);
++
++			Assert.IsTrue(bottom >= 0 && bottom - top < 30, $"The text should be drawn on one line: rows {top}..{bottom}.");
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
+ 	[TestMethod]
+ 	[DataRow(false)]
+ 	[DataRow(true)]
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock_Bidi.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock_Bidi.cs
+index e6d433a1b3f1ed7969263d00bfcf8ce858e17864..9d7b90d7942ed17cf70efb6e875718fef28724d0 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock_Bidi.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock_Bidi.cs
+@@ -234,7 +234,19 @@ public class Given_TextBlock_Bidi
+ 	[DataRow(FlowDirection.RightToLeft, false)]
+ 	[DataRow(FlowDirection.LeftToRight, true)]
+ 	[DataRow(FlowDirection.RightToLeft, true)]
+-	public async Task When_Differing_Run_Wraps(FlowDirection controlDirection, bool trimmed)
++	public Task When_Differing_Run_Wraps(FlowDirection controlDirection, bool trimmed)
++		=> AssertDifferingRunWraps(controlDirection, trimmed, "");
++
++	[TestMethod]
++	[DataRow(FlowDirection.LeftToRight, false)]
++	[DataRow(FlowDirection.RightToLeft, false)]
++	[DataRow(FlowDirection.LeftToRight, true)]
++	[DataRow(FlowDirection.RightToLeft, true)]
++	public Task When_Differing_Run_With_Information_Separators_Wraps(FlowDirection controlDirection, bool trimmed)
++		// Every number but the first ends with separators, which split the runs' embeddings (measured on WinUI).
++		=> AssertDifferingRunWraps(controlDirection, trimmed, "\u001C\u001D\u001E");
++
++	private static async Task AssertDifferingRunWraps(FlowDirection controlDirection, bool trimmed, string separators)
+ 	{
+ 		// One number per colour, each its own run in the direction opposite to the control's, so that lines break (or the
+ 		// line is trimmed) inside the embedding. Numbers, unlike Latin words, read right to left in a right-to-left
+@@ -244,7 +256,7 @@ public class Given_TextBlock_Bidi
+ 		var sut = CreateTextBlock(controlDirection, R(controlDirection is FlowDirection.LeftToRight ? "x " : RLM + "x ", Colors.Black));
+ 		foreach (var (color, index) in colors.Select((color, index) => (color, index)))
+ 		{
+-			sut.Inlines.Add(R(new string((char)('1' + index), 2) + " ", color, runDirection));
++			sut.Inlines.Add(R(new string((char)('1' + index), 2) + separators[..Math.Min(index, separators.Length)] + " ", color, runDirection));
+ 		}
+ 		sut.Width = trimmed ? 150 : 110;
+ 		sut.TextWrapping = trimmed ? TextWrapping.NoWrap : TextWrapping.Wrap;
+@@ -284,8 +296,10 @@ public class Given_TextBlock_Bidi
+ 			{
+ 				for (var i = 1; i < line.Length; i++)
+ 				{
+-					// Within a line, the embedded numbers read in the run's direction.
+-					var inOrder = runDirection is FlowDirection.RightToLeft
++					// Within a line, the embedded numbers read in the run's direction, and those after a separator in the
++					// paragraph's (the control's, here).
++					var direction = separators.Length > 0 && line[i - 1].index > 0 ? controlDirection : runDirection;
++					var inOrder = direction is FlowDirection.RightToLeft
+ 						? line[i].x.Max < line[i - 1].x.Min
+ 						: line[i - 1].x.Max < line[i].x.Min;
+ 					Assert.IsTrue(inOrder, $"Words {line[i - 1].index} and {line[i].index} are out of order: {description}.");
+@@ -377,6 +391,264 @@ public class Given_TextBlock_Bidi
+ 		}
+ 	}
+ 
++	// U+001C-U+001E are paragraph separators to the bidi algorithm (class B), but no line ends at them. As on WinUI, the
++	// text around one stays on one line and in one bidi paragraph, and the character itself draws nothing.
++	[TestMethod]
++	[DataRow(0x1C, FlowDirection.LeftToRight)]
++	[DataRow(0x1C, FlowDirection.RightToLeft)]
++	[DataRow(0x1D, FlowDirection.LeftToRight)]
++	[DataRow(0x1D, FlowDirection.RightToLeft)]
++	[DataRow(0x1E, FlowDirection.LeftToRight)]
++	[DataRow(0x1E, FlowDirection.RightToLeft)]
++	public async Task When_Information_Separator_Between_Latin_Words(int separator, FlowDirection flowDirection)
++	{
++		// The "é" keeps the left-to-right layout off the ASCII shortcut, so it goes through ICU too.
++		var sut = CreateTextBlock(flowDirection, R("abc", Colors.Red), R(((char)separator).ToString(), Colors.Green), R("déf", Colors.Blue));
++
++		try
++		{
++			var (_, bitmap) = await Show(sut);
++			var red = InkX(bitmap, Colors.Red);
++			var blue = InkX(bitmap, Colors.Blue);
++			var description = $"red {red}, blue {blue}";
++
++			Assert.IsTrue(red.Max < blue.Min, $"Expected \"abc déf\": {description}.");
++			AssertOneLine(bitmap, Colors.Red, Colors.Blue);
++			Assert.IsTrue(InkX(bitmap, Colors.Green).IsEmpty, "The separator should draw nothing.");
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[DataRow(0x1C, FlowDirection.LeftToRight)]
++	[DataRow(0x1C, FlowDirection.RightToLeft)]
++	[DataRow(0x1D, FlowDirection.LeftToRight)]
++	[DataRow(0x1D, FlowDirection.RightToLeft)]
++	[DataRow(0x1E, FlowDirection.LeftToRight)]
++	[DataRow(0x1E, FlowDirection.RightToLeft)]
++	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWin32 | RuntimeTestPlatforms.NativeWinUI)] // Needs a Hebrew font.
++	public async Task When_Information_Separator_Between_Hebrew_Words(int separator, FlowDirection flowDirection)
++	{
++		var sut = CreateTextBlock(flowDirection, R("אבג", Colors.Red), R(((char)separator).ToString(), Colors.Green), R("דהו", Colors.Blue));
++
++		try
++		{
++			var (_, bitmap) = await Show(sut);
++			var red = InkX(bitmap, Colors.Red);
++			var blue = InkX(bitmap, Colors.Blue);
++
++			Assert.IsTrue(blue.Max < red.Min, $"The second word ({blue}) should be drawn left of the first ({red}).");
++			AssertOneLine(bitmap, Colors.Red, Colors.Blue);
++			Assert.IsTrue(InkX(bitmap, Colors.Green).IsEmpty, "The separator should draw nothing.");
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[DataRow(0x1C, FlowDirection.LeftToRight)]
++	[DataRow(0x1E, FlowDirection.LeftToRight)]
++	[DataRow(0x1E, FlowDirection.RightToLeft)]
++	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWin32 | RuntimeTestPlatforms.NativeWinUI)] // Needs a Hebrew font.
++	public async Task When_Information_Separator_Before_Hebrew(int separator, FlowDirection flowDirection)
++	{
++		// One paragraph, whose first strong character is Latin, so "def" stays right of the Hebrew word. Had the separator
++		// started a right-to-left paragraph, "def" would be drawn left of it.
++		var sut = CreateTextBlock(flowDirection, R("abc", Colors.Red), R(((char)separator).ToString(), Colors.Green), R("אבג ", Colors.Blue), R("def", Colors.Magenta));
++
++		try
++		{
++			var (_, bitmap) = await Show(sut);
++			var red = InkX(bitmap, Colors.Red);
++			var blue = InkX(bitmap, Colors.Blue);
++			var magenta = InkX(bitmap, Colors.Magenta);
++			var description = $"red {red}, blue {blue}, magenta {magenta}";
++
++			Assert.IsTrue(red.Max < blue.Min && blue.Max < magenta.Min, $"Expected \"abc גבא def\": {description}.");
++			AssertOneLine(bitmap, Colors.Red, Colors.Magenta);
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[DataRow(0x1C, FlowDirection.LeftToRight)]
++	[DataRow(0x1D, FlowDirection.LeftToRight)]
++	[DataRow(0x1E, FlowDirection.LeftToRight)]
++	[DataRow(0x1C, FlowDirection.RightToLeft)]
++	[DataRow(0x1D, FlowDirection.RightToLeft)]
++	[DataRow(0x1E, FlowDirection.RightToLeft)]
++	public async Task When_Information_Separator_In_Differing_Run(int separator, FlowDirection controlDirection)
++	{
++		// Measured on WinUI: the separator takes the paragraph's level, as a paragraph separator would, so the run's
++		// embedding is split there and "!!" no longer moves left of "ab" in a right-to-left run. The paragraph goes on: its
++		// first strong character, in "xy", sets the direction of all of it.
++		var runDirection = controlDirection is FlowDirection.LeftToRight ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
++		var sut = CreateTextBlock(controlDirection, R("xy ", Colors.Black), R("ab", Colors.Blue, runDirection), R((char)separator + "!!", Colors.Red, runDirection));
++
++		try
++		{
++			var (_, bitmap) = await Show(sut);
++			var blue = InkX(bitmap, Colors.Blue);
++			var red = InkX(bitmap, Colors.Red);
++			var description = $"blue {blue}, red {red}";
++
++			Assert.IsTrue(blue.Max < red.Min, $"Expected \"!!\" right of \"ab\": {description}.");
++			AssertOneLine(bitmap, Colors.Blue, Colors.Red);
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[DataRow("LF", 0xE0041, FlowDirection.LeftToRight)]
++	[DataRow("LF", 0xE0041, FlowDirection.RightToLeft)]
++	[DataRow("CR", 0xE0041, FlowDirection.LeftToRight)]
++	[DataRow("CRLF", 0xE0041, FlowDirection.LeftToRight)]
++	[DataRow("NEL", 0xE0041, FlowDirection.LeftToRight)]
++	[DataRow("PS", 0xE0041, FlowDirection.LeftToRight)]
++	[DataRow("LF", 0x0301, FlowDirection.LeftToRight)]
++	[DataRow("LF", 0xFE0F, FlowDirection.RightToLeft)]
++	public async Task When_Continuation_Follows_Line_Break(string lineBreak, int continuation, FlowDirection flowDirection)
++	{
++		// A tag character (U+E0041) or a combining mark joins the character before it when shaped, even a line break.
++		// As on WinUI, the line still ends at the break.
++		var separator = lineBreak switch
++		{
++			"LF" => "\n",
++			"CR" => "\r",
++			"CRLF" => "\r\n",
++			"NEL" => "\u0085",
++			"PS" => ((char)0x2029).ToString(),
++			_ => throw new ArgumentOutOfRangeException(nameof(lineBreak)),
++		};
++		var sut = new TextBlock { FontSize = 24, FlowDirection = flowDirection, Foreground = new SolidColorBrush(Colors.Red), Text = "ab" + separator + char.ConvertFromUtf32(continuation) + "cd" };
++
++		try
++		{
++			var (_, bitmap) = await Show(sut);
++
++			Assert.AreEqual(2, InkLines(bitmap, Colors.Red), "Expected two lines.");
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[DataRow(0x1C, FlowDirection.LeftToRight)]
++	[DataRow(0x1E, FlowDirection.RightToLeft)]
++	public async Task When_Information_Separator_Starts_Line(int separator, FlowDirection flowDirection)
++	{
++		var sut = CreateTextBlock(flowDirection, R("abc\n" + (char)separator, Colors.Red), R("déf", Colors.Blue));
++
++		try
++		{
++			var (_, bitmap) = await Show(sut);
++			var (redTop, _) = InkY(bitmap, Colors.Red);
++			var (blueTop, _) = InkY(bitmap, Colors.Blue);
++
++			Assert.AreEqual(1, InkLines(bitmap, Colors.Red), "\"abc\" should take one line.");
++			Assert.AreEqual(1, InkLines(bitmap, Colors.Blue), "\"déf\" should take one line.");
++			Assert.IsTrue(blueTop > redTop + 20, $"\"déf\" (top {blueTop}) should be on the line after \"abc\" (top {redTop}).");
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[DataRow(FlowDirection.LeftToRight)]
++	[DataRow(FlowDirection.RightToLeft)]
++	public async Task When_Information_Separators_With_MaxLines(FlowDirection flowDirection)
++	{
++		var sut = new TextBlock
++		{
++			FontSize = 24,
++			Width = 120,
++			FlowDirection = flowDirection,
++			TextWrapping = TextWrapping.Wrap,
++			MaxLines = 1,
++			Foreground = new SolidColorBrush(Colors.Red),
++			Text = "abc\u001Edéf ghi\u001Cjkl mno\u001Dpqr",
++		};
++
++		try
++		{
++			var (_, bitmap) = await Show(sut);
++
++			Assert.AreEqual(1, InkLines(bitmap, Colors.Red), "Expected one line.");
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	// WinUI ends the override at the separator, as at a paragraph separator, so "d!" is drawn right of "c" there. ICU reads
++	// the separator as a segment separator, which doesn't end it.
++	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
++	public async Task When_Override_Spans_Information_Separator()
++	{
++		var sut = CreateTextBlock(
++			FlowDirection.LeftToRight,
++			R(RLO + "a", Colors.Red), R("b", Colors.Blue), R("\u001C", Colors.Green), R("c", Colors.Magenta), R("d!" + PDF, Colors.Orange));
++
++		try
++		{
++			var (_, bitmap) = await Show(sut);
++			var c = InkX(bitmap, Colors.Magenta);
++			var d = InkX(bitmap, Colors.Orange);
++
++			Assert.IsTrue(d.Max < c.Min, $"The override should reverse \"cd!\": c {c}, d! {d}.");
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	// The number of lines one colour's ink takes: bands of rows with ink, apart by more than a few rows.
++	private static int InkLines(RawBitmap bitmap, Color color)
++	{
++		var lines = 0;
++		var lastRow = -100;
++		for (var y = 0; y < bitmap.Height; y++)
++		{
++			if (!InkX(bitmap, color, y, y).IsEmpty)
++			{
++				if (y - lastRow > 6)
++				{
++					lines++;
++				}
++				lastRow = y;
++			}
++		}
++		return lines;
++	}
++
++	// Text of the two colours sits on one line: their ink starts at the same height.
++	private static void AssertOneLine(RawBitmap bitmap, Color first, Color second)
++	{
++		var (firstTop, firstBottom) = InkY(bitmap, first);
++		var (secondTop, secondBottom) = InkY(bitmap, second);
++		Assert.IsTrue(
++			Math.Abs(firstBottom - secondBottom) < 6 && firstBottom - firstTop < 40 && secondBottom - secondTop < 40,
++			$"Expected one line: rows {firstTop}..{firstBottom} and {secondTop}..{secondBottom}.");
++	}
++
+ 	[TestMethod]
+ 	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)] // Uno's text engine
+ 	public async Task When_Bidi_Buffers_Outlive_SetPara()
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.Bidi.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.Bidi.cs
+index 3abbf85bd2f5fdcfbe99c6d10e119c4afff7eeaa..9818b720a7813163728781e27f77d10c2ebf6891 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.Bidi.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.Bidi.cs
+@@ -37,4 +37,72 @@ public partial class Given_TextBox
+ 			WindowHelper.WindowContent = null;
+ 		}
+ 	}
++
++	[TestMethod]
++	[DataRow(0x1C, FlowDirection.LeftToRight)]
++	[DataRow(0x1C, FlowDirection.RightToLeft)]
++	[DataRow(0x1D, FlowDirection.LeftToRight)]
++	[DataRow(0x1D, FlowDirection.RightToLeft)]
++	[DataRow(0x1E, FlowDirection.LeftToRight)]
++	[DataRow(0x1E, FlowDirection.RightToLeft)]
++	public async Task When_Information_Separator_In_Text(int separator, FlowDirection flowDirection)
++	{
++		// U+001C-U+001E are paragraph separators to the bidi algorithm, but, as on WinUI, the text stays on one line.
++		// The "é" keeps the left-to-right layout off the ASCII shortcut, so it goes through ICU too.
++		var text = "abc" + (char)separator + "déf";
++		var sut = new TextBox
++		{
++			Width = 300,
++			FontSize = 20,
++			FlowDirection = flowDirection,
++			Text = text,
++			Foreground = new SolidColorBrush(Colors.Red),
++			BorderThickness = new Thickness(0),
++		};
++
++		try
++		{
++			var (_, bitmap) = await Show(sut);
++			var (top, bottom) = InkY(bitmap, Colors.Red);
++
++			Assert.AreEqual(text, sut.Text);
++			Assert.IsTrue(bottom >= 0 && bottom - top < 30, $"The text should be drawn on one line: rows {top}..{bottom}.");
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[DataRow(FlowDirection.LeftToRight)]
++	[DataRow(FlowDirection.RightToLeft)]
++	public async Task When_Information_Separator_In_Revealed_Password(FlowDirection flowDirection)
++	{
++		// A masked password lays out bullets only; a revealed one lays out its characters.
++		var sut = new PasswordBox
++		{
++			Width = 300,
++			FontSize = 20,
++			FlowDirection = flowDirection,
++			PasswordRevealMode = PasswordRevealMode.Visible,
++			Password = "abc\u001Edéf",
++			Foreground = new SolidColorBrush(Colors.Red),
++			BorderThickness = new Thickness(0),
++		};
++
++		try
++		{
++			var (_, bitmap) = await Show(sut);
++			var (top, bottom) = InkY(bitmap, Colors.Red);
++
++			// Bullets are about half as tall as "déf" (8 rows to 14 here), whose accent and ascenders reach above them.
++			Assert.IsTrue(bottom - top > 11, $"The password's letters should be drawn, not bullets: rows {top}..{bottom}.");
++			Assert.IsTrue(bottom - top < 30, $"The password should be drawn on one line: rows {top}..{bottom}.");
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
+ }
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Documents/Given_UnicodeTextOptions.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Documents/Given_UnicodeTextOptions.skia.cs
+index 31f72e694a2cb7859baa442649b442f360a5ca0d..38678ed8486d0510d2c6a1e64b1f6087156bf3bb 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Documents/Given_UnicodeTextOptions.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Documents/Given_UnicodeTextOptions.skia.cs
+@@ -251,6 +251,169 @@ public partial class Given_UnicodeTextOptions
+ 		Assert.AreEqual(8, resumed.GetLineForTests(1).End);
+ 	}
+ 
++	[TestMethod]
++	[DataRow(FlowDirection.LeftToRight)]
++	[DataRow(FlowDirection.RightToLeft)]
++	public async Task When_Resumed_Around_Information_Separators(FlowDirection flowDirection)
++	{
++		// U+001C-U+001E end no line. A layout resumed right before or right after one starts its first resumed line there,
++		// and the lines before it end there, so neither crosses the separator. The "é" keeps the left-to-right layout off
++		// the ASCII shortcut.
++		const string Text = "Some words\u001Cthen more\u001D words\u001E to wrap é";
++		var inlines = new Inline[] { R(Text) };
++		await WaitForFonts(inlines, 80, flowDirection);
++
++		AssertEveryResumeMatches(inlines, 80, flowDirection);
++		for (var index = 0; index < Text.Length; index++)
++		{
++			if (Text[index] is not (>= '\u001C' and <= '\u001E'))
++			{
++				continue;
++			}
++			foreach (var resumeIndex in new[] { index, index + 1 })
++			{
++				var resumed = Layout(inlines, 80, flowDirection, options: new() { ResumeIndex = resumeIndex });
++				Assert.AreEqual(1, resumed.FirstResumedLine, $"Resumed at {resumeIndex}: the lines before it");
++				Assert.AreEqual(resumeIndex, resumed.GetLineForTests(0).End, $"Resumed at {resumeIndex}: the end of the line before it");
++				Assert.AreEqual(resumeIndex, resumed.GetLineForTests(1).Start, $"Resumed at {resumeIndex}: the first resumed line's start");
++			}
++		}
++	}
++
++	[TestMethod]
++	public void When_Separator_Or_Any_Bidi_Class_Between_Words()
++	{
++		// Every range of a line that ICU reorders lies within one of ICU's paragraphs: every character of bidi class B, S and
++		// WS, every hard line break, and one character of each other bidi class, the explicit formatting characters included.
++		var characters = new[]
++		{
++			0x0A, 0x0D, 0x1C, 0x1D, 0x1E, 0x85, 0x2029, // B
++			0x09, 0x0B, 0x1F, // S
++			0x0C, 0x20, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200A, 0x2028, 0x205F, 0x3000, // WS
++			'A', 0x05D0, 0x0627, '1', '+', '#', 0x0660, ',', 0x0301, 0x200B, '!', // L, R, AL, EN, ES, ET, AN, CS, NSM, BN, ON
++			0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069, // LRE, RLE, PDF, LRO, RLO, LRI, RLI, FSI, PDI
++		};
++		foreach (var c in characters)
++		{
++			AssertLaysOutBetweenWords(c);
++		}
++	}
++
++	[TestMethod]
++	[Timeout(120_000)]
++	// About 127,000 layouts: 2 s on Skia Desktop (Win32), but 17 s on WASM and more on a phone.
++	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)]
++	public void When_Any_Character_Between_Words()
++	{
++		for (var c = 0; c <= 0xFFFF; c++)
++		{
++			if (c is < 0xD800 or > 0xDFFF)
++			{
++				AssertLaysOutBetweenWords(c);
++			}
++		}
++	}
++
++	private static void AssertLaysOutBetweenWords(int c)
++	{
++		var text = "ab" + (char)c + "cd";
++		try
++		{
++			Layout(new Inline[] { R(text) }, 1000, FlowDirection.RightToLeft);
++			Layout(new Inline[] { R("x "), R(text, FlowDirection.RightToLeft) }, 1000, FlowDirection.LeftToRight);
++		}
++		catch (Exception e)
++		{
++			Assert.Fail($"U+{c:X4}: {e.Message}");
++		}
++	}
++
++	[TestMethod]
++	[DataRow(new[] { 1, 4, 9 }, new[] { 2, 3, 10 }, new[] { 1, 2, 3, 4, 9, 10 })]
++	[DataRow(new[] { 1, 4, 9 }, new[] { 4, 9 }, new[] { 1, 4, 9 })]
++	[DataRow(new[] { 5, 6 }, new[] { 1, 2, 5 }, new[] { 1, 2, 5, 6 })]
++	[DataRow(new int[0], new[] { 3, 7 }, new[] { 3, 7 })]
++	[DataRow(new[] { 3, 7 }, new int[0], new[] { 3, 7 })]
++	public void When_Breaks_Merge(int[] breaks, int[] added, int[] expected)
++	{
++		// Two ascending lists of break positions merge into the first, in order, keeping each position once.
++		var merged = new List<int>(breaks);
++		typeof(UnicodeText).GetMethod("MergeSortedBreaks", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
++			.Invoke(null, [merged, new List<int>(added)]);
++		CollectionAssert.AreEqual(expected, merged);
++	}
++
++	[TestMethod]
++	public void When_Continuation_Follows_Hard_Break()
++	{
++		// HarfBuzz joins a combining mark, a variation selector, a joiner or a tag character to the character before it,
++		// even a line break; the line still ends right after the break, where ICU's paragraph ends.
++		var lineBreaks = new[] { "\n", "\r", "\r\n", "\u000B", "\u000C", "\u0085", char.ConvertFromUtf32(0x2028), char.ConvertFromUtf32(0x2029) };
++		var continuations = new[] { 0x0301, 0x20DD, 0xFE0F, 0x200D, 0x200C, 0xE0020, 0xE0041, 0xE007F, 0x1F3FB };
++		foreach (var lineBreak in lineBreaks)
++		{
++			foreach (var continuation in continuations)
++			{
++				foreach (var flowDirection in new[] { FlowDirection.LeftToRight, FlowDirection.RightToLeft })
++				{
++					var context = $"U+{(int)lineBreak[^1]:X4} then U+{continuation:X4}, {flowDirection}";
++					UnicodeText layout = default;
++					try
++					{
++						layout = Layout(new Inline[] { R("ab" + lineBreak + char.ConvertFromUtf32(continuation) + "cd") }, 1000, flowDirection);
++					}
++					catch (Exception e)
++					{
++						Assert.Fail($"{context}: {e.Message}");
++					}
++
++					Assert.AreEqual(2, layout.LineCount, $"{context}: lines");
++					Assert.AreEqual(2 + lineBreak.Length, layout.GetLineForTests(0).End, $"{context}: the end of the first line");
++				}
++			}
++		}
++	}
++
++	[TestMethod]
++	[DataRow(FlowDirection.LeftToRight)]
++	[DataRow(FlowDirection.RightToLeft)]
++	public void When_Continuation_Follows_Line_Break_Split_Across_Runs(FlowDirection flowDirection)
++	{
++		// The break is found in the whole text, not in a run, so a CRLF split across two runs is one break, and the line
++		// ends after its LF, before the tag character that starts the second run's text.
++		var tag = char.ConvertFromUtf32(0xE0041);
++		var layout = Layout(new Inline[] { R("ab\r"), R("\n" + tag + "cd") }, 1000, flowDirection);
++
++		Assert.AreEqual(2, layout.LineCount);
++		Assert.AreEqual(4, layout.GetLineForTests(0).End);
++	}
++
++	[TestMethod]
++	[DataRow(FlowDirection.LeftToRight)]
++	[DataRow(FlowDirection.RightToLeft)]
++	public async Task When_Resumed_After_Hard_Break_Before_Continuation(FlowDirection flowDirection)
++	{
++		// Resumed right after an LF and right after a CRLF, each followed by a tag character that would join the break.
++		var tag = char.ConvertFromUtf32(0xE0041);
++		var inlines = new Inline[] { R("ab\n" + tag + "cd\r\n" + tag + "ef é") };
++		await WaitForFonts(inlines, 1000, flowDirection);
++
++		AssertEveryResumeMatches(inlines, 1000, flowDirection);
++	}
++
++	[TestMethod]
++	[DataRow("\u001E" + "אבג", FlowDirection.LeftToRight, false)]
++	[DataRow("\u001C" + "אבג", FlowDirection.RightToLeft, true)]
++	[DataRow("\u001D" + "abc", FlowDirection.RightToLeft, true)]
++	[DataRow("אבג" + "\u001E" + "abc", FlowDirection.LeftToRight, true)]
++	[DataRow("abc" + "\u001E" + "אבג", FlowDirection.RightToLeft, false)]
++	public void When_Paragraph_Direction_With_Information_Separator(string text, FlowDirection flowDirection, bool rightToLeft)
++	{
++		// As on WinUI, the search for the paragraph's first strong character stops at the separator; with none before it,
++		// the paragraph takes the control's direction.
++		Assert.AreEqual(rightToLeft, UnicodeText.IsRightToLeftParagraph(text, flowDirection));
++	}
++
+ 	[TestMethod]
+ 	public async Task When_Resumed_At_Text_End()
+ 	{
+diff --git a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.ShapedText.cs b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.ShapedText.cs
+index 9f21be7f0295ffdb77238a51ee773682b511b9e0..30ed4eb16c19bb647081bd2d0b507f6101dd3c0e 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.ShapedText.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.ShapedText.cs
+@@ -399,6 +399,8 @@ internal readonly partial struct UnicodeText
+ 					}
+ 				}
+ 
++				EndShapingRunsAtHardBreaks(text, allAscii, scriptBreaks);
++
+ 				var clusterBreaks = new LinkedList<Cluster>();
+ 				foreach (var shapingRun in new ShapingRunEnumerator(runBreaks, scriptBreaks, bidiBreaks, fontBreaks))
+ 				{
+@@ -653,7 +655,13 @@ internal readonly partial struct UnicodeText
+ 			try
+ 			{
+ 				var length = text.Length;
+-				if (anyRunDiffersOrIsMarked)
++				var firstInformationSeparator = text.AsSpan().IndexOfAnyInRange('\u001C', '\u001E');
++				if (!anyRunDiffersOrIsMarked && firstInformationSeparator >= 0)
++				{
++					bidiText = ArrayPool<char>.Shared.Rent(text.Length);
++					text.CopyTo(0, bidiText, 0, text.Length);
++				}
++				else if (anyRunDiffersOrIsMarked)
+ 				{
+ 					const char LRE = '\u202A', RLE = '\u202B', PDF = '\u202C', LRM = '\u200E', RLM = '\u200F';
+ 					textToBidi = ArrayPool<int>.Shared.Rent(text.Length + 1);
+@@ -701,6 +709,11 @@ internal readonly partial struct UnicodeText
+ 					textToBidi[text.Length] = length;
+ 				}
+ 
++				if (firstInformationSeparator >= 0)
++				{
++					ReplaceInformationSeparators(bidiText!.AsSpan(0, length));
++				}
++
+ 				// ICU reads the text through the pointer setPara stores until the bidi is closed, so it stays pinned until then.
+ 				textPin = GCHandle.Alloc(bidiText ?? (object)text, GCHandleType.Pinned);
+ 				var bidi = ICU.GetMethod<ICU.ubidi_open>()();
+@@ -719,8 +732,23 @@ internal readonly partial struct UnicodeText
+ 				throw;
+ 			}
+ 
+-			// The characters of bidi class B.
+-			static bool IsParagraphSeparator(char c) => c is '\n' or '\r' or (>= '\u001C' and <= '\u001E') or '\u0085' or '\u2029';
++			// The characters that end an ICU paragraph: those of bidi class B, except U+001C-U+001E (see ReplaceInformationSeparators).
++			static bool IsParagraphSeparator(char c) => c is '\n' or '\r' or '\u0085' or '\u2029';
++		}
++
++		// ICU starts a new paragraph at every character of bidi class B, and ubidi_setLine rejects a line that crosses
++		// one. U+001C-U+001E are of that class but end no line, here or on WinUI, which keeps the paragraph's direction
++		// past them, but resets each to the paragraph's level, splitting the embedding around it. ICU reads them as
++		// U+001F, a segment separator (class S), which does the same, so every ICU paragraph ends at a hard line break.
++		private static void ReplaceInformationSeparators(Span<char> text)
++		{
++			for (var i = 0; i < text.Length; i++)
++			{
++				if (text[i] is >= '\u001C' and <= '\u001E')
++				{
++					text[i] = '\u001F';
++				}
++			}
+ 		}
+ 
+ 		public void Dispose()
+diff --git a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
+index 4d9996512fefbaa81dc4cc3c64ce0b47bf383c97..81a5fd53662f4400c4bda9b1008906c541c853ae 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
+@@ -56,6 +56,8 @@ internal readonly partial struct UnicodeText : IParsedText
+ 			return flowDirection is FlowDirection.RightToLeft;
+ 		}
+ 
++		// ICU reads the text as it is: U+001C-U+001E stay the paragraph separators they are, and the search for the first
++		// strong character stops at one, as WinUI's does.
+ 		using var _ = ICU.CreateBiDiAndSetPara(text, 0, text.Length, flowDirection is FlowDirection.RightToLeft ? UBIDI_DEFAULT_RTL : UBIDI_DEFAULT_LTR, out var bidi);
+ 		return ICU.GetMethod<ICU.ubidi_getParaLevel>()(bidi) is UBIDI_RTL;
+ 	}
+@@ -936,8 +938,9 @@ internal readonly partial struct UnicodeText : IParsedText
+ 			var lineRtl = line.paragraphLayout?.RightToLeft ?? _rtl;
+ 			var ellipsisCluster = line.hasEllipsis ? line.clusterLast : null;
+ 			var limit = line.hasEllipsis ? line.clusterLast.Value.start : line.clusterLast.Value.end;
+-			// In ICU's copy, the line ends right after its last character: an embedding character that follows may
+-			// belong to the next paragraph, and ubidi_setLine rejects a line that crosses one.
++			// ubidi_setLine rejects a line that crosses an ICU paragraph. Each of those ends at a hard line break (see
++			// ParagraphBiDi.Create), so a line lies in one, and in ICU's copy the line ends right after its last
++			// character: an embedding character that follows may belong to the next paragraph.
+ 			var bidiLineStart = ToBidiIndex(textToBidi, line.start);
+ 			var bidiLineLimit = limit > line.start ? ToBidiIndex(textToBidi, limit - 1) + 1 : bidiLineStart;
+ 			var lineBidi = ICU.GetMethod<ICU.ubidi_open>()();
+@@ -1200,6 +1203,77 @@ internal readonly partial struct UnicodeText : IParsedText
+ 		return false;
+ 	}
+ 
++	private static readonly global::System.Buffers.SearchValues<char> _hardLineBreaks = global::System.Buffers.SearchValues.Create("\n\v\f\r\u0085\u2028\u2029");
++
++	// A line ends only at a cluster's end, and HarfBuzz joins a continuation character (a combining mark, a variation
++	// selector, a tag character) to the cluster before it, even a line break's; the line would then run past ICU's paragraph
++	// end. Continuations aren't ASCII, so a run is ended after a hard break wherever a non-ASCII character follows it
++	// (where that character's script differs from the break's, the run already ends there).
++	private static void EndShapingRunsAtHardBreaks(string text, bool allAscii, List<int> scriptBreaks)
++	{
++		if (allAscii)
++		{
++			return;
++		}
++
++		List<int>? runEnds = null;
++		var start = 0;
++		int index;
++		while (start < text.Length && (index = text.AsSpan(start).IndexOfAny(_hardLineBreaks)) >= 0)
++		{
++			var end = start + index + 1;
++			if (text[end - 1] == '\r' && end < text.Length && text[end] == '\n')
++			{
++				end++;
++			}
++			if (end < text.Length && text[end] >= 0x80 && !_hardLineBreaks.Contains(text[end]))
++			{
++				(runEnds ??= new()).Add(end);
++			}
++			start = end;
++		}
++
++		if (runEnds is not null)
++		{
++			MergeSortedBreaks(scriptBreaks, runEnds);
++		}
++	}
++
++	// Merges two ascending lists into the first one, in one pass, keeping each position once.
++	// In place, from the back: breaks grows by added's count and fills from its end, then closes the gap a shared
++	// position leaves.
++	private static void MergeSortedBreaks(List<int> breaks, List<int> added)
++	{
++		var i = breaks.Count - 1;
++		var j = added.Count - 1;
++		CollectionsMarshal.SetCount(breaks, breaks.Count + added.Count);
++		var merged = CollectionsMarshal.AsSpan(breaks);
++		var k = merged.Length;
++		while (j >= 0)
++		{
++			if (i >= 0 && merged[i] >= added[j])
++			{
++				if (merged[i] == added[j])
++				{
++					j--;
++				}
++				merged[--k] = merged[i--];
++			}
++			else
++			{
++				merged[--k] = added[j--];
++			}
++		}
++
++		// merged[0..i] were in place already; the rest starts at k.
++		var gap = k - (i + 1);
++		if (gap > 0)
++		{
++			merged[k..].CopyTo(merged[(i + 1)..]);
++			CollectionsMarshal.SetCount(breaks, breaks.Count - gap);
++		}
++	}
++
+ 	// Printable ASCII (plus tab) has no mandatory line breaks and needs no ICU break analysis for NoWrap text.
+ 	private static bool IsAsciiWithoutLineBreaks(string text)
+ 	{

@@ -1,0 +1,43 @@
+diff --git a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.ShapedText.cs b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.ShapedText.cs
+index 3242629bb0..68f45c50c4 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.ShapedText.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.ShapedText.cs
+@@ -337,6 +337,10 @@ internal readonly partial struct UnicodeText
+ 					if (codepoint < 0x80)
+ 					{
+ 						newScript = char.IsAsciiLetter((char)codepoint) ? 25 : 0;
++						if (codepoint == '\r' || codepoint == '\n' && (i == 0 || inlineText[i - 1] != '\r'))
++						{
++							hardLineBreaks++;
++						}
+ 					}
+ 					else
+ 					{
+@@ -365,10 +369,11 @@ internal readonly partial struct UnicodeText
+ 						// marks) stays in the run's fallback font: a font change mid-word splits the shaping run and breaks
+ 						// joining. A letter of its own script still gets the fallback for that script, and an emoji that
+ 						// defaults to text doesn't stay in the emoji font after an emoji (it would draw in colour).
+-						if (newScript is UScriptCommon or UScriptInherited
+-							&& currentFontDetails != state.FontInfo
+-							&& currentFontDetails.FontHandle.ContainsGlyph(codepoint)
+-							&& !(findEmoji && IsTextDefaultEmojiInEmojiFont(codepoint, currentFontDetails)))
++						if (IsDefaultIgnorable(codepoint)
++							|| (newScript is UScriptCommon or UScriptInherited
++								&& currentFontDetails != state.FontInfo
++								&& currentFontDetails.FontHandle.ContainsGlyph(codepoint)
++								&& !(findEmoji && IsTextDefaultEmojiInEmojiFont(codepoint, currentFontDetails))))
+ 						{
+ 							newFontDetails = currentFontDetails;
+ 						}
+diff --git a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
+index 1f523f793e..291b1c065a 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
+@@ -7,6 +7,7 @@ using System.Linq;
+ using System.Numerics;
+ using System.Runtime.CompilerServices;
+ using System.Runtime.InteropServices;
++using System.Text;
+ using System.Threading.Tasks;
+ using Windows.Foundation;
+ using Windows.UI;

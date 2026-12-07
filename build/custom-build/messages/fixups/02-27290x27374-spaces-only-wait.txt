@@ -1,0 +1,10 @@
+test(textblock): Wait for the spaces-only text to load, not to size
+
+#27374 reports WinUI's ActualWidth for a TextBlock: the text's own, 0
+for spaces alone whatever the Width. The spaces-only row of the
+double-tap word test from #27290 waited for a non-zero size and timed
+out; it waits for IsLoaded now.
+
+Fix-up between #27290 and #27374. Upstream it belongs in #27290: the
+wait is right with or without #27374.
+

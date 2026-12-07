@@ -1,0 +1,7 @@
+build: Move local packs to 7.2 and build the macOS library from the tree
+
+The custom build now follows Uno's master on the 7.2 line, at a74db9743f.
+The official macOS runtime packages don't have the native changes of the
+pull requests the branch carries, so the pack takes a libUnoNativeMac
+built from this tree on a Mac: -MacNativeDir has no default any more,
+and the pack stops early without it.

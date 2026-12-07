@@ -1,0 +1,194 @@
+diff --git a/src/Uno.UI.Runtime.WebAssembly.Browser/ts/Runtime/BrowserInvisibleTextBoxViewExtension.ts b/src/Uno.UI.Runtime.WebAssembly.Browser/ts/Runtime/BrowserInvisibleTextBoxViewExtension.ts
+index 8b3f851692..e317d9d1dc 100644
+--- a/src/Uno.UI.Runtime.WebAssembly.Browser/ts/Runtime/BrowserInvisibleTextBoxViewExtension.ts
++++ b/src/Uno.UI.Runtime.WebAssembly.Browser/ts/Runtime/BrowserInvisibleTextBoxViewExtension.ts
+@@ -59,6 +59,19 @@
+ 		// the semantic input. A notification queued for the UI thread carries the count it was taken at, so the TextBox
+ 		// can tell it is behind one of them (see getSelectionState).
+ 		private static pushGeneration: number = 0;
++		// The presses of Enter that are down, by the code of their key ("" for an event that has none, as a
++		// soft keyboard's), so that each is raised once: those whose keydown was seen as Enter's (the ones
++		// BrowserKeyboardInputSource tells the key of are raised by it), and those the line break raised,
++		// release included. A press can outlive the input it started on (a handler moving focus off it),
++		// so an entry lasts until the keyup of its key, wherever that goes, or its next keydown. A keyup that
++		// never comes (the page losing focus while the key is down) leaves the entry until that keydown; a
++		// keyup of the key that comes before it, with no keydown of its own, is taken for the lost one.
++		private static enterKeyDowns = new Set<string>();
++		private static enterLineBreaks = new Set<string>();
++		// The code of the last keydown when it can be Enter's: the line break that follows is that key's.
++		private static lastKeyDownEnterCode: string = "";
++		// Whether BrowserKeyboardInputSource raised the last keydown as Enter's by its key, as it has no code.
++		private static lastKeyDownNamedEnter: boolean;
+ 		// The value the TextBox was last told the input holds, and its version: a keystroke travels as an edit of that value
+ 		// only (see applyEdit and syncEditFromInput). Any other change of the value goes through the whole text.
+ 		private static managedValue: string | null = null;
+@@ -71,7 +84,6 @@
+ 		public static readonly writesEdits: boolean = BrowserInvisibleTextBoxViewExtension.writesEditsFor(
+ 			navigator.userAgent,
+ 			((navigator as any).userAgentData?.brands as { brand: string }[] | undefined)?.map(b => b.brand) ?? null);
+-		private static enterHandledByKeyDown: boolean;
+ 		private static compositionGeneration: number = 0;
+ 
+ 		private static waitingAsyncOnSelectionChange: boolean;
+@@ -1173,6 +1185,9 @@
+ 		private static detachCore() {
+ 			BrowserInvisibleTextBoxViewExtension.detachGeneration++;
+ 			BrowserInvisibleTextBoxViewExtension.currentHandle = 0;
++			// Focus left the text inputs: a line break that comes after this is not the last keydown's.
++			BrowserInvisibleTextBoxViewExtension.lastKeyDownEnterCode = "";
++			BrowserInvisibleTextBoxViewExtension.lastKeyDownNamedEnter = false;
+ 			const wasComposing = BrowserInvisibleTextBoxViewExtension.isCompositionReported;
+ 			// Blur explicitly before removing: the .blur() method dispatches synchronously, so it
+ 			// lands inside the suppression window. WebKit can otherwise defer the implicit blur that
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.IME.cs b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.IME.cs
+index 62bcd9b2aa..f467e78b34 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.IME.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.IME.cs
+@@ -97,20 +97,24 @@ internal sealed partial class TextBoxCore : IImeSessionHost
+ 		// Pending so the text change itself lands the caret here instead of passing through 0.
+ 		SetPendingSelection(selectionStart, selectionLength);
+ 		_textInputRefused = false;
+-		ProcessTextInput(text);
++		ProcessTextInput(text, out var applied);
+ 		var refused = !isTextEcho && Text == textBefore;
+ 
+ 		// The native caret belongs to the native text: a refused edit leaves the caret where the edit started, which the
+-		// platform takes back with the text.
++		// platform takes back with the text. An edit refused without changing the text keeps the TextBox's own selection.
+ 		if (refused)
+ 		{
+ 			_pendingSelection = null;
+ 			Select(selectionStartBefore, selectionLengthBefore);
+ 		}
+-		else
++		else if (applied)
+ 		{
+ 			Select(selectionStart, selectionLength);
+ 		}
++		else
++		{
++			_pendingSelection = null;
++		}
+ 
+ 		OnPlatformTextSynced(refused);
+ 		return !(refused && _textInputRefused);
+@@ -339,15 +343,19 @@ internal sealed partial class TextBoxCore : IImeSessionHost
+ 		}
+ 
+ 		TrySetCurrentlyTyping(true);
+-		if (!textAlreadyApplied)
++		var startIndex = _compositionStartIndex;
++		var committedLength = committedText.Length;
++		if (textAlreadyApplied ? _wasPlatformSyncRefused : !ReplaceCompositionText(committedText))
+ 		{
+-			ReplaceCompositionText(committedText);
++			// A refused commit leaves the composition text that was already there, so report that range.
++			startIndex = Math.Min(startIndex, Text.Length);
++			committedLength = Math.Min(_compositionLength, Text.Length - startIndex);
+ 		}
+ 
+-		var (startIndex, _) = ResetComposition();
++		ResetComposition();
+ 
+ 		// The committed text's own range, not clamped: Skia Android raises this before syncing that text.
+-		_host.RaiseTextCompositionEnded(new TextCompositionEndedEventArgs(startIndex, committedText.Length));
++		_host.RaiseTextCompositionEnded(new TextCompositionEndedEventArgs(startIndex, committedLength));
+ 		InvalidateTextBoxRender();
+ 	}
+ 
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs
+index 1b493ce5c7..b4bc25389f 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs
+@@ -152,19 +152,27 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 		{
+ 			// Pending so the text change itself lands the caret here instead of passing through 0.
+ 			SetPendingSelection(selectionStart, selectionLength);
+-			TextBoxView.UpdateTextFromNative(text);
++			var applied = TextBoxView.UpdateTextFromNative(text);
+ 			refused = Text == textBefore && text != textBefore;
+ 			if (refused)
+ 			{
++				// The next text change mustn't land on the refused edit's caret.
++				_pendingSelection = null;
++
+ 				// Back where the edit started right away: the next key the browser applies lands at the input's caret. The
+ 				// input got the TextBox's text back, which moved its caret, so it gets the selection even when unchanged.
+ 				SelectInternal(selectionStartBefore, selectionLengthBefore);
+ 				TextBoxView.Select(SelectionStart, SelectionLength);
+ 			}
+-			else
++			else if (applied)
+ 			{
+ 				SelectInternal(selectionStart, selectionLength);
+ 			}
++			else
++			{
++				// The native caret belongs to the native text, so a refused edit keeps the TextBox's own selection.
++				_pendingSelection = null;
++			}
+ 		}
+ 		finally
+ 		{
+@@ -181,6 +189,7 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 	{
+ 		if (IsReadOnly)
+ 		{
++			applied = false;
+ 			_textInputRefused = true;
+ 			return Text;
+ 		}
+@@ -1289,8 +1298,6 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 
+ 		_pendingSelection = (start + 1, 0);
+ 		ProcessKeystroke(text);
+-		_clearHistoryOnTextChanged = true;
+-		_suppressCurrentlyTyping = false;
+ 	}
+ 
+ 	private void OnKeyDownSkia(KeyRoutedEventArgs args)
+@@ -1480,9 +1487,9 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 			_pendingSelection = (selectionStart, selectionLength);
+ 		}
+ 
+-		ProcessKeystroke(text);
+-		_clearHistoryOnTextChanged = true;
+-		_suppressCurrentlyTyping = false;
++		var record = _pendingHistoryRecord;
++		_pendingHistoryRecord = null;
++		ProcessKeystroke(text, record);
+ 
+ 		// don't change the caret offset when moving up and down
+ 		if (args.Key is VirtualKey.Up or VirtualKey.Down)
+@@ -1493,13 +1500,13 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 		}
+ 	}
+ 
+-	private void ProcessKeystroke(string text)
++	private void ProcessKeystroke(string text, HistoryRecord? record = null)
+ 	{
+ 		var wasApplyingKeystroke = _isApplyingKeystroke;
+ 		_isApplyingKeystroke = true;
+ 		try
+ 		{
+-			ProcessTextInput(text);
++			ProcessTextInputKeepingHistory(text, record);
+ 		}
+ 		finally
+ 		{
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.cs b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.cs
+index b29d340896..704ff51e46 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.cs
+@@ -799,6 +799,11 @@ internal sealed partial class TextBoxCore
+ 
+ 		if (_host.RaiseBeforeValueChanging(baseString))
+ 		{
++			if (isCoercingInput)
++			{
++				_wasInputCancelled = true;
++			}
++
+ 			_textInputRefused = true;
+ #if __SKIA__
+ 			// On WinUI, when a selection is canceled, the TextBox invokes a bunch of weird

@@ -1,0 +1,109 @@
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.WrappedWidth.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.WrappedWidth.cs
+index 2a13cf0db1..9ee4ffc316 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.WrappedWidth.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.WrappedWidth.cs
+@@ -5,11 +5,8 @@ using Microsoft.UI.Text;
+ using Microsoft.UI.Xaml;
+ using Microsoft.UI.Xaml.Controls;
+ using Uno.UI.RuntimeTests.Helpers;
+-using static Private.Infrastructure.TestServices;
+-
+-#if WINAPPSDK
+ using Uno.UI.Extensions;
+-#endif
++using static Private.Infrastructure.TestServices;
+ 
+ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ {
+@@ -32,7 +29,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			SUT.Document.SetText(TextSetOptions.None, text);
+ 
+ 			await UITestHelper.Load(SUT);
+-			var scrollViewer = SUT.FindFirstChild<ScrollViewer>(viewer => viewer.Name == "ContentElement");
++			var scrollViewer = SUT.FindFirstDescendant<ScrollViewer>(viewer => viewer.Name == "ContentElement");
+ 			Assert.IsNotNull(scrollViewer);
+ 
+ 			// The hanging spaces don't widen the layout of the paragraphs after them.
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.WrappedWidth.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.WrappedWidth.skia.cs
+index 7e0283cd48..52e3315ea6 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.WrappedWidth.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.WrappedWidth.skia.cs
+@@ -5,6 +5,7 @@ using System.Threading.Tasks;
+ using Microsoft.UI.Text;
+ using Microsoft.UI.Xaml;
+ using Microsoft.UI.Xaml.Controls;
++using Uno.UI.Extensions;
+ using Uno.UI.RuntimeTests.Helpers;
+ using static Private.Infrastructure.TestServices;
+ 
+@@ -28,7 +29,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 
+ 			await UITestHelper.Load(SUT);
+ 			var block = GetDisplayBlock(SUT);
+-			var scrollViewer = SUT.FindFirstChild<ScrollViewer>(viewer => viewer.Name == "ContentElement");
++			var scrollViewer = SUT.FindFirstDescendant<ScrollViewer>(viewer => viewer.Name == "ContentElement");
+ 			Assert.IsNotNull(scrollViewer);
+ 
+ 			AssertArrangedAtLayoutWidth(block, scrollViewer, "");
+@@ -59,7 +60,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			await UITestHelper.Load(SUT);
+ 			var block = GetDisplayBlock(SUT);
+ 
+-			var scrollViewer = SUT.FindFirstChild<ScrollViewer>(viewer => viewer.Name == "ContentElement");
++			var scrollViewer = SUT.FindFirstDescendant<ScrollViewer>(viewer => viewer.Name == "ContentElement");
+ 			Assert.IsNotNull(scrollViewer);
+ 
+ 			for (var keystroke = 0; keystroke < 4; keystroke++)
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.WrappedWidth.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.WrappedWidth.cs
+index fc4355f494..fa1cccfbb1 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.WrappedWidth.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.WrappedWidth.cs
+@@ -3,11 +3,8 @@ using System.Threading.Tasks;
+ using Microsoft.UI.Xaml;
+ using Microsoft.UI.Xaml.Controls;
+ using Uno.UI.RuntimeTests.Helpers;
+-using static Private.Infrastructure.TestServices;
+-
+-#if WINAPPSDK
+ using Uno.UI.Extensions;
+-#endif
++using static Private.Infrastructure.TestServices;
+ 
+ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ {
+@@ -35,7 +32,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			};
+ 
+ 			await UITestHelper.Load(SUT);
+-			var scrollViewer = SUT.FindFirstChild<ScrollViewer>(viewer => viewer.Name == "ContentElement");
++			var scrollViewer = SUT.FindFirstDescendant<ScrollViewer>(viewer => viewer.Name == "ContentElement");
+ 			Assert.IsNotNull(scrollViewer);
+ 
+ 			AssertNotScrollableHorizontally(scrollViewer);
+@@ -60,7 +57,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			};
+ 
+ 			await UITestHelper.Load(SUT);
+-			var scrollViewer = SUT.FindFirstChild<ScrollViewer>(viewer => viewer.Name == "ContentElement");
++			var scrollViewer = SUT.FindFirstDescendant<ScrollViewer>(viewer => viewer.Name == "ContentElement");
+ 			Assert.IsNotNull(scrollViewer);
+ 
+ 			Assert.IsTrue(scrollViewer.ScrollableWidth > 0, $"An unwrapped line wider than the box should scroll (ScrollableWidth={scrollViewer.ScrollableWidth}).");
+@@ -86,7 +83,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			};
+ 
+ 			await UITestHelper.Load(host);
+-			var scrollViewer = SUT.FindFirstChild<ScrollViewer>(viewer => viewer.Name == "ContentElement");
++			var scrollViewer = SUT.FindFirstDescendant<ScrollViewer>(viewer => viewer.Name == "ContentElement");
+ 			Assert.IsNotNull(scrollViewer);
+ 
+ 			Assert.AreEqual(200, SUT.ActualWidth, 0.5, "A wrapped box whose text is wider than its slot should take the slot's width.");
+@@ -119,7 +116,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			};
+ 
+ 			await UITestHelper.Load(host);
+-			var scrollViewer = SUT.FindFirstChild<ScrollViewer>(viewer => viewer.Name == "ContentElement");
++			var scrollViewer = SUT.FindFirstDescendant<ScrollViewer>(viewer => viewer.Name == "ContentElement");
+ 			Assert.IsNotNull(scrollViewer);
+ 
+ 			// With no width to wrap at, the box takes its text's width, trailing spaces included.

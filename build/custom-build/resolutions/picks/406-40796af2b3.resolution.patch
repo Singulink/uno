@@ -1,0 +1,1113 @@
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_Flyout.TransientInput.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_Flyout.TransientInput.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..7b4b2ff7d9373de976b1908da56c23c1ba937d04
+--- /dev/null
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_Flyout.TransientInput.cs
+@@ -0,0 +1,391 @@
++using System;
++using System.Threading.Tasks;
++using Microsoft.UI.Xaml;
++using Microsoft.UI.Xaml.Controls;
++using Microsoft.UI.Xaml.Controls.Primitives;
++using Microsoft.UI.Xaml.Media;
++using Microsoft.VisualStudio.TestTools.UnitTesting;
++using Private.Infrastructure;
++using Uno.UI.DevTools.Input;
++using Uno.UI.RuntimeTests.Helpers;
++using Windows.Foundation;
++using Windows.UI.Input.Preview.Injection;
++
++namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
++{
++	public partial class Given_Flyout
++	{
++		// These tests inject the mouse: on native WinUI that would take over the real pointer.
++
++		[TestMethod]
++		[RunsOnUIThread]
++		[DataRow(FlyoutShowMode.Transient, true)]
++		[DataRow(FlyoutShowMode.TransientWithDismissOnPointerMoveAway, true)]
++		[DataRow(FlyoutShowMode.Standard, false)]
++		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
++		public async Task When_Flyout_Dismissed_By_Press_On_Button(FlyoutShowMode showMode, bool expectClick)
++		{
++			var scene = await TransientInputScene.Create();
++			try
++			{
++				await scene.Show(showMode);
++
++				scene.PressAndReleaseOnButtonNearFlyout();
++				await TestServices.WindowHelper.WaitForIdle();
++
++				Assert.IsFalse(scene.Flyout.IsOpen, "The press outside the flyout should close it.");
++				Assert.AreEqual(expectClick ? 1 : 0, scene.Clicks, expectClick
++					? "A transient flyout lets the press that dismisses it through to the element under it."
++					: "A standard flyout keeps the press that dismisses it.");
++			}
++			finally
++			{
++				await scene.DisposeAsync();
++			}
++		}
++
++		[TestMethod]
++		[RunsOnUIThread]
++		[DataRow(FlyoutShowMode.Standard)]
++		[DataRow(FlyoutShowMode.Transient)]
++		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
++		public async Task When_Flyout_OverlayInputPassThroughElement_Set_By_App(FlyoutShowMode showMode)
++		{
++			var scene = await TransientInputScene.Create();
++			try
++			{
++				// The app lets presses through to the first button's container only.
++				scene.Flyout.OverlayInputPassThroughElement = scene.ButtonHost;
++
++				await scene.Show(showMode);
++				scene.PressAndReleaseOnButtonNearFlyout();
++				await TestServices.WindowHelper.WaitForIdle();
++
++				Assert.IsFalse(scene.Flyout.IsOpen);
++				Assert.AreEqual(1, scene.Clicks, "The press on the app's pass-through element should go through.");
++				Assert.AreSame(scene.ButtonHost, scene.Flyout.OverlayInputPassThroughElement, "Closing must keep the app's element.");
++
++				await scene.Show(showMode);
++				Assert.AreSame(scene.ButtonHost, scene.Flyout.OverlayInputPassThroughElement, "Reopening must keep the app's element.");
++
++				scene.PressAndReleaseOnOtherButtonNearFlyout();
++				await TestServices.WindowHelper.WaitForIdle();
++
++				Assert.IsFalse(scene.Flyout.IsOpen);
++				Assert.AreEqual(0, scene.OtherClicks, "A press outside the app's pass-through element should not go through, whatever the show mode.");
++				Assert.AreSame(scene.ButtonHost, scene.Flyout.OverlayInputPassThroughElement);
++			}
++			finally
++			{
++				await scene.DisposeAsync();
++			}
++		}
++
++		[TestMethod]
++		[RunsOnUIThread]
++		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
++		public async Task When_Flyout_Transient_Then_Standard_Press_Does_Not_Pass_Through()
++		{
++			var scene = await TransientInputScene.Create();
++			try
++			{
++				await scene.Show(FlyoutShowMode.Transient);
++				Assert.IsNotNull(scene.Flyout.OverlayInputPassThroughElement, "A transient flyout passes input through to the root.");
++
++				scene.Flyout.Hide();
++				await TestServices.WindowHelper.WaitForIdle();
++				Assert.IsNull(scene.Flyout.OverlayInputPassThroughElement, "The flyout set the root itself, so it lets go of it when it closes.");
++
++				await scene.Show(FlyoutShowMode.Standard);
++				Assert.IsNull(scene.Flyout.OverlayInputPassThroughElement);
++
++				scene.PressAndReleaseOnButtonNearFlyout();
++				await TestServices.WindowHelper.WaitForIdle();
++
++				Assert.IsFalse(scene.Flyout.IsOpen);
++				Assert.AreEqual(0, scene.Clicks, "The transient show must not leak its pass-through into the next standard show.");
++			}
++			finally
++			{
++				await scene.DisposeAsync();
++			}
++		}
++
++		[TestMethod]
++		[RunsOnUIThread]
++		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
++		public async Task When_Flyout_ShowMode_Becomes_Standard_While_Open()
++		{
++			var scene = await TransientInputScene.Create();
++			try
++			{
++				await scene.Show(FlyoutShowMode.Transient);
++				Assert.IsNotNull(scene.Flyout.OverlayInputPassThroughElement);
++
++				// What CommandBarFlyout does when its command bar opens: the user is now interacting with the flyout.
++				scene.Flyout.ShowMode = FlyoutShowMode.Standard;
++				Assert.IsNull(scene.Flyout.OverlayInputPassThroughElement);
++
++				scene.PressAndReleaseOnButtonNearFlyout();
++				await TestServices.WindowHelper.WaitForIdle();
++
++				Assert.IsFalse(scene.Flyout.IsOpen);
++				Assert.AreEqual(0, scene.Clicks);
++			}
++			finally
++			{
++				await scene.DisposeAsync();
++			}
++		}
++
++		[TestMethod]
++		[RunsOnUIThread]
++		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
++		public async Task When_Transient_Flyout_In_ContentDialog_Dismissed_By_Press()
++		{
++			var behind = new Button { HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
++			var behindClicks = 0;
++			behind.Click += (_, _) => behindClicks++;
++			TestServices.WindowHelper.WindowContent = behind;
++			await TestServices.WindowHelper.WaitForLoaded(behind);
++
++			var dialog = new ContentDialog { XamlRoot = TestServices.WindowHelper.XamlRoot };
++			var scene = await TransientInputScene.Create(root =>
++			{
++				dialog.Content = root;
++				_ = dialog.ShowAsync();
++				return Task.FromResult<Action>(dialog.Hide);
++			});
++			try
++			{
++				await scene.Show(FlyoutShowMode.Transient);
++
++				scene.PressAndReleaseOnButtonNearFlyout();
++				await TestServices.WindowHelper.WaitForIdle();
++
++				Assert.IsFalse(scene.Flyout.IsOpen, "The press outside the flyout should close it.");
++				Assert.AreEqual(1, scene.Clicks, "The press should reach the dialog's content under the flyout.");
++				Assert.AreEqual(0, behindClicks, "The press must not reach the window behind the dialog.");
++				Assert.IsTrue(scene.Root.IsLoaded, "The dialog should stay open.");
++			}
++			finally
++			{
++				await scene.DisposeAsync();
++			}
++		}
++
++		[TestMethod]
++		[RunsOnUIThread]
++		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
++		public async Task When_Transient_Flyout_In_Flyout_Dismissed_By_Press()
++		{
++			var behind = new Button { HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
++			var behindClicks = 0;
++			behind.Click += (_, _) => behindClicks++;
++			TestServices.WindowHelper.WindowContent = behind;
++			await TestServices.WindowHelper.WaitForLoaded(behind);
++
++			var outer = new Flyout();
++			var scene = await TransientInputScene.Create(root =>
++			{
++				outer.Content = root;
++				outer.ShowAt(behind);
++				return Task.FromResult<Action>(outer.Hide);
++			});
++			try
++			{
++				await scene.Show(FlyoutShowMode.Transient);
++
++				scene.PressAndReleaseOnButtonNearFlyout();
++				await TestServices.WindowHelper.WaitForIdle();
++
++				Assert.IsFalse(scene.Flyout.IsOpen, "The press outside the inner flyout should close it.");
++				Assert.IsTrue(outer.IsOpen, "The press lands in the outer flyout, which should stay open.");
++				Assert.AreEqual(1, scene.Clicks, "The press should reach the outer flyout's content under the inner one.");
++				Assert.AreEqual(0, behindClicks, "The press must not reach the window behind the outer flyout.");
++			}
++			finally
++			{
++				await scene.DisposeAsync();
++			}
++		}
++
++		[TestMethod]
++		[RunsOnUIThread]
++		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
++		public async Task When_Transient_Flyout_Right_Click_Opens_Context_Menu_Under()
++		{
++			var scene = await TransientInputScene.Create();
++			var contextMenu = new MenuFlyout { Items = { new MenuFlyoutItem { Text = "Context" } } };
++			scene.Button.ContextFlyout = contextMenu;
++			try
++			{
++				await scene.Show(FlyoutShowMode.Transient);
++
++				// WinUI lets right-clicks through the light-dismiss layer (PointerInputProcessor
++				// ShouldEventAlwaysPassThroughPopupLightDismissLayer); a transient flyout lets any press through.
++				var flyoutBounds = scene.FlyoutContent.GetAbsoluteBounds();
++				scene.Mouse.MoveTo(new Point(flyoutBounds.Left + 10, flyoutBounds.Bottom + 20), steps: 1);
++				scene.Mouse.PressRight();
++				// As a real click does, release after the closed flyout's deferred Closed callback, which would otherwise
++				// hide the context menu opened meanwhile (https://github.com/unoplatform/uno/issues/26654).
++				await TestServices.WindowHelper.WaitForIdle();
++				scene.Mouse.ReleaseRight();
++				await TestServices.WindowHelper.WaitForIdle();
++
++				Assert.IsFalse(scene.Flyout.IsOpen, "The right-click outside the flyout should close it.");
++				Assert.IsTrue(contextMenu.IsOpen, "The right-click should open the context menu of the button under it.");
++			}
++			finally
++			{
++				contextMenu.Hide();
++				await scene.DisposeAsync();
++			}
++		}
++
++		[TestMethod]
++		[RunsOnUIThread]
++		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
++		public async Task When_Transient_Flyout_In_Standard_Flyout_Press_Outside_Both()
++		{
++			var behind = new Button { HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
++			var behindClicks = 0;
++			behind.Click += (_, _) => behindClicks++;
++			TestServices.WindowHelper.WindowContent = behind;
++			await TestServices.WindowHelper.WaitForLoaded(behind);
++
++			var outer = new Flyout();
++			var scene = await TransientInputScene.Create(root =>
++			{
++				outer.Content = root;
++				outer.ShowAt(behind);
++				return Task.FromResult<Action>(outer.Hide);
++			});
++			try
++			{
++				await scene.Show(FlyoutShowMode.Transient);
++
++				var outerBounds = scene.Root.GetAbsoluteBounds();
++				var behindBounds = behind.GetAbsoluteBounds();
++				var point = new Point(behindBounds.Right - 10, behindBounds.Bottom - 10);
++				Assert.IsFalse(outerBounds.Contains(point), "The press must land outside both flyouts.");
++				scene.Mouse.MoveTo(point, steps: 1);
++				scene.Mouse.Press();
++				scene.Mouse.Release();
++				await TestServices.WindowHelper.WaitForIdle();
++
++				Assert.IsFalse(scene.Flyout.IsOpen, "The press outside should close the inner flyout.");
++				Assert.IsFalse(outer.IsOpen, "The press outside should close the outer flyout.");
++				// Uno-specific: the outer flyout's light-dismiss layer takes the press, as a Standard flyout eats the
++				// press that dismisses it. WinUI lets it reach the page.
++				Assert.AreEqual(0, behindClicks);
++			}
++			finally
++			{
++				await scene.DisposeAsync();
++			}
++		}
++
++		private sealed class TransientInputScene
++		{
++			private readonly Mouse _mouse;
++			private Action _cleanup;
++
++			private TransientInputScene(Mouse mouse)
++			{
++				_mouse = mouse;
++			}
++
++			public Grid Root { get; private set; }
++			public Grid ButtonHost { get; private set; }
++			public Button Button { get; private set; }
++			public Button OtherButton { get; private set; }
++			public Border Target { get; private set; }
++			public Mouse Mouse => _mouse;
++			public Border FlyoutContent { get; private set; }
++			public Flyout Flyout { get; private set; }
++			public int Clicks { get; private set; }
++			public int OtherClicks { get; private set; }
++
++			public static async Task<TransientInputScene> Create(Func<Grid, Task<Action>> host = null)
++			{
++				var injector = InputInjector.TryCreate() ?? throw new InvalidOperationException("Failed to init the InputInjector");
++				var scene = new TransientInputScene(injector.GetMouse());
++
++				// Two buttons side by side, each filling its half, and a small target between them at the top: the flyout
++				// opens below the target, over both buttons.
++				scene.Button = new Button { HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
++				scene.OtherButton = new Button { HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
++				scene.Button.Click += (_, _) => scene.Clicks++;
++				scene.OtherButton.Click += (_, _) => scene.OtherClicks++;
++				scene.ButtonHost = new Grid { Children = { scene.Button } };
++				Grid.SetColumn(scene.OtherButton, 1);
++				scene.Target = new Border
++				{
++					Width = 20,
++					Height = 20,
++					Background = new SolidColorBrush(Microsoft.UI.Colors.Red),
++					HorizontalAlignment = HorizontalAlignment.Center,
++					VerticalAlignment = VerticalAlignment.Top,
++				};
++				Grid.SetColumnSpan(scene.Target, 2);
++				scene.Root = new Grid
++				{
++					Width = 300,
++					Height = 200,
++					ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition() },
++					Children = { scene.ButtonHost, scene.OtherButton, scene.Target },
++				};
++				scene.FlyoutContent = new Border { Width = 120, Height = 40 };
++				scene.Flyout = new Flyout { Content = scene.FlyoutContent, Placement = FlyoutPlacementMode.Bottom };
++
++				if (host is null)
++				{
++					TestServices.WindowHelper.WindowContent = scene.Root;
++				}
++				else
++				{
++					scene._cleanup = await host(scene.Root);
++				}
++
++				await TestServices.WindowHelper.WaitForLoaded(scene.Root);
++				await TestServices.WindowHelper.WaitForIdle();
++
++				return scene;
++			}
++
++			public async Task Show(FlyoutShowMode showMode)
++			{
++				Flyout.ShowAt(Target, new FlyoutShowOptions { ShowMode = showMode });
++				await TestServices.WindowHelper.WaitForLoaded(FlyoutContent);
++				await TestServices.WindowHelper.WaitForIdle();
++				Assert.IsTrue(Flyout.IsOpen);
++			}
++
++			// 20 px below the flyout, so a flyout that hides when the pointer moves away stays open until the press.
++			public void PressAndReleaseOnButtonNearFlyout()
++				=> PressAndRelease(FlyoutContent.GetAbsoluteBounds().Left + 10);
++
++			public void PressAndReleaseOnOtherButtonNearFlyout()
++				=> PressAndRelease(FlyoutContent.GetAbsoluteBounds().Right - 10);
++
++			private void PressAndRelease(double x)
++			{
++				var flyoutBounds = FlyoutContent.GetAbsoluteBounds();
++				var point = new Point(x, flyoutBounds.Bottom + 20);
++				_mouse.MoveTo(point, steps: 1);
++				_mouse.Press();
++				_mouse.Release();
++			}
++
++			public async Task DisposeAsync()
++			{
++				_mouse.Dispose();
++				Flyout.Hide();
++				_cleanup?.Invoke();
++				TestServices.WindowHelper.WindowContent = null;
++				await TestServices.WindowHelper.WaitForIdle();
++			}
++		}
++	}
++}
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_Flyout.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_Flyout.cs
+index 027e7fda71e75dc6d086eff793c3f4306671b6e6..5e1c47315e9d52dee826419a7199ad4121573f99 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_Flyout.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_Flyout.cs
+@@ -36,7 +36,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ {
+ 	[TestClass]
+ 	[RunsOnUIThread]
+-	public class Given_Flyout
++	public partial class Given_Flyout
+ 	{
+ 		private string GetAllIsOpens() => string.Join(" ", VisualTreeHelper.GetOpenPopupsForXamlRoot(TestServices.WindowHelper.XamlRoot).Select(p => p.IsOpen));
+ 
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_MenuBar.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_MenuBar.cs
+index db5d57a5be31f8c8a2765d8f156e09dedd32699d..68feaa41514bb5347148a7cec16aa2921fc56d00 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_MenuBar.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_MenuBar.cs
+@@ -112,6 +112,33 @@ public class Given_MenuBar
+ 		Assert.AreEqual(FindChild<Grid>(menuBar, "LayoutRoot"), flyout.OverlayInputPassThroughElement);
+ 	}
+ 
++	[TestMethod]
++	// Injects the mouse, which would take over the real pointer on WinUI.
++	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
++	public async Task When_Flyout_Open_And_Press_On_Other_Item_Then_Press_Reaches_It()
++	{
++		var (_, items) = await Load(("File", true, 1), ("Edit", true, 1));
++		var editButton = FindChild<Button>(items[1], "ContentButton");
++		var editPresses = 0;
++		editButton.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => editPresses++), handledEventsToo: true);
++
++		var injector = Windows.UI.Input.Preview.Injection.InputInjector.TryCreate() ?? throw new System.InvalidOperationException("Failed to init the InputInjector");
++		using var mouse = Uno.UI.DevTools.Input.InputInjectorExtensions.GetMouse(injector);
++
++		Invoke(items[0]);
++		await WindowHelper.WaitFor(() => IsFlyoutOpen(items[0]));
++		await WindowHelper.WaitForIdle();
++
++		// The flyout lets presses through to the menu bar (its OverlayInputPassThroughElement), as on WinUI.
++		var editBounds = editButton.GetAbsoluteBounds();
++		mouse.Press(new Windows.Foundation.Point(editBounds.X + editBounds.Width / 2, editBounds.Y + editBounds.Height / 2));
++		mouse.Release();
++		await WindowHelper.WaitForIdle();
++
++		Assert.IsFalse(IsFlyoutOpen(items[0]), "The press outside the flyout should close it.");
++		Assert.AreEqual(1, editPresses, "The press on the other menu bar item should reach it.");
++	}
++
+ 	private static async Task<(MenuBar, MenuBarItem[])> Load(params (string title, bool isEnabled, int childCount)[] definitions)
+ 	{
+ 		var menuBar = new MenuBar();
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.skia.cs
+index 517cd655be64c08bde425523c3309892a6215c6b..82dda846861a5f0f7203dcc1955f7a1b861b3156 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.skia.cs
+@@ -771,6 +771,55 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			}
+ 		}
+ 
++		[TestMethod]
++		public async Task When_Mouse_Drags_In_A_Row_Each_Selects()
++		{
++			// A mouse selection opens the SelectionFlyout in a transient show mode. The next press, next to the flyout,
++			// closes it and must still reach the RichEditBox to start a new selection, as on WinUI.
++			var SUT = new RichEditBox { Width = 480, Height = 320, TextWrapping = TextWrapping.Wrap };
++			try
++			{
++				WindowHelper.WindowContent = SUT;
++				await WindowHelper.WaitForLoaded(SUT);
++				SUT.Document.SetText(TextSetOptions.None, string.Join(" ", Enumerable.Repeat("lorem ipsum dolor sit amet", 40)));
++				await WindowHelper.WaitForIdle();
++				Assert.IsNotNull(SUT.SelectionFlyout);
++
++				var injector = InputInjector.TryCreate() ?? throw new InvalidOperationException("Failed to init the InputInjector");
++				using var mouse = injector.GetMouse();
++
++				// Each drag starts where the previous one ended, under the flyout that drag opened.
++				var drags = new[] { (from: 2, to: 30), (from: 30, to: 8), (from: 8, to: 40), (from: 40, to: 4) };
++				for (var i = 0; i < drags.Length; i++)
++				{
++					var (from, to) = drags[i];
++					if (i > 0)
++					{
++						Assert.IsTrue(SUT.SelectionFlyout.IsOpen, $"Drag {i}: the previous mouse selection should have opened the SelectionFlyout.");
++					}
++
++					mouse.MoveTo(GetTextPoint(SUT, from), steps: 1);
++					mouse.Press();
++					await WindowHelper.WaitForIdle();
++					mouse.MoveTo(GetTextPoint(SUT, to), steps: 10);
++					mouse.Release();
++					await WindowHelper.WaitForIdle();
++
++					var selection = SUT.Document.Selection;
++					var message = $"Drag {i} from {from} to {to} selected {selection.StartPosition}..{selection.EndPosition}.";
++					Assert.IsLessThanOrEqualTo(1, Math.Abs(selection.StartPosition - Math.Min(from, to)), message);
++					Assert.IsLessThanOrEqualTo(1, Math.Abs(selection.EndPosition - Math.Max(from, to)), message);
++
++					await WindowHelper.WaitFor(() => SUT.SelectionFlyout.IsOpen, message: $"Drag {i}: the SelectionFlyout should open.");
++				}
++			}
++			finally
++			{
++				SUT.SelectionFlyout?.Hide();
++				WindowHelper.WindowContent = null;
++			}
++		}
++
+ 		[TestMethod]
+ 		public async Task When_Mouse_Triple_Click_Selects_Logical_Line()
+ 		{
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichTextBlock_Input.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichTextBlock_Input.skia.cs
+index e484297e47a083a806dd6c49f51b2edf98329fd3..c031d7652937db5e516273b640af2d397f46b239 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichTextBlock_Input.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichTextBlock_Input.skia.cs
+@@ -1537,6 +1537,56 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			}
+ 		}
+ 
++		[TestMethod]
++		public async Task When_Touch_Tap_On_Selection_Toggles_Flyout()
++		{
++			var flyout = new Flyout { Content = new Border { Width = 60, Height = 20 } };
++			var sut = new RichTextBlock
++			{
++				IsTextSelectionEnabled = true,
++				SelectionFlyout = flyout,
++				Blocks = { new Paragraph { Inlines = { new Run { Text = "hello uno world" } } } },
++			};
++
++			var bounds = await UITestHelper.Load(sut);
++			try
++			{
++				var point = new Point(bounds.X + 10, bounds.Y + bounds.Height / 2);
++
++				// Each tap with its own injector, so taps a moment apart don't count as a double-tap.
++				void Tap()
++				{
++					var injector = InputInjector.TryCreate() ?? throw new InvalidOperationException("Failed to init the InputInjector");
++					using var finger = injector.GetFinger();
++					finger.Press(point);
++					finger.Release();
++				}
++
++				Tap();
++				await WindowHelper.WaitFor(() => flyout.IsOpen, timeoutMS: 3000, message: "a touch tap on a word selects it and shows the flyout");
++				var selected = sut.SelectedText;
++				Assert.AreEqual("hello", selected.TrimEnd());
++
++				// The tap that closes the transient flyout reaches the RichTextBlock: it must not reopen it.
++				await Task.Delay(600);
++				Tap();
++				await WindowHelper.WaitForIdle();
++				await Task.Delay(300);
++				await WindowHelper.WaitForIdle();
++				Assert.IsFalse(flyout.IsOpen, "a tap on the selection while the flyout shows should hide it");
++				Assert.AreEqual(selected, sut.SelectedText, "the tap must keep the selection");
++
++				await Task.Delay(600);
++				Tap();
++				await WindowHelper.WaitFor(() => flyout.IsOpen, timeoutMS: 3000, message: "tapping the selection again shows the flyout");
++			}
++			finally
++			{
++				flyout.Hide();
++				WindowHelper.WindowContent = null;
++			}
++		}
++
+ 		[TestMethod]
+ 		[Timeout(120_000)]
+ 		public async Task When_Overflow_Is_Clicked_Below_Its_Text()
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock.cs
+index fd65bdb2b4726f705745caf370bbda182c9a6d77..6141323098374b5ffa7d610ede84632add4ab035 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock.cs
+@@ -1566,6 +1566,56 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ #endif
+ 		}
+ 
++		[TestMethod]
++		// Injects touch, which would take over the real pointer on WinUI.
++		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
++		public async Task When_IsTextSelectionEnabled_Touch_Tap_On_Selection_Toggles_Flyout()
++		{
++			var flyout = new Flyout { Content = new Border { Width = 60, Height = 20 } };
++			var sut = new TextBlock
++			{
++				Text = "hello uno world",
++				IsTextSelectionEnabled = true,
++				SelectionFlyout = flyout,
++			};
++
++			var bounds = await UITestHelper.Load(sut);
++			try
++			{
++				var point = new Point(bounds.X + 10, bounds.Y + bounds.Height / 2);
++
++				// Each tap with its own injector, so taps a moment apart don't count as a double-tap.
++				void Tap()
++				{
++					var injector = InputInjector.TryCreate() ?? throw new InvalidOperationException("Failed to init the InputInjector");
++					using var finger = injector.GetFinger();
++					finger.Press(point);
++					finger.Release();
++				}
++
++				Tap();
++				await WindowHelper.WaitFor(() => flyout.IsOpen, timeoutMS: 3000, message: "a touch tap on a word selects it and shows the flyout");
++				Assert.AreEqual("hello", sut.SelectedText.TrimEnd());
++
++				// The tap that closes the transient flyout reaches the TextBlock: it must not reopen it.
++				await Task.Delay(600);
++				Tap();
++				await WindowHelper.WaitForIdle();
++				await Task.Delay(300);
++				await WindowHelper.WaitForIdle();
++				Assert.IsFalse(flyout.IsOpen, "a tap on the selection while the flyout shows should hide it");
++				Assert.AreEqual("hello", sut.SelectedText.TrimEnd(), "the tap must keep the selection");
++
++				await Task.Delay(600);
++				Tap();
++				await WindowHelper.WaitFor(() => flyout.IsOpen, timeoutMS: 3000, message: "tapping the selection again shows the flyout");
++			}
++			finally
++			{
++				flyout.Hide();
++			}
++		}
++
+ 		[TestMethod]
+ #if !HAS_INPUT_INJECTOR
+ 		[Ignore("InputInjector is not supported on this platform.")]
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.skia.cs
+index 6d7ba2e194da8113ab0f9730de1d5e83ea8ff8bb..fe20c6317f3dc0e87e831895961b8eeaac2bd71e 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.skia.cs
+@@ -7641,7 +7641,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			Assert.AreEqual("Text", SUT.SelectedText);
+ 
+ 			// clicking inside the selected area keeps the selection
+-			finger.Press(SUT.GetAbsoluteBoundsRect().GetCenter());
++			finger.Press(GetCaretPoint(SUT, 7));
+ 			finger.Release();
+ 			await WindowHelper.WaitForIdle();
+ 			Assert.AreEqual(TextBoxCore.CaretDisplayMode.CaretWithThumbsBothEndsShowing, SUT.CaretMode);
+@@ -7987,6 +7987,42 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			Assert.AreEqual("Text", SUT.SelectedText, "tapping the selection must not collapse it");
+ 		}
+ 
++		// Native iOS: a selection handle sits over its selection, so tapping it toggles the edit menu like a tap on the
++		// selection. The tap that hides the menu reaches the handle once the transient menu has already closed.
++		[TestMethod]
++		public async Task When_Touch_Tap_On_Handle_Toggles_Flyout_iOS()
++		{
++			using var _ = new DisposableAction(() =>
++				VisualTreeHelper.GetOpenPopupsForXamlRoot(WindowHelper.XamlRoot).ForEach((_, p) => p.IsOpen = false));
++
++			var SUT = await LoadFocusedTextBox_iOS("Some Text");
++			bool IsMenuOpen() => (SUT.SelectionFlyout as TextCommandBarFlyout)?.IsOpen == true;
++
++			var point = GetCaretPoint(SUT, 7);
++			var injector = InputInjector.TryCreate() ?? throw new InvalidOperationException("Failed to init the InputInjector");
++			using (var finger = injector.GetFinger())
++			{
++				finger.Press(point);
++				finger.Release();
++				await WindowHelper.WaitForIdle();
++				finger.Press(point);
++				finger.Release();
++			}
++			await WindowHelper.WaitFor(IsMenuOpen, timeoutMS: 3000, message: "the double-tap should open the edit menu");
++			await UITestHelper.WaitForRender(frameCount: 2); // the handles are laid out per frame
++			Assert.AreEqual("Text", SUT.SelectedText);
++			Assert.IsNotNull(SUT.VisibleGrippersForTesting, "the selected word should show its handles");
++
++			// Tapping the end handle while the menu shows hides it, keeping the selection.
++			await Task.Delay(600); // past the multi-tap window
++			var handle = SUT.VisibleGrippersForTesting!.Value.end.GetAbsoluteBoundsRect();
++			TapAsSeparateGesture(new Point(handle.GetCenter().X, handle.Bottom - 2));
++			await WindowHelper.WaitFor(() => !IsMenuOpen(), message: "tapping a handle while the menu shows should hide it");
++			await Task.Delay(600); // a reopen would come after the multi-tap window
++			Assert.IsFalse(IsMenuOpen(), "the menu must stay hidden");
++			Assert.AreEqual("Text", SUT.SelectedText, "the tap must not change the selection");
++		}
++
+ 		// A selection the app made in code (e.g. a select-all on focus) shows no handles; a tap in it places the caret,
+ 		// or the caret could never be placed in such a field.
+ 		[TestMethod]
+diff --git a/src/Uno.UI/UI/Xaml/Controls/Flyout/FlyoutBase.cs b/src/Uno.UI/UI/Xaml/Controls/Flyout/FlyoutBase.cs
+index 52867efb340c40b7c2cb0b87e900054b0df484fc..48d0e7a7d043c2fe0f2bb10ca304dc1d4adccd76 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/Flyout/FlyoutBase.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/Flyout/FlyoutBase.cs
+@@ -73,6 +73,12 @@ namespace Microsoft.UI.Xaml.Controls.Primitives
+ 		private bool m_openingCanceled;
+ 
+ 		private bool m_shouldTakeFocus = true;
++		private bool m_shouldOverlayPassThroughAllInput;
++		private bool m_ownsOverlayInputPassThroughElement;
++		private (uint PointerId, ulong Timestamp)? m_passedThroughDismissingPress;
++
++		// MUX Reference: FlyoutBase_partial.h m_wrRootVisual, the placement target's public root visual while open.
++		private WeakReference<UIElement> m_wrRootVisual;
+ 
+ 		private InputDeviceType m_inputDeviceTypeUsedToOpen;
+ 
+@@ -311,7 +317,15 @@ namespace Microsoft.UI.Xaml.Controls.Primitives
+ 		}
+ 
+ 		public static DependencyProperty OverlayInputPassThroughElementProperty { get; } =
+-			DependencyProperty.Register(nameof(OverlayInputPassThroughElement), typeof(DependencyObject), typeof(FlyoutBase), new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.ValueDoesNotInheritDataContext));
++			DependencyProperty.Register(
++				nameof(OverlayInputPassThroughElement),
++				typeof(DependencyObject),
++				typeof(FlyoutBase),
++				new FrameworkPropertyMetadata(
++					null,
++					FrameworkPropertyMetadataOptions.ValueDoesNotInheritDataContext,
++					// MUX Reference: FlyoutBase_partial.cpp OnPropertyChanged2, FlyoutBase_OverlayInputPassThroughElement.
++					propertyChangedCallback: (s, e) => ((FlyoutBase)s).m_ownsOverlayInputPassThroughElement = false));
+ 
+ 		/// <summary>
+ 		/// Gets or sets whether a disabled control can receive focus.
+@@ -444,6 +458,15 @@ namespace Microsoft.UI.Xaml.Controls.Primitives
+ 
+ 				m_openingCanceled = true;
+ 
++				m_wrRootVisual = null;
++
++				// Uno-specific: WinUI keeps the root it set until the next Standard show. Letting go of it on close keeps a
++				// flyout that outlives its window from holding that window's tree.
++				if (m_ownsOverlayInputPassThroughElement)
++				{
++					OverlayInputPassThroughElement = null;
++				}
++
+ 				if (_popup != null)
+ 				{
+ 					_popup.IsOpen = false;
+@@ -520,6 +543,9 @@ namespace Microsoft.UI.Xaml.Controls.Primitives
+ 		{
+ 			EnsurePopupCreated();
+ 
++			// Not on Hide: the dismissing press closes the flyout before it reaches the element under it.
++			m_passedThroughDismissingPress = null;
++
+ 			m_hasPlacementOverride = false;
+ 
+ 			if (_isClosedPending)
+@@ -622,10 +648,32 @@ namespace Microsoft.UI.Xaml.Controls.Primitives
+ 
+ 			UpdateStateToShowMode(showOptions?.ShowMode ?? FlyoutShowMode.Standard);
+ 
++			// MUX Reference: FlyoutBase_partial.cpp Open, which keeps the placement target's public root visual
++			// and sets the light dismiss behavior before raising Opening.
++			m_wrRootVisual = VisualTree.GetForElement(placementTarget)?.PublicRootVisual is { } rootVisual
++				? new WeakReference<UIElement>(rootVisual)
++				: null;
++
++			SetPopupLightDismissBehavior();
++
+ 			// Reset forced resizing of width/height to get content's auto dimensions.
+ 			ResetPresenterSize();
+ 
+-			OnOpening();
++			try
++			{
++				OnOpening();
++			}
++			catch
++			{
++				// Uno-specific: an Opening handler that throws leaves the flyout closed; don't keep the window's root.
++				m_wrRootVisual = null;
++				if (m_ownsOverlayInputPassThroughElement)
++				{
++					OverlayInputPassThroughElement = null;
++				}
++
++				throw;
++			}
+ 
+ 			if (m_openingCanceled)
+ 			{
+@@ -669,7 +717,7 @@ namespace Microsoft.UI.Xaml.Controls.Primitives
+ 
+ 		private void UpdateStateToShowMode(FlyoutShowMode showMode)
+ 		{
+-			// TODO Uno: m_shouldHideIfPointerMovesAway and m_shouldOverlayPassThroughAllInput not handled yet.
++			// TODO Uno: m_shouldHideIfPointerMovesAway not handled yet.
+ 
+ 			if (showMode == FlyoutShowMode.Auto)
+ 			{
+@@ -682,12 +730,56 @@ namespace Microsoft.UI.Xaml.Controls.Primitives
+ 			{
+ 				case FlyoutShowMode.Standard:
+ 					m_shouldTakeFocus = true;
++					m_shouldOverlayPassThroughAllInput = false;
+ 					break;
+ 				case FlyoutShowMode.Transient:
++					m_shouldTakeFocus = false;
++					m_shouldOverlayPassThroughAllInput = true;
++					break;
+ 				case FlyoutShowMode.TransientWithDismissOnPointerMoveAway:
+ 					m_shouldTakeFocus = false;
++					m_shouldOverlayPassThroughAllInput = true;
+ 					break;
+ 			}
++
++			if (_popup is { IsOpen: true })
++			{
++				SetPopupLightDismissBehavior();
++			}
++		}
++
++		// Uno-specific: the press that dismissed this flyout and was passed on to the element under it. That element
++		// receives it once the flyout has closed, and can use this to tell the flyout was open when the press began.
++		internal void OnDismissingPressPassedThrough(Input.PointerRoutedEventArgs args)
++			=> m_passedThroughDismissingPress = GetPressKey(args);
++
++		internal bool WasDismissedBy(Input.PointerRoutedEventArgs args)
++			=> m_passedThroughDismissingPress is { } press && press == GetPressKey(args);
++
++		private static (uint PointerId, ulong Timestamp) GetPressKey(Input.PointerRoutedEventArgs args)
++		{
++			var point = args.GetCurrentPoint(null);
++			return (point.PointerId, point.Timestamp);
++		}
++
++		// MUX Reference: FlyoutBase_partial.cpp SetPopupLightDismissBehavior. The popup's IsLightDismissEnabled is kept in
++		// sync by IsLightDismissOverlayEnabled instead.
++		private void SetPopupLightDismissBehavior()
++		{
++			if (m_shouldOverlayPassThroughAllInput)
++			{
++				if (OverlayInputPassThroughElement is null
++					&& m_wrRootVisual is not null
++					&& m_wrRootVisual.TryGetTarget(out var rootVisual))
++				{
++					OverlayInputPassThroughElement = rootVisual;
++					m_ownsOverlayInputPassThroughElement = true;
++				}
++			}
++			else if (m_ownsOverlayInputPassThroughElement)
++			{
++				OverlayInputPassThroughElement = null;
++			}
+ 		}
+ 
+ 		private protected virtual void OnOpening()
+diff --git a/src/Uno.UI/UI/Xaml/Controls/Flyout/FlyoutPopupPanel.cs b/src/Uno.UI/UI/Xaml/Controls/Flyout/FlyoutPopupPanel.cs
+index 361d53f285a9196a4d4f62f6293e031e4a509773..a26222062a17bc5b19890ac0949943e19b5ea3c0 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/Flyout/FlyoutPopupPanel.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/Flyout/FlyoutPopupPanel.cs
+@@ -39,26 +39,35 @@ internal partial class FlyoutBasePopupPanel : PopupPanel
+ 	{
+ 		if (this.Log().IsEnabled(LogLevel.Debug)) this.Log().Debug($"{this.GetDebugName()} Dismissing flyout (OverlayInputPassThroughElement:{Flyout.OverlayInputPassThroughElement.GetDebugIdentifier()}).");
+ 
+-		if (Flyout.OverlayInputPassThroughElement is not UIElement passThroughElement)
++		if (Flyout.OverlayInputPassThroughElement is not UIElement passThroughElement
++			|| XamlRoot?.VisualTree is not { } visualTree)
+ 		{
+ 			return;
+ 		}
+ 
+-		if (!Flyout.GetAllParents(includeCurrent: false).Contains(passThroughElement))
++		// What is under this popup: the main tree and the popups below this one, but not this one nor those opened
++		// above it. A flyout opened from a ContentDialog or another flyout then passes the press to that popup's
++		// content, not to the window behind it.
++		// Uno-specific: every light-dismiss popup's panel covers the window, so a press outside both this flyout and a
++		// Standard flyout under it lands on that flyout's panel, which eats it as a Standard flyout eats its dismissing
++		// press. In WinUI the popup root is the only overlay, and the press reaches the page.
++		var hitTestUnderThis = VisualTreeHelper.DefaultGetTestability.Except(this);
++		if (visualTree.PopupRoot is { } popupRoot)
+ 		{
+-			// The element must be a parent of the Flyout (not 'this') to be able to receive the pointer events.
+-
+-			if (this.Log().IsEnabled(LogLevel.Debug))
+-				this.Log().Debug(
+-					$"{this.GetDebugName()} PassThroughElement ignored as element ({Flyout.OverlayInputPassThroughElement?.GetAllParents().Reverse().Select(elt => elt.GetDebugName()).JoinBy(">") ?? "--null--"})"
+-					+ $" is not a parent of the Flyout ({Flyout.GetAllParents().Select(elt => elt.GetDebugName()).Reverse().JoinBy(">")}).");
+-
+-			return;
++			var isAbove = false;
++			foreach (var popupPanel in popupRoot.Children)
++			{
++				if (isAbove)
++				{
++					hitTestUnderThis = hitTestUnderThis.Except(popupPanel);
++				}
++
++				isAbove |= popupPanel == this;
++			}
+ 		}
+ 
+ 		var point = args.GetCurrentPoint(null);
+-		var hitTestIgnoringThis = VisualTreeHelper.DefaultGetTestability.Except(XamlRoot?.VisualTree.PopupRoot as UIElement ?? this);
+-		var (elementHitUnderOverlay, _) = VisualTreeHelper.HitTest(point.Position, passThroughElement.XamlRoot?.VisualTree.RootElement, hitTestIgnoringThis);
++		var (elementHitUnderOverlay, _) = VisualTreeHelper.HitTest(point.Position, visualTree.RootElement, hitTestUnderThis);
+ 
+ 		if (elementHitUnderOverlay is null)
+ 		{
+@@ -68,17 +77,24 @@ internal partial class FlyoutBasePopupPanel : PopupPanel
+ 			return;
+ 		}
+ 
+-		if (!VisualTreeHelper.EnumerateLogicalAncestors(elementHitUnderOverlay).Contains(passThroughElement))
++		// MUX Reference: PointerInputProcessor.cpp HitTestWithLightDismissAwareness. The root visual as pass-through element
++		// lets everything through, popups included, as they aren't under it. Uno's XamlRoot.Content is the content inside
++		// the window chrome, so it counts as the root too.
++		var passesEverything = passThroughElement == visualTree.PublicRootVisual || passThroughElement == XamlRoot.Content;
++
++		if (!passesEverything
++			&& elementHitUnderOverlay != passThroughElement
++			&& !VisualTreeHelper.EnumerateLogicalAncestors(elementHitUnderOverlay).Contains(passThroughElement))
+ 		{
+ 			if (this.Log().IsEnabled(LogLevel.Debug))
+ 				this.Log().Debug(
+ 					$"{this.GetDebugName()} PassThroughElement ({passThroughElement.GetDebugName()}) ignored as hit-tested element ({elementHitUnderOverlay.GetDebugIdentifier()})"
+-					+ $" is not a child of the PassThroughElement ({VisualTreeHelper.EnumerateLogicalAncestors(elementHitUnderOverlay).Reverse().Select(elt => elt.GetDebugIdentifier()).JoinBy(">") ?? "--null--"}).");
++					+ $" is not in the PassThroughElement ({VisualTreeHelper.EnumerateLogicalAncestors(elementHitUnderOverlay).Reverse().Select(elt => elt.GetDebugIdentifier()).JoinBy(">") ?? "--null--"}).");
+ 
+-			// The element found by the HitTest is not a child of the pass-through element.
+ 			return;
+ 		}
+ 
+-		XamlRoot?.VisualTree.ContentRoot.InputManager.Pointers.ReRoute(args, from: this, to: elementHitUnderOverlay);
++		Flyout.OnDismissingPressPassedThrough(args);
++		visualTree.ContentRoot.InputManager.Pointers.ReRoute(args, from: this, to: elementHitUnderOverlay);
+ 	}
+ }
+diff --git a/src/Uno.UI/UI/Xaml/Controls/Primitives/TextSelectionGripperPresenter.cs b/src/Uno.UI/UI/Xaml/Controls/Primitives/TextSelectionGripperPresenter.cs
+index 3f3c8507c92a337a48cd0d993b47f555b150f766..001f071c5fe74e06c205b0bae0e5dc1a9e4f7bc4 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/Primitives/TextSelectionGripperPresenter.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/Primitives/TextSelectionGripperPresenter.cs
+@@ -61,7 +61,7 @@ internal interface ITextSelectionGripperHost
+ 	/// A gripper was pressed down. Dismiss any open transient selection UI (the selection flyout) so a
+ 	/// fresh interaction starts clean; the gesture result (hold -> context menu, release -> flyout) re-shows it.
+ 	/// </summary>
+-	void OnGripperPressed();
++	void OnGripperPressed(PointerRoutedEventArgs args);
+ 
+ 	/// <summary>
+ 	/// A gripper lost its pointer: after a release, or when the system cancelled the touch mid-drag (which never
+@@ -274,7 +274,7 @@ internal sealed class TextSelectionGripperPresenter
+ 		args.Handled = true;
+ 
+ 		// Dismiss the selection flyout on press; it re-appears on release (or yields to the context menu on hold).
+-		_host.OnGripperPressed();
++		_host.OnGripperPressed(args);
+ 
+ 		var gripper = (CaretWithStemAndThumb)sender;
+ 		if (gripper.CapturePointer(args.Pointer))
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.uno.cs b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.uno.cs
+index 36d374fd03a3770643bc6d43b21d566a1923e0d9..2be37d3bdc8e760561a5768579a9739653c97134 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.uno.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.uno.cs
+@@ -504,7 +504,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 				? _selection.start + _selection.length
+ 				: _selection.start);
+ 
+-		void ITextSelectionGripperHost.OnGripperPressed()
++		void ITextSelectionGripperHost.OnGripperPressed(PointerRoutedEventArgs args)
+ 			=> DismissSelectionFlyoutForPointerPress();
+ 
+ 		void ITextSelectionGripperHost.OnGripperPointerLost() { }
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichTextBlock/RichTextBlock.cs b/src/Uno.UI/UI/Xaml/Controls/RichTextBlock/RichTextBlock.cs
+index 68a5b47261a787e61e7fb72cf4e382c387019b3b..f5149a5c77dd174b04f7d009e897ce80491f6f9c 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichTextBlock/RichTextBlock.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichTextBlock/RichTextBlock.cs
+@@ -42,6 +42,11 @@ namespace Microsoft.UI.Xaml.Controls
+ 		private IDisposable? _foregroundBrushChangedSubscription;
+ 
+ 		private bool _isPressed;
++
++		// The selection when a touch press found the selection flyout open, or closed it on its way in (a transient flyout
++		// passes that press on once closed, see FlyoutBase.WasDismissedBy). A tap that leaves the selection as it was
++		// just closes the flyout, rather than showing it again.
++		private Range? _selectionAtFlyoutClosingPress;
+ 		private Range _selectionOnPointerPressed;
+ 
+ 		private Hyperlink? _hyperlinkOver; // do not use: use HyperlinkOver instead
+@@ -239,6 +244,13 @@ namespace Microsoft.UI.Xaml.Controls
+ 
+ 			that._isPressed = true;
+ 
++			if (e.Pointer.PointerDeviceType is PointerDeviceType.Touch or PointerDeviceType.Pen)
++			{
++				that._selectionAtFlyoutClosingPress = that.SelectionFlyout is { } selectionFlyout && (selectionFlyout.IsOpen || selectionFlyout.WasDismissedBy(e))
++					? that.Selection
++					: null;
++			}
++
+ 			if (that.FindHyperlinkAt(e) is Hyperlink hyperlink)
+ 			{
+ 				if (!that.CapturePointer(e.Pointer))
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichTextBlock/RichTextBlock.mux.cs b/src/Uno.UI/UI/Xaml/Controls/RichTextBlock/RichTextBlock.mux.cs
+index 06e4fd0c7e1ee0ac872a5a0654c699bb49d8e22c..59b466d41247625a277e6be24331776bbb41e55f 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichTextBlock/RichTextBlock.mux.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichTextBlock/RichTextBlock.mux.cs
+@@ -874,6 +874,9 @@ namespace Microsoft.UI.Xaml.Controls
+ 		{
+ 			_isSelectionFlyoutUpdateQueued = false;
+ 
++			var selectionAtFlyoutClosingPress = _selectionAtFlyoutClosingPress;
++			_selectionAtFlyoutClosingPress = null;
++
+ 			if (SelectionFlyout is null || TextControlFlyoutHelper.IsOpen(ContextFlyout))
+ 			{
+ 				return;
+@@ -881,7 +884,9 @@ namespace Microsoft.UI.Xaml.Controls
+ 
+ 			var selectionLength = Math.Abs(Selection.end - Selection.start);
+ 
+-			if (_lastInputDeviceType is PointerDeviceType.Pen or PointerDeviceType.Touch && selectionLength > 0)
++			if (_lastInputDeviceType is PointerDeviceType.Pen or PointerDeviceType.Touch
++				&& selectionLength > 0
++				&& selectionAtFlyoutClosingPress != Selection)
+ 			{
+ 				TextControlFlyoutHelper.ShowAt(SelectionFlyout, this, _lastPointerPosition, FlyoutShowMode.Transient);
+ 			}
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs b/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
+index dcff76eafaf79f687b67315b866d16e93e2255ad..de610828583af83532afdc4090de583bc9667400 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
+@@ -1141,6 +1141,9 @@ namespace Microsoft.UI.Xaml.Controls
+ 				// capture here, and we don't set Handled, so the Holding (long-press -> context menu)
+ 				// and Tapped/Released gestures still fire. Selection happens in OnPointerReleasedForSelectionFlyout.
+ 				that._lastPointerDownPoint = e.GetCurrentPoint(null);
++				that._selectionAtFlyoutClosingPress = that.SelectionFlyout is { } selectionFlyout && (selectionFlyout.IsOpen || selectionFlyout.WasDismissedBy(e))
++					? that.Selection
++					: null;
+ 				// Dismiss the selection flyout on press; the gesture re-shows it (tap) or yields to the context menu (hold).
+ 				that.DismissSelectionFlyoutForPointerPress();
+ 				if (!Internal.TextControlFlyoutHelper.IsOpen(that.ContextFlyout))
+@@ -1547,6 +1550,11 @@ namespace Microsoft.UI.Xaml.Controls
+ 		private bool _grippersShown;
+ 		private Microsoft.UI.Input.PointerPoint? _lastPointerDownPoint;
+ 
++		// The selection when a touch press found the selection flyout open, or closed it on its way in (a transient flyout
++		// passes that press on once closed, see FlyoutBase.WasDismissedBy). A tap that leaves the selection as it was
++		// just closes the flyout, rather than showing it again.
++		private Range? _selectionAtFlyoutClosingPress;
++
+ 		private (Size availableSize, Size outSize, TextAlignment? alignment) _lastParsedTextCreationValues = (Size.Empty, Size.Empty, TextAlignment.Left);
+ 		private IParsedText _parsedText = Microsoft.UI.Xaml.Documents.ParsedText.Empty;
+ 
+@@ -2498,6 +2506,9 @@ namespace Microsoft.UI.Xaml.Controls
+ 			// Reset the queued flag
+ 			_isSelectionFlyoutUpdateQueued = false;
+ 
++			var selectionAtFlyoutClosingPress = _selectionAtFlyoutClosingPress;
++			_selectionAtFlyoutClosingPress = null;
++
+ 			if (!HasSelectionFlyout() || TextControlFlyoutHelper.IsOpen(ContextFlyout))
+ 			{
+ 				return;
+@@ -2515,7 +2526,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 					break;
+ 				case PointerDeviceType.Pen:
+ 				case PointerDeviceType.Touch:
+-					if (selectionLength > 0)
++					if (selectionLength > 0 && selectionAtFlyoutClosingPress != Selection)
+ 					{
+ 						shouldShow = true;
+ 						showMode = FlyoutShowMode.Transient;
+@@ -2637,7 +2648,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 		// A TextBlock doesn't scroll its own content, so there's nothing to bring into view.
+ 		void ITextSelectionGripperHost.ScrollForGripper(bool isEndGripper) { }
+ 
+-		void ITextSelectionGripperHost.OnGripperPressed() => DismissSelectionFlyoutForPointerPress();
++		void ITextSelectionGripperHost.OnGripperPressed(PointerRoutedEventArgs args) => DismissSelectionFlyoutForPointerPress();
+ 
+ 		void ITextSelectionGripperHost.OnGripperPointerLost() { }
+ 
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs
+index 797cf8ee99fbea513910d34ff968805196b7cff2..78d0fee0db0ff18264da42009335aaf611ae3247 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs
+@@ -2004,10 +2004,10 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 		UpdateCaretLoupe(isEndGripper ? SelectionStart + SelectionLength : SelectionStart);
+ 	}
+ 
+-	void ITextSelectionGripperHost.OnGripperPressed()
++	void ITextSelectionGripperHost.OnGripperPressed(PointerRoutedEventArgs args)
+ 	{
+ 		// A tap on a handle toggles the menu, like a tap on the selection (see OnGripperTapped).
+-		_selectionFlyoutOpenAtPress = SelectionFlyout?.IsOpen == true;
++		_selectionFlyoutOpenAtPress = IsSelectionFlyoutOpenAtPress(args);
+ 		// A handle press is a new touch too: drop a menu still waiting on the previous tap.
+ 		CancelDeferredTouchFlyout();
+ 		DismissSelectionFlyoutForPointerPress();
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.pointers.cs b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.pointers.cs
+index ba503de86ddfa166782fe272afe0cd6c4f49d3b4..9067f6ea111549d7c0cfa038c0049ee98b9cdb12 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.pointers.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.pointers.cs
+@@ -256,6 +256,11 @@ internal sealed partial class TextBoxCore
+ 		return at.Width == 0 ? index - 1 : index;
+ 	}
+ 
++	// A press on the TextBox closes its transient selection flyout and is passed on to the TextBox, which then receives it
++	// with the flyout already closed.
++	private bool IsSelectionFlyoutOpenAtPress(PointerRoutedEventArgs args)
++		=> SelectionFlyout is { } flyout && (flyout.IsOpen || flyout.WasDismissedBy(args));
++
+ 	partial void OnPointerPressedPartial(PointerRoutedEventArgs args)
+ 	{
+ 		_isPressed = true;
+@@ -269,7 +274,7 @@ internal sealed partial class TextBoxCore
+ 			// mouse multi-tap path) so a touch double-tap can select a word on release.
+ 			var textPoint = ToTouchTextPoint(args.GetCurrentPoint(TextBoxView.DisplayBlock).Position);
+ 			CountTouchPress(currentPoint, textPoint, GetCharacterIndexAt(textPoint), onHandle: false);
+-			_selectionFlyoutOpenAtPress = SelectionFlyout?.IsOpen == true;
++			_selectionFlyoutOpenAtPress = IsSelectionFlyoutOpenAtPress(args);
+ 			_iosHoldFired = false;
+ 			_touchPressPointer = args.Pointer;
+ 			if (TouchSelectionConvention == TouchTextSelectionConvention.iOS)

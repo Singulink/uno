@@ -1,0 +1,93 @@
+diff --git a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.ShapedText.cs b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.ShapedText.cs
+index 854f1d0334..24d5ec23ec 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.ShapedText.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.ShapedText.cs
+@@ -121,31 +121,33 @@ internal readonly partial struct UnicodeText
+ 			ShapedText? previous,
+ 			Inline[] inlines,
+ 			FlowDirection flowDirection,
++			bool ignoreCharacterSpacing,
+ 			bool paragraphDirectionFromRuns,
+ 			IFontCacheUpdateListener fontListener,
+ 			ShapingCache? shapingCache,
+ 			out FreshShaping? fresh)
+ 		{
+-			if (previous is not null && previous.Matches(inlines, flowDirection, paragraphDirectionFromRuns))
++			if (previous is not null && previous.Matches(inlines, flowDirection, ignoreCharacterSpacing, paragraphDirectionFromRuns))
+ 			{
+ 				fresh = null;
+ 				return previous;
+ 			}
+ 
+-			return Create(inlines, inlines.Length, flowDirection, paragraphDirectionFromRuns, fontListener, shapingCache, inlineContainers: null, resumeIndex: 0, out fresh);
++			return Create(inlines, inlines.Length, flowDirection, ignoreCharacterSpacing, paragraphDirectionFromRuns, fontListener, shapingCache, inlineContainers: null, resumeIndex: 0, out fresh);
+ 		}
+ 
+ 		/// <summary>Shapes text that won't be reused (the inlines may be streamed).</summary>
+ 		internal static ShapedText CreateOnce(
+ 			IEnumerable<Inline> inlines,
+ 			FlowDirection flowDirection,
++			bool ignoreCharacterSpacing,
+ 			bool paragraphDirectionFromRuns,
+ 			IFontCacheUpdateListener fontListener,
+ 			ShapingCache? shapingCache,
+ 			Func<InlineUIContainer, InlineObjectInfo?>? inlineContainers,
+ 			int resumeIndex,
+ 			out FreshShaping? fresh)
+-			=> Create(inlines, reusableInlineCount: -1, flowDirection, paragraphDirectionFromRuns, fontListener, shapingCache, inlineContainers, resumeIndex, out fresh);
++			=> Create(inlines, reusableInlineCount: -1, flowDirection, ignoreCharacterSpacing, paragraphDirectionFromRuns, fontListener, shapingCache, inlineContainers, resumeIndex, out fresh);
+ 
+ 		/// <summary>A copy of the clusters, for a layout to break into lines.</summary>
+ 		internal LinkedList<Cluster> CopyClusters()
+@@ -176,7 +178,7 @@ internal readonly partial struct UnicodeText
+ 			return _lineOpportunityBreaks;
+ 		}
+ 
+-		private bool Matches(Inline[] inlines, FlowDirection flowDirection, bool paragraphDirectionFromRuns)
++		private bool Matches(Inline[] inlines, FlowDirection flowDirection, bool ignoreCharacterSpacing, bool paragraphDirectionFromRuns)
+ 		{
+ 			if (_inlineStates is null
+ 				|| _flowDirection != flowDirection
+@@ -206,6 +208,7 @@ internal readonly partial struct UnicodeText
+ 			IEnumerable<Inline> inlines,
+ 			int reusableInlineCount,
+ 			FlowDirection flowDirection,
++			bool ignoreCharacterSpacing,
+ 			bool paragraphDirectionFromRuns,
+ 			IFontCacheUpdateListener fontListener,
+ 			ShapingCache? shapingCache,
+diff --git a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
+index 24cf1a7fc8..068babdf20 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
+@@ -370,12 +370,12 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 		// The size of an InlineUIContainer is measured when shaping, so a shaping that holds one isn't reused.
+ 		if (previousLayout is not null && inlines is Inline[] inlineArray && inlineContainers is null)
+ 		{
+-			shaped = ShapedText.GetOrCreate(previousLayout is UnicodeText previous ? previous._shapedText : null, inlineArray, flowDirection, options.ParagraphDirectionFromRuns, fontListener, shapingCache, out fresh);
++			shaped = ShapedText.GetOrCreate(previousLayout is UnicodeText previous ? previous._shapedText : null, inlineArray, flowDirection, options.IgnoreCharacterSpacing, options.ParagraphDirectionFromRuns, fontListener, shapingCache, out fresh);
+ 			_shapedText = shaped.IsReusable ? shaped : null;
+ 		}
+ 		else
+ 		{
+-			shaped = ShapedText.CreateOnce(inlines, flowDirection, options.ParagraphDirectionFromRuns, fontListener, shapingCache, inlineContainers, resumeIndex, out fresh);
++			shaped = ShapedText.CreateOnce(inlines, flowDirection, options.IgnoreCharacterSpacing, options.ParagraphDirectionFromRuns, fontListener, shapingCache, inlineContainers, resumeIndex, out fresh);
+ 			_shapedText = null;
+ 		}
+ 		using var freshBiDi = fresh?.BiDi ?? default;
+diff --git a/src/Uno.UI/UI/Xaml/Documents/UnicodeTextOptions.cs b/src/Uno.UI/UI/Xaml/Documents/UnicodeTextOptions.cs
+index 4a618e78aa..b8e49e6f8a 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/UnicodeTextOptions.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/UnicodeTextOptions.cs
+@@ -53,6 +53,11 @@ internal readonly record struct UnicodeTextOptions
+ 	/// </summary>
+ 	public bool? BaseRightToLeft { get; init; }
+ 
++	/// <summary>
++	/// Lays the inlines out without their character spacing.
++	/// </summary>
++	public bool IgnoreCharacterSpacing { get; init; }
++
+ 	/// <summary>
+ 	/// Whether each paragraph takes its base direction from the direction of its runs (all the runs of a paragraph share
+ 	/// one), as a RichEditBox paragraph does from its right-to-left flag, rather than detecting it from its text and

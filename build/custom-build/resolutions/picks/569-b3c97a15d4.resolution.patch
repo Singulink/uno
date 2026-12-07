@@ -1,0 +1,77 @@
+diff --git a/src/Uno.UI.RuntimeTests/Windows/UI/ViewManagement/Given_InputPane.cs b/src/Uno.UI.RuntimeTests/Windows/UI/ViewManagement/Given_InputPane.cs
+index 70ad6ae2e9cbfa647e501ff85ceafd34dd3054bd..3c8c4e70ee45daf3aa1e8525754c3803f2941053 100644
+--- a/src/Uno.UI.RuntimeTests/Windows/UI/ViewManagement/Given_InputPane.cs
++++ b/src/Uno.UI.RuntimeTests/Windows/UI/ViewManagement/Given_InputPane.cs
+@@ -831,8 +831,9 @@ public class Given_InputPane
+ 			await WindowHelper.WaitForIdle();
+ 
+ 			Assert.IsTrue(presenter.ActualHeight > occludedTop, $"Test setup: the calendar ({presenter.ActualHeight:F1}px) must be taller than the area above the keyboard ({occludedTop:F1}).");
+-			Assert.AreEqual(DependencyProperty.UnsetValue, presenter.ReadLocalValue(FrameworkElement.HeightProperty), "The calendar flyout presenter must not be given a height.");
+-			Assert.AreEqual(DependencyProperty.UnsetValue, presenter.ReadLocalValue(FrameworkElement.WidthProperty), "The calendar flyout presenter must not be given a width.");
++			// FlyoutBase::Open sets the presenter's Width and Height to NaN; a resized presenter would have a size instead.
++			Assert.IsTrue(double.IsNaN(presenter.Height), $"The calendar flyout presenter must not be given a height ({presenter.Height}).");
++			Assert.IsTrue(double.IsNaN(presenter.Width), $"The calendar flyout presenter must not be given a width ({presenter.Width}).");
+ 		}
+ 		finally
+ 		{
+diff --git a/src/Uno.UI/UI/Xaml/Controls/Flyout/FlyoutBase.cs b/src/Uno.UI/UI/Xaml/Controls/Flyout/FlyoutBase.cs
+index 014a192b4e29ecf26995f038a1b0caab84f57280..e2710d7d71f7eb4fd345a8cdb64eb2609817fe67 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/Flyout/FlyoutBase.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/Flyout/FlyoutBase.cs
+@@ -670,11 +670,14 @@ namespace Microsoft.UI.Xaml.Controls.Primitives
+ 
+ 			SetPopupLightDismissBehavior();
+ 
+-			// Reset forced resizing of width/height to get content's auto dimensions.
+ 			ResetPresenterSize();
+ 
+ 			// MUX Reference FlyoutBase_partial.cpp, FlyoutBase::Open. Only FlyoutBasePopupPanel measures the presenter with an infinite
+ 			// size and sizes it to its place (OnPresenterPlaced), so only its presenters get Open's sizes.
++			// TODO Uno: the date and time picker flyouts keep the plain PopupPanel, which measures with the window's size rather than
++			// an infinite one (CPopupRoot::MeasureOverride), and doesn't size the presenter to its place. Their LoopingSelectors would
++			// fill it, so their presenters keep their own size and the Width of their style, where WinUI's are NaN: placed, they come
++			// out at their MinWidth (the same value); Full, at the area's width.
+ 			if (GetPresenter() is { } presenter && _popup?.PopupPanel is FlyoutBasePopupPanel)
+ 			{
+ 				if (EffectivePlacement == FlyoutPlacementMode.Full && CanResizePresenter)
+@@ -688,6 +691,12 @@ namespace Microsoft.UI.Xaml.Controls.Primitives
+ 					m_isPresenterHeightResized = true;
+ 					m_presenterSizeBeforeResize = new Size(1, 1);
+ 				}
++				else
++				{
++					// Reset forced resizing of width/height to get content's auto dimensions.
++					presenter.Width = double.NaN;
++					presenter.Height = double.NaN;
++				}
+ 			}
+ 
+ 			try
+@@ -1358,7 +1367,7 @@ namespace Microsoft.UI.Xaml.Controls.Primitives
+ 				{
+ 					if (wasResized)
+ 					{
+-						presenter.ClearValue(property);
++						presenter.SetValue(property, double.NaN);
+ 					}
+ 
+ 					return false;
+@@ -1378,15 +1387,15 @@ namespace Microsoft.UI.Xaml.Controls.Primitives
+ 
+ 			if (GetPresenter() is { } presenter)
+ 			{
+-				// Uno clears the forced size instead of setting NaN, so a FlyoutPresenterStyle Width or Height still applies.
++				// As WinUI, the presenter's own size is NaN, whatever its style sets (FlyoutBase::Open).
+ 				if (m_isPresenterWidthResized)
+ 				{
+-					presenter.ClearValue(FrameworkElement.WidthProperty);
++					presenter.Width = double.NaN;
+ 				}
+ 
+ 				if (m_isPresenterHeightResized)
+ 				{
+-					presenter.ClearValue(FrameworkElement.HeightProperty);
++					presenter.Height = double.NaN;
+ 				}
+ 			}
+ 

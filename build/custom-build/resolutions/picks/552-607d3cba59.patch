@@ -1,0 +1,150 @@
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.ArrangeOtherWidth.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.ArrangeOtherWidth.skia.cs
+index 02b88d8115..08cfa95c0b 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.ArrangeOtherWidth.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.ArrangeOtherWidth.skia.cs
+@@ -80,6 +80,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 				options.Bounds,
+ 				flowDirection,
+ 				alignment,
++				ContentAlignmentRule.FirstRun,
+ 				wrapping,
+ 				trimming,
+ 				spellCheck,
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Documents/Given_UnicodeTextOptions.ShapingCache.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Documents/Given_UnicodeTextOptions.ShapingCache.skia.cs
+index 0902d699d1..629f524035 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Documents/Given_UnicodeTextOptions.ShapingCache.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Documents/Given_UnicodeTextOptions.ShapingCache.skia.cs
+@@ -26,6 +26,7 @@ public partial class Given_UnicodeTextOptions
+ 			TextLineBounds.Full,
+ 			FlowDirection.LeftToRight,
+ 			null,
++			ContentAlignmentRule.FirstRun,
+ 			TextWrapping.Wrap,
+ 			TextTrimming.None,
+ 			false,
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Documents/Given_UnicodeTextOptions.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Documents/Given_UnicodeTextOptions.skia.cs
+index 38678ed848..e41f60fe26 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Documents/Given_UnicodeTextOptions.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Documents/Given_UnicodeTextOptions.skia.cs
+@@ -63,6 +63,7 @@ public partial class Given_UnicodeTextOptions
+ 			TextLineBounds.Full,
+ 			flowDirection,
+ 			null,
++			ContentAlignmentRule.FirstRun,
+ 			wrapping,
+ 			trimming,
+ 			spellCheck,
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.RichTextLayout.cs b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.RichTextLayout.cs
+index 9cc53525a5..8669f1c61b 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.RichTextLayout.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.RichTextLayout.cs
+@@ -345,6 +345,7 @@ partial class RichEditBox
+ 					block.TextLineBounds,
+ 					block.FlowDirection,
+ 					request.Alignment,
++					ContentAlignmentRule.FirstRun,
+ 					block.TextWrapping,
+ 					block.TextTrimming,
+ 					block.IsSpellCheckEnabled,
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs b/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
+index 12ebe501a1..aa360ac3f6 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
+@@ -2031,6 +2031,16 @@ namespace Microsoft.UI.Xaml.Controls
+ 			return desiredSize;
+ 		}
+ 
++		// Which text decides the edge TextAlignment.DetectFromContent aligns to (a block stack's blocks use it too).
++		internal ContentAlignmentRule ContentAlignmentRule => OwningTextBox switch
++		{
++			null => UsesPlainTextPath ? ContentAlignmentRule.FirstParagraph : ContentAlignmentRule.WholeText,
++			// A PasswordBox has no TextAlignment on WinUI; its masked text keeps its place.
++			TextBoxCore { Owner: PasswordBox } => ContentAlignmentRule.FirstRun,
++			TextBoxCore => _textBoxContentRightToLeft ? ContentAlignmentRule.TextBoxRightToLeft : ContentAlignmentRule.TextBox,
++			_ => ContentAlignmentRule.FirstRun,
++		};
++
+ 		private IParsedText ParseText(Size availableSizeWithoutPadding, out Size size)
+ 		{
+ 			_textLayoutObserverForTesting?.Invoke(this, availableSizeWithoutPadding.Width);
+@@ -2059,14 +2069,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 					TextLineBounds,
+ 					FlowDirection,
+ 					adjustedTextAlignment,
+-					OwningTextBox switch
+-					{
+-						null => UsesPlainTextPath ? ContentAlignmentRule.FirstParagraph : ContentAlignmentRule.WholeText,
+-						// A PasswordBox has no TextAlignment on WinUI; its masked text keeps its place.
+-						TextBoxCore { Owner: PasswordBox } => ContentAlignmentRule.FirstRun,
+-						TextBoxCore => _textBoxContentRightToLeft ? ContentAlignmentRule.TextBoxRightToLeft : ContentAlignmentRule.TextBox,
+-						_ => ContentAlignmentRule.FirstRun,
+-					},
++					ContentAlignmentRule,
+ 					TextWrapping,
+ 					TextTrimming,
+ 					IsSpellCheckEnabled,
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBox/TextBoxView.BlockStack.cs b/src/Uno.UI/UI/Xaml/Controls/TextBox/TextBoxView.BlockStack.cs
+index 9b5c0057ad..5c891eafb6 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBox/TextBoxView.BlockStack.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBox/TextBoxView.BlockStack.cs
+@@ -236,6 +236,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 				block.TextLineBounds,
+ 				block.FlowDirection,
+ 				request.Alignment,
++				block.ContentAlignmentRule,
+ 				block.TextWrapping,
+ 				TextTrimming.None,
+ 				block.IsSpellCheckEnabled,
+diff --git a/src/Uno.UI/UI/Xaml/Documents/RichTextServices/Unicode/UnicodeParagraphLayout.cs b/src/Uno.UI/UI/Xaml/Documents/RichTextServices/Unicode/UnicodeParagraphLayout.cs
+index 8da7a7da36..8e3fa72973 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/RichTextServices/Unicode/UnicodeParagraphLayout.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/RichTextServices/Unicode/UnicodeParagraphLayout.cs
+@@ -246,6 +246,7 @@ internal sealed class UnicodeParagraphLayout
+ 			LayoutKey.FlowDirection,
+ 			// The layout tree places each line; the engine only justifies.
+ 			LayoutKey.Justify ? TextAlignment.Justify : TextAlignment.Left,
++			ContentAlignmentRule.FirstRun, // the alignment is given
+ 			LayoutKey.Wrapping,
+ 			Trimming,
+ 			isSpellCheckEnabled: false,
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.InputDirection.cs b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.InputDirection.cs
+index 88732da6ca..d21c094fef 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.InputDirection.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.InputDirection.cs
+@@ -49,7 +49,7 @@ internal sealed partial class TextBoxCore
+ 	private void UpdateCaretParagraphDirection()
+ 	{
+ 		if (IsReadOnly
+-			|| (IsTextAlignmentExplicitlySet && TextAlignment is not TextAlignment.DetectFromContent)
++			|| TextAlignment is not TextAlignment.DetectFromContent
+ 			|| !string.IsNullOrEmpty(Text))
+ 		{
+ 			return;
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.BlockStack.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.BlockStack.skia.cs
+index a9e2bed60b..af26531f65 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.BlockStack.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.BlockStack.skia.cs
+@@ -747,7 +747,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			{
+ 				(new[] { "FontFamily" }, () => box.FontFamily = new FontFamily("Courier New"), () => box.ClearValue(Control.FontFamilyProperty)),
+ 				(new[] { "FontSize", "DefaultFontDetails", "DefaultFontSize", "defaultFontDetails" }, () => box.FontSize = 21, () => box.ClearValue(Control.FontSizeProperty)),
+-				(new[] { "FontWeight" }, () => box.FontWeight = FontWeights.Bold, () => box.ClearValue(Control.FontWeightProperty)),
++				(new[] { "FontWeight", "defaultLineMetricsFont" }, () => box.FontWeight = FontWeights.Bold, () => box.ClearValue(Control.FontWeightProperty)),
+ 				(new[] { "FontStyle" }, () => box.FontStyle = Windows.UI.Text.FontStyle.Italic, () => box.ClearValue(Control.FontStyleProperty)),
+ 				(new[] { "FontStretch", "DefaultFontScaleX" }, () => box.FontStretch = Windows.UI.Text.FontStretch.Condensed, () => box.ClearValue(Control.FontStretchProperty)),
+ 				(new[] { "CharacterSpacing" }, () => block.CharacterSpacing = 50, () => block.CharacterSpacing = 0),
+@@ -768,12 +768,13 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 				(new[] { "AlignmentIncludesTrailingWhitespace", "alignmentIncludesTrailingWhitespace" }, () => block.AlignmentIncludesTrailingWhitespace = true, () => block.AlignmentIncludesTrailingWhitespace = false),
+ 				(new[] { "IgnoreTrailingCharacterSpacing", "ignoreTrailingCharacterSpacing" }, () => block.IgnoreTrailingCharacterSpacing = true, () => block.IgnoreTrailingCharacterSpacing = false),
+ 				(new[] { "FontGeneration", "fontListener" }, () => { stack.Invalidate(); block.InvalidateMeasure(); }, () => { stack.Invalidate(); block.InvalidateMeasure(); }),
++				(new[] { "LineFollowsDrawnFonts", "lineFollowsDrawnFonts" }, () => block.LineFollowsDrawnFontsOverride = true, () => block.LineFollowsDrawnFontsOverride = null),
+ 				(new[] { "UICulture" }, () => { CultureInfo.CurrentUICulture = new CultureInfo("ja-JP"); block.InvalidateMeasure(); }, () => { CultureInfo.CurrentUICulture = previousCulture; block.InvalidateMeasure(); }),
+ 			};
+ 
+ 			// A block's inputs the stack decides, and constants for a text box's blocks. The width is the block's own: a width
+ 			// that keeps its lines only places them (Given_TextBox.ArrangeOtherWidth).
+-			var decided = new[] { "availableSize", "inlines", "maxLines", "textTrimming", "includeTrailingWhitespaceInMeasurement", "endingParagraphLayout", "endingParagraphAlignment", "calculatedSize", "shapingCache", "suppressEndingNewLineLine", "options", "previousLayout" };
++			var decided = new[] { "availableSize", "inlines", "maxLines", "textTrimming", "includeTrailingWhitespaceInMeasurement", "endingParagraphLayout", "endingParagraphAlignment", "calculatedSize", "shapingCache", "suppressEndingNewLineLine", "options", "previousLayout", "contentAlignmentRule", "includeLineGap" };
+ 			var covered = rows.SelectMany(r => r.covers).Concat(decided).ToHashSet();
+ 			var keyMembers = typeof(TextBoxBlockFeed.Key).GetProperties(BindingFlags.Instance | BindingFlags.Public).Select(p => p.Name);
+ 			var parameters = typeof(UnicodeText).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single(c => c.GetParameters().Length > 20).GetParameters().Select(p => p.Name!);

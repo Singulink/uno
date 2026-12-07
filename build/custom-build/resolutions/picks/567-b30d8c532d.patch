@@ -1,0 +1,13 @@
+diff --git a/src/Uno.UI.UnitTests/CompositionTests/Given_WebGpuMaskAtlasKey.cs b/src/Uno.UI.UnitTests/CompositionTests/Given_WebGpuMaskAtlasKey.cs
+index 318d145001..7de33d54dc 100644
+--- a/src/Uno.UI.UnitTests/CompositionTests/Given_WebGpuMaskAtlasKey.cs
++++ b/src/Uno.UI.UnitTests/CompositionTests/Given_WebGpuMaskAtlasKey.cs
+@@ -7,7 +7,7 @@ using Uno.UI.Composition.WebGpu;
+ 
+ namespace Uno.UI.Tests.CompositionTests;
+ 
+-[TestClass]
++[UITestClass]
+ public class Given_WebGpuMaskAtlasKey
+ {
+ 	// A cached recording keeps its atlas entries wherever it is replayed at the same fraction of a pixel

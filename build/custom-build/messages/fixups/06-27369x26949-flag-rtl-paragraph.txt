@@ -1,0 +1,12 @@
+test(text): Flag the paragraph the arrows walk right to left
+
+#26949 reads a RichEditBox paragraph's direction from its RightToLeft
+flag, as WinUI does: off by default, and text set from code doesn't
+set it. The caret test from #27369 set its Hebrew text from code in a
+right-to-left box and pressed Right from the end, expecting to walk
+back through the letters; in a left-to-right paragraph Right stays at
+the end. Flag the paragraph right to left, as the test means.
+
+Fix-up between #27369 and #26949. Upstream it belongs in #27369: the
+flagged paragraph is right to left with or without #26949.
+

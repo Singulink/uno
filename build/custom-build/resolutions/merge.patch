@@ -1,0 +1,17 @@
+diff --git a/src/Uno.UI.Runtime.Win32/ApplicationMode/DataTransfer/DragDrop/Win32DragDropExtension.cs b/src/Uno.UI.Runtime.Win32/ApplicationMode/DataTransfer/DragDrop/Win32DragDropExtension.cs
+index 103ce911ab..7a1c942b8d 100644
+--- a/src/Uno.UI.Runtime.Win32/ApplicationMode/DataTransfer/DragDrop/Win32DragDropExtension.cs
++++ b/src/Uno.UI.Runtime.Win32/ApplicationMode/DataTransfer/DragDrop/Win32DragDropExtension.cs
+@@ -48,12 +48,6 @@ internal partial class Win32DragDropExtension : IDragDropExtension, IDropTarget.
+ 	private bool _isDropTargetHelperUnavailable;
+ 	private bool _isDropTargetHelperEntered; // DragEnter was forwarded to the manager, and no DragLeave or Drop since.
+ 
+-	// From DragEnter to DragLeave or Drop. The manager is apartment-threaded, so it's only used on the UI thread, where OLE calls the drop target.
+-	private unsafe IDropTargetHelper* _dropTargetHelper;
+-	private unsafe IDataObject* _dropTargetHelperDataObject;
+-	private bool _isDropTargetHelperUnavailable;
+-	private bool _isDropTargetHelperEntered; // DragEnter was forwarded to the manager, and no DragLeave or Drop since.
+-
+ 	private readonly uint CFSTR_FILEDESCRIPTOR;
+ 	private readonly uint CFSTR_FILECONTENTS;
+ 

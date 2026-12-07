@@ -1,0 +1,38 @@
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock_Hyperlinks_Input.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock_Hyperlinks_Input.skia.cs
+index 6593ede8bb..090f20861f 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock_Hyperlinks_Input.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock_Hyperlinks_Input.skia.cs
+@@ -79,7 +79,8 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 					SUT.Inlines.Insert(0, hyperlink);
+ 				}
+ 
+-				await UITestHelper.Load(SUT);
++				// "add" loads it empty: 0 wide whatever its Width (WinUI's ActualWidth is the text's own).
++				await UITestHelper.Load(SUT, x => x.IsLoaded);
+ 
+ 				switch (change)
+ 				{
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock_InlinesText.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock_InlinesText.cs
+index d125419d20..ea426ceab3 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock_InlinesText.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock_InlinesText.cs
+@@ -358,7 +358,8 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			AutomationProperties.SetLiveSetting(SUT, AutomationLiveSetting.Polite);
+ 			try
+ 			{
+-				await UITestHelper.Load(SUT);
++				// Empty, it is 0 wide whatever its Width (WinUI's ActualWidth is the text's own).
++				await UITestHelper.Load(SUT, x => x.IsLoaded);
+ 				var peer = FrameworkElementAutomationPeer.CreatePeerForElement(SUT);
+ 				SUT.Inlines.Add(new Run { Text = "a" });
+ 				SUT.Inlines.Add(new Run { Text = "b" });
+@@ -385,7 +386,8 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			AutomationPeer.TestAutomationPeerListener = listener;
+ 			try
+ 			{
+-				await UITestHelper.Load(SUT);
++				// Empty, it is 0 wide whatever its Width (WinUI's ActualWidth is the text's own).
++				await UITestHelper.Load(SUT, x => x.IsLoaded);
+ 				SUT.Inlines.Add(new Run { Text = "a" });
+ 				SUT.Inlines.Add(new Run { Text = "b" });
+ 				listener.Listening = true;

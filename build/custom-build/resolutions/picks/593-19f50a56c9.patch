@@ -1,0 +1,52 @@
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextLayoutView.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextLayoutView.skia.cs
+index 67c875ad1f..11c6d778f0 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextLayoutView.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextLayoutView.skia.cs
+@@ -327,11 +327,11 @@ public class Given_TextLayoutView
+ 				Assert.AreEqual(displayBlock.ParsedText.GetRectForIndex(i).Left, view.GetIndexX(i), 0, $"x of {i}");
+ 			}
+ 
+-			// The IME rect, as it was computed from the caret's left point.
++			// The IME rect, from where the caret is drawn.
+ 			box.Select(6, 0);
+ 			await WindowHelper.WaitForIdle();
+ 			Assert.IsTrue(((IImeSessionHost)box.Core).TryGetCandidateWindowRect(out var candidate));
+-			var caret = displayBlock.ParsedText.GetRectForIndex(6);
++			var caret = displayBlock.ParsedText.GetCaretRect(6, TextBlock.CaretThickness);
+ 			var top = displayBlock.TransformToVisual(null).TransformPoint(new Point(caret.Left, caret.Top));
+ 			AssertRect(new Rect(top.X, top.Y, 1, caret.Height), candidate, 0.001, "candidate rect");
+ 		}
+diff --git a/src/Uno.UI/UI/Xaml/Documents/BlockStackParsedText.cs b/src/Uno.UI/UI/Xaml/Documents/BlockStackParsedText.cs
+index 5b72deec5d..28e78b76b7 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/BlockStackParsedText.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/BlockStackParsedText.cs
+@@ -241,6 +241,12 @@ internal sealed class BlockStackParsedText : IParsedText, ITextLayoutReader
+ 		return Offset(layout.GetRectForIndex(local), entry.Top);
+ 	}
+ 
++	public Rect GetCaretRect(int adjustedIndex, double thickness)
++	{
++		ref readonly var entry = ref At(adjustedIndex);
++		return Offset(entry.Block!.Layout.GetCaretRect(Math.Clamp(adjustedIndex - entry.Start, 0, entry.Length), thickness), entry.Top);
++	}
++
+ 	public TextGeometryPositionInfo GetGeometryPosition(int adjustedIndex)
+ 	{
+ 		ref readonly var entry = ref At(adjustedIndex);
+diff --git a/src/Uno.UI/UI/Xaml/Documents/TextFormatting/TextLayoutView.cs b/src/Uno.UI/UI/Xaml/Documents/TextFormatting/TextLayoutView.cs
+index 2bb11770ef..ec63d7a15c 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/TextFormatting/TextLayoutView.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/TextFormatting/TextLayoutView.cs
+@@ -60,10 +60,10 @@ internal readonly struct TextLayoutView
+ 	public double GetIndexX(int index) => ToElementX(Engine.GetRectForIndex(index).Left);
+ 
+ 	/// <summary>
+-	/// The caret at <paramref name="index"/>, <paramref name="thickness"/> wide on the side the engine draws it. Mapping a
++	/// The caret at <paramref name="index"/>, <paramref name="thickness"/> wide, where the engine draws it. Mapping a
+ 	/// rect whose width is set afterwards would put a mirrored caret one thickness off its ink.
+ 	/// </summary>
+-	public Rect GetCaretRect(int index, double thickness) => FromEngine(Engine.GetRectForIndex(index) with { Width = thickness });
++	public Rect GetCaretRect(int index, double thickness) => FromEngine(Engine.GetCaretRect(index, thickness));
+ 
+ 	/// <summary>The caret rect of <see cref="GetGeometryPosition"/>, <paramref name="thickness"/> wide, as <see cref="GetCaretRect"/>.</summary>
+ 	public Rect GetPositionCaretRect(int index, double thickness)

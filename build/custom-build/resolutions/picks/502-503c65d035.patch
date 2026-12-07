@@ -1,0 +1,274 @@
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.RichTextLayout.cs b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.RichTextLayout.cs
+index 9de61a7dc7..ee2e04d210 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.RichTextLayout.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.RichTextLayout.cs
+@@ -174,9 +174,10 @@ partial class RichEditBox
+ 					block.AlignmentIncludesTrailingWhitespace,
+ 					block.IgnoreTrailingCharacterSpacing,
+ 					out size,
+-					_shapingCache,
++					shapingCache: _shapingCache ??= new(),
+ 					includeLineGap: false,
+-					lineFollowsDrawnFonts: true);
++					lineFollowsDrawnFonts: true,
++					options: new UnicodeTextOptions { ParagraphDirectionFromRuns = true });
+ 			}
+ 
+ 			var layoutKey = new RichParagraphLayoutKey(
+@@ -353,14 +354,12 @@ partial class RichEditBox
+ 					source._layoutForeground,
+ 					block.AlignmentIncludesTrailingWhitespace,
+ 					block.IgnoreTrailingCharacterSpacing,
+-					out var paragraphSize,
+-					_shapingCache,
+-					suppressEndingNewLineLine,
++					out size,
++					shapingCache: source.BlockShapingCache,
++					suppressEndingNewLineLine: !request.IsLast,
+ 					includeLineGap: false,
+-					lineFollowsDrawnFonts: true);
+-				paragraph.StoreLayout(layoutKey, parsedText, paragraphSize);
+-				_paragraphLayoutRebuildCount++;
+-				layoutChanged = true;
++					lineFollowsDrawnFonts: true,
++					options: new UnicodeTextOptions { BaseRightToLeft = request.BaseRightToLeft, ParagraphDirectionFromRuns = true });
+ 			}
+ 		}
+ 
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs b/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
+index c5f061997d..d4ffb72b0a 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
+@@ -1845,7 +1845,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 			// TextBox's display block is told of every change to its text.
+ 			Size desiredSize;
+ 			if (ParsedText is UnicodeText { HasInlineObjects: false } parsed
+-				&& (OwningTextBox is not null || parsed.IsShapingCurrentFor(Inlines.TraversedTree.leafTree, FlowDirection, IgnoresInheritedCharacterSpacing()))
++				&& (OwningTextBox is not null || parsed.IsShapingCurrentFor(Inlines.TraversedTree.leafTree, FlowDirection, IgnoresInheritedCharacterSpacing(), LineFollowsDrawnFonts))
+ 				&& IsTextLayoutValidFor(availableSizeWithoutPadding, exact: true))
+ 			{
+ 				desiredSize = _lastParsedTextCreationValues.outSize;
+diff --git a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.ShapedText.cs b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.ShapedText.cs
+index 6e23104d0d..56e8a49e9b 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.ShapedText.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.ShapedText.cs
+@@ -126,31 +126,37 @@ internal readonly partial struct UnicodeText
+ 			ShapedText? previous,
+ 			Inline[] inlines,
+ 			FlowDirection flowDirection,
++			bool ignoreCharacterSpacing,
++			bool paragraphDirectionFromRuns,
++			FlowDirection? paragraphDirection,
+ 			bool lineFollowsDrawnFonts,
+ 			IFontCacheUpdateListener fontListener,
+ 			ShapingCache? shapingCache,
+ 			out FreshShaping? fresh)
+ 		{
+-			if (previous is not null && previous.Matches(inlines, flowDirection, lineFollowsDrawnFonts))
++			if (previous is not null && previous.Matches(inlines, flowDirection, ignoreCharacterSpacing, paragraphDirectionFromRuns, paragraphDirection, lineFollowsDrawnFonts))
+ 			{
+ 				fresh = null;
+ 				return previous;
+ 			}
+ 
+-			return Create(inlines, inlines.Length, flowDirection, lineFollowsDrawnFonts, fontListener, shapingCache, out fresh);
++			return Create(inlines, inlines.Length, flowDirection, ignoreCharacterSpacing, paragraphDirectionFromRuns, paragraphDirection, lineFollowsDrawnFonts, fontListener, shapingCache, inlineContainers: null, resumeIndex: 0, out fresh);
+ 		}
+ 
+ 		/// <summary>Shapes text that won't be reused (the inlines may be streamed).</summary>
+ 		internal static ShapedText CreateOnce(
+ 			IEnumerable<Inline> inlines,
+ 			FlowDirection flowDirection,
++			bool ignoreCharacterSpacing,
++			bool paragraphDirectionFromRuns,
++			FlowDirection? paragraphDirection,
+ 			bool lineFollowsDrawnFonts,
+ 			IFontCacheUpdateListener fontListener,
+ 			ShapingCache? shapingCache,
+ 			Func<InlineUIContainer, InlineObjectInfo?>? inlineContainers,
+ 			int resumeIndex,
+ 			out FreshShaping? fresh)
+-			=> Create(inlines, reusableInlineCount: -1, flowDirection, lineFollowsDrawnFonts, fontListener, shapingCache, out fresh);
++			=> Create(inlines, reusableInlineCount: -1, flowDirection, ignoreCharacterSpacing, paragraphDirectionFromRuns, paragraphDirection, lineFollowsDrawnFonts, fontListener, shapingCache, inlineContainers, resumeIndex, out fresh);
+ 
+ 		/// <summary>A copy of the clusters, for a layout to break into lines.</summary>
+ 		internal LinkedList<Cluster> CopyClusters()
+@@ -199,7 +205,7 @@ internal readonly partial struct UnicodeText
+ 			return extents;
+ 		}
+ 
+-		private bool Matches(Inline[] inlines, FlowDirection flowDirection, bool lineFollowsDrawnFonts)
++		internal bool Matches(Inline[] inlines, FlowDirection flowDirection, bool ignoreCharacterSpacing, bool paragraphDirectionFromRuns, FlowDirection? paragraphDirection, bool lineFollowsDrawnFonts)
+ 		{
+ 			if (_inlineStates is null
+ 				|| _flowDirection != flowDirection
+@@ -214,7 +220,7 @@ internal readonly partial struct UnicodeText
+ 
+ 			for (var i = 0; i < inlines.Length; i++)
+ 			{
+-				if (InlineState.Read(inlines[i], flowDirection, lineFollowsDrawnFonts) != _inlineStates[i])
++				if (InlineState.Read(inlines[i], flowDirection, ignoreCharacterSpacing, lineFollowsDrawnFonts) != _inlineStates[i])
+ 				{
+ 					return false;
+ 				}
+@@ -230,6 +236,9 @@ internal readonly partial struct UnicodeText
+ 			IEnumerable<Inline> inlines,
+ 			int reusableInlineCount,
+ 			FlowDirection flowDirection,
++			bool ignoreCharacterSpacing,
++			bool paragraphDirectionFromRuns,
++			FlowDirection? paragraphDirection,
+ 			bool lineFollowsDrawnFonts,
+ 			IFontCacheUpdateListener fontListener,
+ 			ShapingCache? shapingCache,
+@@ -265,7 +274,7 @@ internal readonly partial struct UnicodeText
+ 			var inlineIndex = 0;
+ 			foreach (var inline in inlines)
+ 			{
+-				var state = InlineState.Read(inline, flowDirection, lineFollowsDrawnFonts);
++				var state = InlineState.Read(inline, flowDirection, ignoreCharacterSpacing, lineFollowsDrawnFonts);
+ 				if (inlineStates is not null)
+ 				{
+ 					inlineStates[inlineIndex] = state;
+@@ -696,7 +705,8 @@ internal readonly partial struct UnicodeText
+ 
+ 		public override int GetHashCode() => HashCode.Combine(RuntimeHelpers.GetHashCode(Inline), Text, FontInfo);
+ 
+-		internal static InlineState Read(Inline inline, FlowDirection flowDirection, bool lineFollowsDrawnFonts)
++		/// <param name="ignoreCharacterSpacing">Whether the layout draws no character spacing (a plain-text TextBlock's inherited one).</param>
++		internal static InlineState Read(Inline inline, FlowDirection flowDirection, bool ignoreCharacterSpacing, bool lineFollowsDrawnFonts)
+ 		{
+ 			var run = inline as Run;
+ 			return new(
+diff --git a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
+index 16c0dc4807..34809bf4b5 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
+@@ -332,7 +332,8 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 
+ 	private static readonly Brush _blackBrush = new SolidColorBrush(Colors.Black);
+ 	private static readonly Dictionary<int, HashSet<IFontCacheUpdateListener>> _codepointToListeners = new();
+-	private static readonly Dictionary<string, HashSet<IFontCacheUpdateListener>> _fontFamilyToListeners = new();
++	// Texts waiting for a family to load, held weakly: a text that goes away while it waits can be collected.
++	private static readonly Dictionary<string, ConditionalWeakTable<IFontCacheUpdateListener, object?>> _fontFamilyToListeners = new();
+ 	private readonly string _text;
+ 	private readonly List<(float prefixSummedHeight, List<(float sumUntilAfterCluster, LinkedListNode<Cluster> cluster)> prefixSummedWidths, Line line)> _xyTable;
+ 	private readonly List<(int start, int end, LinkedListNode<Cluster> cluster)> _indexToCluster;
+@@ -432,6 +433,7 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 		bool includeLineGap = true,
+ 		FontDetails? defaultLineMetricsFont = null, // the regular face of defaultFontDetails' family, when that is not it
+ 		bool lineFollowsDrawnFonts = false,
++		in UnicodeTextOptions options = default,
+ 		IParsedText? previousLayout = null) // the layout this one replaces, whose shaping is reused if made from the same inputs; null not to keep this one's
+ 	{
+ 		CI.Assert(maxLines >= 0);
+@@ -459,12 +461,12 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 		// The size of an InlineUIContainer is measured when shaping, so a shaping that holds one isn't reused.
+ 		if (previousLayout is not null && inlines is Inline[] inlineArray && inlineContainers is null)
+ 		{
+-			shaped = ShapedText.GetOrCreate(previousLayout is UnicodeText previous ? previous._shapedText : null, inlineArray, flowDirection, lineFollowsDrawnFonts, fontListener, shapingCache, out fresh);
++			shaped = ShapedText.GetOrCreate(previousLayout is UnicodeText previous ? previous._shapedText : null, inlineArray, flowDirection, options.IgnoreCharacterSpacing, options.ParagraphDirectionFromRuns, options.ParagraphDirection, lineFollowsDrawnFonts, fontListener, shapingCache, out fresh);
+ 			_shapedText = shaped.IsReusable ? shaped : null;
+ 		}
+ 		else
+ 		{
+-			shaped = ShapedText.CreateOnce(inlines, flowDirection, lineFollowsDrawnFonts, fontListener, shapingCache, out fresh);
++			shaped = ShapedText.CreateOnce(inlines, flowDirection, options.IgnoreCharacterSpacing, options.ParagraphDirectionFromRuns, options.ParagraphDirection, lineFollowsDrawnFonts, fontListener, shapingCache, inlineContainers, resumeIndex, out fresh);
+ 			_shapedText = null;
+ 		}
+ 		using var freshBiDi = fresh?.BiDi ?? default;
+@@ -546,6 +548,11 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 		// Line breaking changes the clusters (tab widths, line indices, bidi order, ellipsis), so each layout has its own.
+ 		var clusterBreaks = fresh?.Clusters ?? shaped.CopyClusters();
+ 
++		if (resumeIndex > 0 && resumeIndex < _text.Length)
++		{
++			ValidateResumeIndex(_text, clusterBreaks, resumeIndex);
++		}
++
+ 		// WinUI's RichEditBox and single-line TextBox lay text out with RichEdit, whose lines follow the font that draws
+ 		// each character. A line break or a space drawn with a fallback font, as one the run's font has no glyph for is,
+ 		// counts with the run's own font.
+@@ -1512,8 +1519,8 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 	// Whether this layout kept its shaping and the inlines still read as they did for it, by the shaping's own comparison: it
+ 	// sees what changes without invalidating the block (a Run's rich formatting, the UI culture, the symbols font).
+ 	// A TextBlock's layout: its paragraphs take their direction from the text.
+-	internal bool IsShapingCurrentFor(Inline[] inlines, FlowDirection flowDirection, bool ignoreCharacterSpacing)
+-		=> _shapedText is { } shaped && shaped.Matches(inlines, flowDirection, ignoreCharacterSpacing, paragraphDirectionFromRuns: false, paragraphDirection: null);
++	internal bool IsShapingCurrentFor(Inline[] inlines, FlowDirection flowDirection, bool ignoreCharacterSpacing, bool lineFollowsDrawnFonts)
++		=> _shapedText is { } shaped && shaped.Matches(inlines, flowDirection, ignoreCharacterSpacing, paragraphDirectionFromRuns: false, paragraphDirection: null, lineFollowsDrawnFonts);
+ 
+ 	// Printable ASCII (plus tab) has no mandatory line breaks and needs no ICU break analysis for NoWrap text.
+ 	private static bool IsAsciiWithoutLineBreaks(string text)
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs b/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
+index d4ffb72b0a..2a99c1430c 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
+@@ -2230,7 +2230,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 		private FontDetails GetDefaultFontDetails() => GetDefaultFontDetails(FontWeight, FontStretch, FontStyle);
+ 
+ 		// The regular face of the block's family, or null when the block's own face already is it (as Inline.LineMetricsFontInfo).
+-		private FontDetails? GetDefaultLineMetricsFont()
++		internal FontDetails? GetDefaultLineMetricsFont()
+ 			=> FontWeight.Weight == FontWeights.Normal.Weight && FontStretch == FontStretch.Normal && FontStyle == FontStyle.Normal
+ 				? null
+ 				: GetDefaultFontDetails(FontWeights.Normal, FontStretch.Normal, FontStyle.Normal);
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBox/TextBoxView.BlockStack.cs b/src/Uno.UI/UI/Xaml/Controls/TextBox/TextBoxView.BlockStack.cs
+index 9b5c0057ad..ca628032ca 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBox/TextBoxView.BlockStack.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBox/TextBoxView.BlockStack.cs
+@@ -84,6 +84,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 			Brush? Foreground,
+ 			bool AlignmentIncludesTrailingWhitespace,
+ 			bool IgnoreTrailingCharacterSpacing,
++			bool LineFollowsDrawnFonts,
+ 			int FontGeneration,
+ 			double TextScale,
+ 			bool IgnoreTextScaleFactor,
+@@ -150,6 +151,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 				defaultForeground,
+ 				block.AlignmentIncludesTrailingWhitespace,
+ 				block.IgnoreTrailingCharacterSpacing,
++				block.LineFollowsDrawnFonts,
+ 				_stack.FontGeneration,
+ 				Uno.UI.Xaml.Core.CoreServices.Instance.FontScale,
+ 				Uno.UI.FeatureConfiguration.Font.IgnoreTextScaleFactor,
+@@ -250,7 +252,11 @@ namespace Microsoft.UI.Xaml.Controls
+ 				out size,
+ 				_shapingCache,
+ 				suppressEndingNewLineLine: !request.IsLast,
+-				new UnicodeTextOptions { BaseRightToLeft = request.BaseRightToLeft });
++				// As the display block lays out a TextBox's whole text (TextBlock.ParseText).
++				includeLineGap: false,
++				defaultLineMetricsFont: block.LineFollowsDrawnFonts ? null : block.GetDefaultLineMetricsFont(),
++				lineFollowsDrawnFonts: block.LineFollowsDrawnFonts,
++				options: new UnicodeTextOptions { BaseRightToLeft = request.BaseRightToLeft });
+ 		}
+ 	}
+ }
+diff --git a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
+index 34809bf4b5..4ae49fdceb 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
+@@ -1344,7 +1344,7 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 		inlineObjects[objectStart] = (objectStart >= resumeIndex ? measure(container) : null) ?? _emptyInlineObject;
+ 		scriptBreaks.Add(objectStart + 1);
+ 		fontBreaks.Add((objectStart + 1, container.FontInfo));
+-		runBreaks.Add(new RunBreak(objectStart + 1, container.Foreground, flowDirection, false, TextDecorations.None, 0, null));
++		runBreaks.Add(new RunBreak(objectStart + 1, container.LineMetricsFontInfo, container.Foreground, flowDirection, false, TextDecorations.None, 0, null));
+ 		return inlineObjects;
+ 	}
+ 
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.RichTextLayout.cs b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.RichTextLayout.cs
+index ee2e04d210..78ae45569a 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.RichTextLayout.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.RichTextLayout.cs
+@@ -232,6 +232,8 @@ partial class RichEditBox
+ 					block.AlignmentIncludesTrailingWhitespace,
+ 					block.IgnoreTrailingCharacterSpacing,
+ 					out size,
++					includeLineGap: false,
++					lineFollowsDrawnFonts: true,
+ 					options: new UnicodeTextOptions { ParagraphDirectionFromRuns = true });
+ 			}
+ 

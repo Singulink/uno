@@ -1,0 +1,817 @@
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.MaxLength.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.MaxLength.skia.cs
+index bf10716af82751a428d8c0a72ad7672afa4bf1d9..85b6f372724510a272ef22f1371fe93628d29d50 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.MaxLength.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.MaxLength.skia.cs
+@@ -594,6 +594,405 @@ public partial class Given_TextBox_MaxLength
+ 		}
+ 	}
+ 
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	public async Task When_Suggestion_Is_Refused_Then_Undo_And_Redo_Keep_Text()
++	{
++		try
++		{
++			// Not recorded on WinUI: the WinUI recording app can't open the spelling menu. A spelling suggestion is user input: one that doesn't
++			// fit isn't applied, and it leaves no undo step that Redo could apply past MaxLength.
++			var SUT = await LoadFocused("abcde", maxLength: 5);
++
++			SUT.Core.ReplaceWithSuggestion(0, 2, "xyz");
++			await WindowHelper.WaitForIdle();
++			Assert.AreEqual("abcde", SUT.Text);
++			Assert.IsFalse(SUT.CanUndo);
++
++			SUT.Undo();
++			await WindowHelper.WaitForIdle();
++			SUT.Redo();
++			await WindowHelper.WaitForIdle();
++			Assert.AreEqual("abcde", SUT.Text);
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	[DataRow(VirtualKey.Delete, VirtualKeyModifiers.None, 0, 1, DisplayName = "Delete over a selection")]
++	[DataRow(VirtualKey.Back, VirtualKeyModifiers.None, 3, 0, DisplayName = "Backspace")]
++	[DataRow(VirtualKey.Back, VirtualKeyModifiers.Control, 3, 0, DisplayName = "Ctrl+Backspace")]
++	public async Task When_BeforeTextChanging_Cancels_A_Deletion_Then_No_Undo_Step(
++		VirtualKey key, VirtualKeyModifiers modifiers, int selectionStart, int selectionLength)
++	{
++		try
++		{
++			// WinUI also clears the rest of the undo history when a handler cancels an edit; Uno keeps it. The WinUI recording
++			// app can't hold Ctrl down.
++			var SUT = await LoadFocused("abc", maxLength: 5);
++			SUT.BeforeTextChanging += (_, e) => e.Cancel = true;
++
++			SUT.Select(selectionStart, selectionLength);
++			await Press(SUT, key, modifiers);
++			await Press(SUT, VirtualKey.Left); // ends a typing run the key may have opened
++
++			Assert.AreEqual("abc", SUT.Text);
++			Assert.IsFalse(SUT.CanUndo);
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	public async Task When_A_Handler_Throws_During_A_Deletion()
++	{
++		try
++		{
++			// Not recorded on WinUI. The deletion that threw leaves no undo step, and the next edits are recorded as usual.
++			var SUT = await LoadFocused("abc", maxLength: 0);
++			var throwOnce = true;
++			SUT.BeforeTextChanging += (_, _) =>
++			{
++				if (throwOnce)
++				{
++					throwOnce = false;
++					throw new InvalidOperationException("Thrown by the test.");
++				}
++			};
++
++			SUT.Select(0, 0);
++			await Press(SUT, VirtualKey.Delete);
++			Assert.AreEqual("abc", SUT.Text);
++
++			await Type(SUT, "x");
++			Assert.AreEqual("xabc", SUT.Text);
++
++			SUT.Undo();
++			await WindowHelper.WaitForIdle();
++			Assert.AreEqual("abc", SUT.Text);
++			Assert.IsFalse(SUT.CanUndo);
++
++			SUT.Redo();
++			await WindowHelper.WaitForIdle();
++			Assert.AreEqual("xabc", SUT.Text);
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	public async Task When_Deleting_A_Word_Then_Undo_Takes_One_Step()
++	{
++		try
++		{
++			// Not recorded on WinUI: the WinUI recording app can't hold Ctrl down.
++			var SUT = await LoadFocused("abc def", maxLength: 0);
++			SUT.Select(7, 0);
++
++			await Press(SUT, VirtualKey.Back, VirtualKeyModifiers.Control);
++			Assert.AreEqual("abc ", SUT.Text);
++
++			SUT.Undo();
++			await WindowHelper.WaitForIdle();
++			Assert.AreEqual("abc def", SUT.Text);
++			Assert.IsFalse(SUT.CanUndo);
++
++			SUT.Redo();
++			await WindowHelper.WaitForIdle();
++			Assert.AreEqual("abc ", SUT.Text);
++			Assert.IsFalse(SUT.CanRedo);
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	public async Task When_A_KeyDown_Handler_Undoes_Before_Ctrl_Backspace()
++	{
++		try
++		{
++			// Not recorded on WinUI: the WinUI recording app can't hold Ctrl down. The word deletion that the key press works out before its
++			// handlers run isn't recorded for the Undo that a handler runs.
++			var SUT = await LoadFocused("", maxLength: 0);
++			await Type(SUT, "abc def");
++
++			var undoOnce = true;
++			SUT.KeyDown += (_, e) =>
++			{
++				if (undoOnce && e.Key == VirtualKey.Back)
++				{
++					undoOnce = false;
++					SUT.Undo();
++				}
++			};
++
++			await Press(SUT, VirtualKey.Back, VirtualKeyModifiers.Control);
++			Assert.AreEqual("", SUT.Text, "the handler undid the typing, and the key press then had nothing to delete");
++			Assert.IsTrue(SUT.CanRedo);
++
++			SUT.Redo();
++			await WindowHelper.WaitForIdle();
++			Assert.AreEqual("abc def", SUT.Text);
++			Assert.IsFalse(SUT.CanRedo);
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	[DataRow(0, DisplayName = "No MaxLength")]
++	[DataRow(5, DisplayName = "MaxLength 5")]
++	public async Task When_Redoing_During_A_Typing_Run(int maxLength)
++	{
++		try
++		{
++			var SUT = await LoadFocused("", maxLength: maxLength);
++			await Type(SUT, "ab");
++			await Press(SUT, VirtualKey.Left);
++			SUT.Undo();
++			await WindowHelper.WaitForIdle();
++			Assert.AreEqual("", SUT.Text);
++			Assert.IsTrue(SUT.CanRedo);
++
++			await Type(SUT, "x");
++			SUT.Redo();
++			await WindowHelper.WaitForIdle();
++			Assert.AreEqual("x", SUT.Text, "typing replaced what Redo would have put back");
++			Assert.IsFalse(SUT.CanRedo);
++
++			SUT.Undo();
++			await WindowHelper.WaitForIdle();
++			Assert.AreEqual("", SUT.Text);
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	public async Task When_Redoing_Nothing_While_Typing()
++	{
++		try
++		{
++			// With nothing to redo, Redo doesn't end the typing run, so one Undo removes all the typing.
++			var SUT = await LoadFocused("", maxLength: 0);
++			await Type(SUT, "he");
++			SUT.Redo();
++			await Type(SUT, "llo");
++			Assert.AreEqual("hello", SUT.Text);
++
++			SUT.Undo();
++			await WindowHelper.WaitForIdle();
++			Assert.AreEqual("", SUT.Text);
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	public async Task When_Typed_Keys_Are_Refused_Then_Redo_Is_Kept()
++	{
++		try
++		{
++			var SUT = await LoadRedoable();
++
++			await Type(SUT, "xy");
++			Assert.AreEqual("abc", SUT.Text, "the keys don't fit");
++			Assert.IsTrue(SUT.CanRedo);
++
++			SUT.Redo();
++			await WindowHelper.WaitForIdle();
++			Assert.AreEqual("bc", SUT.Text);
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	public async Task When_Typed_Keys_Are_Refused_Then_Undo_Skips_Them()
++	{
++		try
++		{
++			var SUT = await LoadRedoable();
++
++			await Type(SUT, "x");
++			SUT.Undo();
++			await WindowHelper.WaitForIdle();
++			Assert.AreEqual("", SUT.Text, "Undo undoes the typing before the refused key");
++			Assert.IsFalse(SUT.CanUndo);
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	public async Task When_Code_Set_During_A_Deletion_Is_Cancelled_Then_Undo_Restores()
++	{
++		try
++		{
++			// Not recorded on WinUI. Cancelling the text a handler sets from code doesn't cancel the deletion, so its step is kept.
++			var SUT = await LoadFocused("0123", maxLength: 5);
++			var armed = true;
++			SUT.TextChanging += (_, _) =>
++			{
++				if (armed && SUT.Text == "123")
++				{
++					armed = false;
++					SUT.Text = "abc";
++				}
++			};
++			SUT.BeforeTextChanging += (_, e) => e.Cancel = e.NewText == "abc";
++
++			SUT.Select(0, 0);
++			await Press(SUT, VirtualKey.Delete);
++			Assert.AreEqual("123", SUT.Text);
++
++			SUT.Undo();
++			await WindowHelper.WaitForIdle();
++			Assert.AreEqual("0123", SUT.Text);
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	public async Task When_A_Handler_Throws_During_A_Suggestion()
++	{
++		try
++		{
++			// Not recorded on WinUI: the WinUI recording app can't open the spelling menu. The suggestion that threw leaves the
++			// history as it was, so text set from code still clears it.
++			var SUT = await LoadFocused("", maxLength: 0);
++			await Type(SUT, "abc");
++			await Press(SUT, VirtualKey.Left);
++			var throwOnce = true;
++			SUT.BeforeTextChanging += (_, _) =>
++			{
++				if (throwOnce)
++				{
++					throwOnce = false;
++					throw new InvalidOperationException("Thrown by the test.");
++				}
++			};
++
++			try
++			{
++				SUT.Core.ReplaceWithSuggestion(0, 3, "xyz");
++			}
++			catch (InvalidOperationException)
++			{
++			}
++
++			SUT.Text = "code";
++			await WindowHelper.WaitForIdle();
++			Assert.IsFalse(SUT.CanUndo, "text set from code cleared the history");
++
++			SUT.Undo();
++			await WindowHelper.WaitForIdle();
++			Assert.AreEqual("code", SUT.Text);
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	[DataRow(false, DisplayName = "Deletion")]
++	[DataRow(true, DisplayName = "Paste")]
++	public async Task When_Undo_Runs_In_TextChanging_During_An_Edit(bool paste)
++	{
++		try
++		{
++			// Not recorded on WinUI. An Undo that a handler runs inside an edit doesn't make that edit clear the history.
++			var SUT = await LoadFocused("", maxLength: 0);
++			await Type(SUT, "ab");
++			await Press(SUT, VirtualKey.Left);
++			SUT.Select(2, 0);
++			await Type(SUT, "c");
++			await Press(SUT, VirtualKey.Left);
++			SUT.Select(3, 0);
++
++			var undoOnce = true;
++			SUT.TextChanging += (_, _) =>
++			{
++				if (undoOnce)
++				{
++					undoOnce = false;
++					SUT.Undo();
++				}
++			};
++
++			if (paste)
++			{
++				SUT.Core.PasteFromClipboard("d");
++				await WindowHelper.WaitForIdle();
++			}
++			else
++			{
++				await Press(SUT, VirtualKey.Back);
++			}
++
++			while (SUT.CanUndo)
++			{
++				SUT.Undo();
++				await WindowHelper.WaitForIdle();
++			}
++
++			Assert.AreEqual("", SUT.Text, "the typing before the edit can still be undone");
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	// "abc" at MaxLength 3, typed, with the deletion of its first character undone: one Redo step, the caret at the end.
++	private static async Task<TextBox> LoadRedoable()
++	{
++		var SUT = await LoadFocused("", maxLength: 3);
++		await Type(SUT, "abc");
++		SUT.Select(0, 1);
++		await Press(SUT, VirtualKey.Delete);
++		SUT.Undo();
++		SUT.Select(3, 0);
++		await WindowHelper.WaitForIdle();
++		Assert.AreEqual("abc", SUT.Text);
++		Assert.IsTrue(SUT.CanRedo);
++		return SUT;
++	}
++
+ 	private static async Task<TextBox> LoadFocused(string text, int maxLength, bool acceptsReturn = false, Action<TextBox>? configure = null)
+ 	{
+ 		// Text before MaxLength, the order XAML applies them in when Text comes first.
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.skia.cs
+index 0add681f1b4bd9a127456652fb57b511fd91eb8a..c0e7a28f39f9ed882ea8a1702f002e128265a25b 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.skia.cs
+@@ -720,6 +720,69 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			}
+ 		}
+ 
++		// An edit that didn't go in records nothing, so it has no future to delete either.
++		[TestMethod]
++		[RunsOnUIThread]
++		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
++		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++		public async Task When_Browser_Input_Is_Refused_Then_Redo_Stays()
++		{
++			var SUT = await LoadFocusedForBrowserIme("ab", maxLength: 3);
++			try
++			{
++				await ReplayOnHiddenInput(NativeInput("abc", 3, "insertText"));
++				SUT.Undo();
++				await WindowHelper.WaitForIdle();
++				Assert.AreEqual("ab", SUT.Text);
++				Assert.IsTrue(SUT.CanRedo);
++
++				await ReplayOnHiddenInput(NativeInput("abxy", 4, "insertText"));
++				await WindowHelper.WaitForIdle();
++
++				Assert.AreEqual("ab", SUT.Text);
++				Assert.IsTrue(SUT.CanRedo);
++
++				SUT.Redo();
++				await WindowHelper.WaitForIdle();
++
++				Assert.AreEqual("abc", SUT.Text);
++			}
++			finally
++			{
++				WindowHelper.WindowContent = null;
++				await WindowHelper.WaitForIdle();
++			}
++		}
++
++		// A refused edit in the middle of a typing run doesn't end the run: undo takes back what the run did apply.
++		[TestMethod]
++		[RunsOnUIThread]
++		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
++		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++		public async Task When_Browser_Input_Is_Refused_During_A_Typing_Run()
++		{
++			var SUT = await LoadFocusedForBrowserIme("a", maxLength: 3);
++			try
++			{
++				await ReplayOnHiddenInput(NativeInput("ab", 2, "insertText"));
++				await ReplayOnHiddenInput(NativeInput("abc", 3, "insertText"));
++				await ReplayOnHiddenInput(NativeInput("abcd", 4, "insertText"));
++				await WindowHelper.WaitForIdle();
++				Assert.AreEqual("abc", SUT.Text);
++
++				SUT.Undo();
++				await WindowHelper.WaitForIdle();
++
++				Assert.AreEqual("a", SUT.Text);
++				Assert.IsFalse(SUT.CanUndo, "the run is one undo step");
++			}
++			finally
++			{
++				WindowHelper.WindowContent = null;
++				await WindowHelper.WaitForIdle();
++			}
++		}
++
+ 		// Text the browser applied (a composition, here) is typing: undo takes it back, as it does a key the TextBox
+ 		// handles.
+ 		[TestMethod]
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs
+index 3b87906f3aed9744308f9248c1c6d071021aa730..b41f871eb63ce051d836727e749b974c70131bca 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs
+@@ -71,11 +71,16 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 	private bool _isApplyingNativeInput;
+ 	private SelectionDetails _selectionWhenTypingStarted;
+ 	private string _textWhenTypingStarted;
++	// Whether the open typing run has changed the text; a run whose keys were all refused or cancelled is no undo step.
++	private bool _hasTypingRunChangedText;
+ 
+ 	private int _historyIndex;
+ 	private (int start, int length, bool isBackward) _lastNotifiedSelection = (-1, -1, false);
+ 	private readonly List<HistoryRecord> _history = new(); // the selection of an action is what was selected right before it happened. Might turn out to be unnecessary.
+ 
++	// The undo step of the deletion that OnKeyDownSkia is applying, recorded only once the deletion is applied.
++	private HistoryRecord? _pendingHistoryRecord;
++
+ 	private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(0.5) };
+ 	private ScrollViewer _imeScrollViewer;
+ 	private bool _isImeLayoutTrackingAttached;
+@@ -161,6 +166,7 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 		var textBefore = Text;
+ 		var startsTypingRun = !_currentlyTyping;
+ 		TrySetCurrentlyTyping(true);
++		var clearHistoryOnTextChanged = _clearHistoryOnTextChanged;
+ 		_clearHistoryOnTextChanged = false;
+ 		try
+ 		{
+@@ -176,7 +182,7 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 		}
+ 		finally
+ 		{
+-			_clearHistoryOnTextChanged = true;
++			_clearHistoryOnTextChanged = clearHistoryOnTextChanged;
+ 		}
+ 	}
+ 
+@@ -215,9 +221,12 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 
+ 	void ITextViewEditorHost.TrySetCurrentlyTyping(bool value) => TrySetCurrentlyTyping(value);
+ 
+-	void ITextViewEditorHost.CommitReplace(string oldText, string newText, int caret) => CommitAction(new ReplaceAction(oldText, newText, caret));
++	// The editor works out a deletion before OnKeyDownSkia applies it, so its undo step waits for the deletion to be applied.
++	void ITextViewEditorHost.CommitReplace(string oldText, string newText, int caret)
++		=> _pendingHistoryRecord = CreateHistoryRecord(new ReplaceAction(oldText, newText, caret));
+ 
+-	void ITextViewEditorHost.CommitDelete(string oldText, string newText, int selectionStart, int selectionLength) => CommitAction(new DeleteAction(oldText, newText, selectionStart, selectionLength));
++	void ITextViewEditorHost.CommitDelete(string oldText, string newText, int selectionStart, int selectionLength)
++		=> _pendingHistoryRecord = CreateHistoryRecord(new DeleteAction(oldText, newText, selectionStart, selectionLength));
+ 
+ 	static TextBoxCore()
+ 	{
+@@ -356,7 +365,7 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 	}
+ 
+ 	// Ported from: TextBoxBase.cpp pattern for applying text replacement (similar to PasteFromClipboardPartial)
+-	private void ReplaceWithSuggestion(int replaceStart, int replaceEnd, string suggestion)
++	internal void ReplaceWithSuggestion(int replaceStart, int replaceEnd, string suggestion)
+ 	{
+ 		if (IsReadOnly)
+ 		{
+@@ -367,13 +376,11 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 
+ 		var oldText = Text;
+ 		var newText = string.Concat(oldText.AsSpan(0, replaceStart), suggestion, oldText.AsSpan(replaceEnd));
++		var caret = replaceStart + suggestion.Length;
++		var record = CreateHistoryRecord(new ReplaceAction(oldText, newText, caret));
+ 
+-		CommitAction(new ReplaceAction(oldText, newText, replaceStart + suggestion.Length));
+-
+-		_clearHistoryOnTextChanged = false;
+-		_pendingSelection = (replaceStart + suggestion.Length, 0);
+-		ProcessTextInput(newText);
+-		_clearHistoryOnTextChanged = true;
++		_pendingSelection = (caret, 0);
++		ProcessTextInputKeepingHistory(newText, record);
+ 	}
+ 
+ 	private void OnClipboardContentChanged(object sender, object e)
+@@ -397,17 +404,17 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 
+ 		if (newValue)
+ 		{
++			_hasTypingRunChangedText = false;
+ 			_textWhenTypingStarted = Text;
+ 			_selectionWhenTypingStarted = (
+ 				_selection.start,
+ 				_selection.length,
+ 				_selection.selectionEndsAtTheStart);
+ 		}
+-		else
++		else if (_hasTypingRunChangedText)
+ 		{
+-			_historyIndex++;
+-			_history.RemoveAllAt(_historyIndex);
+-			_history.Add(new HistoryRecord(
++			// A run whose keys MaxLength or a handler all refused changed nothing, so it is no undo step and keeps Redo.
++			CommitRecord(new HistoryRecord(
+ 				new ReplaceAction(_textWhenTypingStarted, Text, _selection.start),
+ 				_selectionWhenTypingStarted.start,
+ 				_selectionWhenTypingStarted.length,
+@@ -1225,6 +1232,9 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 			// TODO: PageUp/Down
+ 			case VirtualKey.Back when !IsReadOnly:
+ 				KeyDownBack(args, ref text, ctrl, shift, ref selectionStart, ref selectionLength);
++
++				// This pass only works out Handled on a copy of the text; OnKeyDownSkia records the step of the deletion it applies.
++				_pendingHistoryRecord = null;
+ 				break;
+ 		}
+ 	}
+@@ -1256,16 +1266,14 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 		var character = e.Character;
+ 		text = string.Concat(text.AsSpan(0, start), new ReadOnlySpan<char>(in character), text.AsSpan(end));
+ 
+-		_suppressCurrentlyTyping = true;
+-		_clearHistoryOnTextChanged = false;
+ 		_pendingSelection = (start + 1, 0);
+-		ProcessTextInput(text);
+-		_clearHistoryOnTextChanged = true;
+-		_suppressCurrentlyTyping = false;
++		ProcessTextInputKeepingHistory(text);
+ 	}
+ 
+ 	private void OnKeyDownSkia(KeyRoutedEventArgs args)
+ 	{
++		_pendingHistoryRecord = null;
++
+ 		if (SelectionFlyout?.IsOpen == true)
+ 		{
+ 			SelectionFlyout.Hide();
+@@ -1444,16 +1452,14 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 
+ 		var caretXOffset = _caretXOffset;
+ 
+-		_suppressCurrentlyTyping = true;
+-		_clearHistoryOnTextChanged = false;
+ 		if (!HasPointerCapture)
+ 		{
+ 			_pendingSelection = (selectionStart, selectionLength);
+ 		}
+ 
+-		ProcessTextInput(text);
+-		_clearHistoryOnTextChanged = true;
+-		_suppressCurrentlyTyping = false;
++		var record = _pendingHistoryRecord;
++		_pendingHistoryRecord = null;
++		ProcessTextInputKeepingHistory(text, record);
+ 
+ 		// don't change the caret offset when moving up and down
+ 		if (args.Key is VirtualKey.Up or VirtualKey.Down)
+@@ -1597,6 +1603,7 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 	{
+ 		CancelCompositionOnExternalChange();
+ 		_touchMultiTapAnchor = null;
++		_hasTypingRunChangedText |= _currentlyTyping;
+ 
+ 		// Ported from: TextBoxBase.cpp TxNotify EN_CHANGE (line 3113)
+ 		// Close the selection flyout when text changes.
+@@ -1718,14 +1725,56 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 	/// Adds a new Action at the present point in history and deletes the old "future"
+ 	/// </summary>
+ 	private void CommitAction(TextBoxAction action)
++		=> CommitRecord(CreateHistoryRecord(action));
++
++	/// <summary>
++	/// The undo step of <paramref name="action"/>, with the selection from before the action.
++	/// </summary>
++	private HistoryRecord CreateHistoryRecord(TextBoxAction action)
++		=> new(action, _selection.start, _selection.length, _selection.selectionEndsAtTheStart);
++
++	/// <summary>
++	/// Adds <paramref name="record"/> at the present point in history and deletes the old "future".
++	/// </summary>
++	private void CommitRecord(HistoryRecord record)
+ 	{
+ 		_historyIndex++;
+ 		_history.RemoveAllAt(_historyIndex);
+-		_history.Add(new HistoryRecord(action, _selection.start, _selection.length, _selection.selectionEndsAtTheStart));
++		_history.Add(record);
++	}
++
++	/// <summary>
++	/// Applies user input whose undo step the caller or a typing run records: the text change neither clears the history nor
++	/// ends the typing run, and an IME composition doesn't take it for an outside change.
++	/// </summary>
++	/// <param name="record">The edit's own undo step, recorded only if the edit is applied, or null when a typing run records
++	/// the edit.</param>
++	/// <returns>Whether the edit was applied: MaxLength or a BeforeTextChanging handler can refuse it.</returns>
++	private bool ProcessTextInputKeepingHistory(string newText, HistoryRecord? record = null)
++	{
++		var (clearHistoryOnTextChanged, suppressCurrentlyTyping) = (_clearHistoryOnTextChanged, _suppressCurrentlyTyping);
++		_clearHistoryOnTextChanged = false;
++		_suppressCurrentlyTyping = true;
++		try
++		{
++			ProcessTextInput(newText, out var applied);
++			if (applied && record is { } appliedRecord)
++			{
++				CommitRecord(appliedRecord);
++			}
++
++			return applied;
++		}
++		finally
++		{
++			_clearHistoryOnTextChanged = clearHistoryOnTextChanged;
++			_suppressCurrentlyTyping = suppressCurrentlyTyping;
++		}
+ 	}
+ 
+ 	internal void Undo()
+ 	{
++		_pendingHistoryRecord = null;
+ 		TrySetCurrentlyTyping(false);
+ 		if (_historyIndex == 0 || HasPointerCapture)
+ 		{
+@@ -1735,59 +1784,80 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 		var currentAction = _history[_historyIndex];
+ 		_historyIndex--;
+ 
++		var clearHistoryOnTextChanged = _clearHistoryOnTextChanged;
+ 		_clearHistoryOnTextChanged = false;
+-		switch (currentAction.Action)
+-		{
+-			case ReplaceAction r:
+-				// remember that we use the possibly-negative format in _pendingSelection
+-				_pendingSelection = currentAction.SelectionEndsAtTheStart ?
+-					(currentAction.SelectionStart + currentAction.SelectionLength, -currentAction.SelectionLength) :
+-					(currentAction.SelectionStart, currentAction.SelectionLength);
+-				ProcessTextInput(r.OldText, limitToMaxLength: false);
+-				break;
+-			case DeleteAction d:
+-				_pendingSelection = (d.UndoSelectionStart, d.UndoSelectionLength);
+-				ProcessTextInput(d.OldText, limitToMaxLength: false);
+-				break;
+-			case SentinelAction:
+-				break;
+-			default:
+-				global::System.Diagnostics.CI.Assert(false, "TextBoxActions are not exhaustively switch-matched.");
+-				break;
++		try
++		{
++			switch (currentAction.Action)
++			{
++				case ReplaceAction r:
++					// remember that we use the possibly-negative format in _pendingSelection
++					_pendingSelection = currentAction.SelectionEndsAtTheStart ?
++						(currentAction.SelectionStart + currentAction.SelectionLength, -currentAction.SelectionLength) :
++						(currentAction.SelectionStart, currentAction.SelectionLength);
++					ProcessTextInput(r.OldText, limitToMaxLength: false);
++					break;
++				case DeleteAction d:
++					_pendingSelection = (d.UndoSelectionStart, d.UndoSelectionLength);
++					ProcessTextInput(d.OldText, limitToMaxLength: false);
++					break;
++				case SentinelAction:
++					break;
++				default:
++					global::System.Diagnostics.CI.Assert(false, "TextBoxActions are not exhaustively switch-matched.");
++					break;
++			}
++		}
++		finally
++		{
++			_clearHistoryOnTextChanged = clearHistoryOnTextChanged;
+ 		}
+-		_clearHistoryOnTextChanged = true;
+ 	}
+ 
+ 	internal void Redo()
+ 	{
++		_pendingHistoryRecord = null;
+ 		if (_historyIndex == _history.Count - 1 || HasPointerCapture)
+ 		{
++			// With nothing to redo, a typing run goes on.
+ 			return;
+ 		}
+ 
++		// Ending an open typing run first commits it, which deletes the "future" this would redo.
+ 		TrySetCurrentlyTyping(false);
++		if (_historyIndex == _history.Count - 1)
++		{
++			return;
++		}
+ 
+ 		_historyIndex++;
+ 		var currentAction = _history[_historyIndex];
+ 
++		var clearHistoryOnTextChanged = _clearHistoryOnTextChanged;
+ 		_clearHistoryOnTextChanged = false;
+-		switch (currentAction.Action)
++		try
+ 		{
+-			case ReplaceAction r:
+-				_pendingSelection = (r.caretIndexAfterReplacement, 0); // we always have an empty selection here.
+-				ProcessTextInput(r.NewText, limitToMaxLength: false);
+-				break;
+-			case DeleteAction d:
+-				_pendingSelection = (Math.Min(d.UndoSelectionStart, d.UndoSelectionStart + d.UndoSelectionLength), 0);
+-				ProcessTextInput(d.NewText, limitToMaxLength: false);
+-				break;
+-			case SentinelAction:
+-				break;
+-			default:
+-				global::System.Diagnostics.CI.Assert(false, "TextBoxActions are not exhaustively switch-matched.");
+-				break;
++			switch (currentAction.Action)
++			{
++				case ReplaceAction r:
++					_pendingSelection = (r.caretIndexAfterReplacement, 0); // we always have an empty selection here.
++					ProcessTextInput(r.NewText, limitToMaxLength: false);
++					break;
++				case DeleteAction d:
++					_pendingSelection = (Math.Min(d.UndoSelectionStart, d.UndoSelectionStart + d.UndoSelectionLength), 0);
++					ProcessTextInput(d.NewText, limitToMaxLength: false);
++					break;
++				case SentinelAction:
++					break;
++				default:
++					global::System.Diagnostics.CI.Assert(false, "TextBoxActions are not exhaustively switch-matched.");
++					break;
++			}
++		}
++		finally
++		{
++			_clearHistoryOnTextChanged = clearHistoryOnTextChanged;
+ 		}
+-		_clearHistoryOnTextChanged = true;
+ 	}
+ 
+ 	internal bool IsDelegatingFocusToTemplateChild()

@@ -1,0 +1,723 @@
+diff --git a/src/Uno.UI.Runtime.Android/UI/Xaml/Controls/TextBox/ObservableEditingState.cs b/src/Uno.UI.Runtime.Android/UI/Xaml/Controls/TextBox/ObservableEditingState.cs
+index 2e03910ac191efde79ec873a7babc208fdddcec3..4f7f05f97dfb5a4c4744ba8380352a9605ea912f 100644
+--- a/src/Uno.UI.Runtime.Android/UI/Xaml/Controls/TextBox/ObservableEditingState.cs
++++ b/src/Uno.UI.Runtime.Android/UI/Xaml/Controls/TextBox/ObservableEditingState.cs
+@@ -43,6 +43,9 @@ internal class ObservableEditingState : SpannableStringBuilder
+ 	private int _composingStartWhenBeginBatchEdit;
+ 	private int _composingEndWhenBeginBatchEdit;
+ 
++	/// <summary>Where the composing region started when the last outermost batch edit began, or -1.</summary>
++	internal int ComposingStartWhenBeginBatchEdit => _composingStartWhenBeginBatchEdit;
++
+ 	private BaseInputConnection _dummyConnection;
+ 
+ 	// The View is only used for creating a dummy BaseInputConnection for setComposingRegion. The View
+diff --git a/src/Uno.UI.Runtime.Android/UI/Xaml/Controls/TextBox/TextInputConnection.cs b/src/Uno.UI.Runtime.Android/UI/Xaml/Controls/TextBox/TextInputConnection.cs
+index 1bb4b6d16d4e8b27ea83fbb42e3cc320bf67111e..b9c2c141eca3525a91f48056a75f87695936d0a7 100644
+--- a/src/Uno.UI.Runtime.Android/UI/Xaml/Controls/TextBox/TextInputConnection.cs
++++ b/src/Uno.UI.Runtime.Android/UI/Xaml/Controls/TextBox/TextInputConnection.cs
+@@ -199,20 +199,21 @@ class TextInputConnection : BaseInputConnection
+ 			{
+ 				var nativeText = _editable.ToString();
+ 				var nativeTextBefore = _editable.TextWhenBeginBatchEdit;
++				var imeChangedText = nativeTextBefore is not null && !string.Equals(nativeTextBefore, nativeText, StringComparison.Ordinal);
++				var compositionStart = GetComposingRange()?.Start ?? -1;
++				// A difference the host kept during the composition (MaxLength) goes back once it ends.
++				var compositionEnded = compositionStart < 0 && _editable.ComposingStartWhenBeginBatchEdit >= 0;
+ 
+-				// Only after the IME changed the text, as reading a RichEditBox's text costs the document.
+-				var hostTextBefore = nativeTextBefore is not null && !string.Equals(nativeTextBefore, nativeText, StringComparison.Ordinal)
+-					? host.Text
+-					: null;
+-				host.UpdateTextFromNative(nativeText, selectionStart, selectionEnd - selectionStart);
++				var refused = !host.UpdateTextFromNative(nativeText, selectionStart, selectionEnd - selectionStart);
+ 				_endingBatch = false;
+ 
+-				// The host refused the IME's edit, or kept text of another length (MaxLength, a length limit): the editable takes
+-				// the host's text at once and the composition ends, so the keyboard builds its next keystrokes and suggestions on
+-				// the text the host kept. The handlers that ran may have moved focus to another host, or cleared it.
+-				if (hostTextBefore is not null
++				// The host refused the IME's edit, cut its text before the composition, or kept other text outside one: the
++				// editable takes the host's text at once and any composition ends, so the keyboard builds its next keystrokes
++				// and suggestions on the text the host kept. The handlers that ran may have moved focus to another host, or
++				// cleared it.
++				if ((imeChangedText || compositionEnded)
+ 					&& ReferenceEquals(ActiveHost, host)
+-					&& ImeSessionCoordinator.MustReturnTextToNative(host.Text, hostTextBefore, nativeText, nativeTextBefore))
++					&& ImeSessionCoordinator.MustReturnTextToNative(host, nativeText, refused, compositionStart))
+ 				{
+ 					// One change for the listeners, with the final text: a TextCompositionEnded handler setting the text
+ 					// again is written afterwards (OnTextInputHostChanged).
+diff --git a/src/Uno.UI.Runtime.WebAssembly.Browser/UI/Xaml/Controls/TextBox/BrowserInvisibleTextBoxViewExtension.cs b/src/Uno.UI.Runtime.WebAssembly.Browser/UI/Xaml/Controls/TextBox/BrowserInvisibleTextBoxViewExtension.cs
+index 96e3a18735c54d08591905861d6369aa7cc40018..5a990c5ca14ab760db31dc4cef79ae0189a83a4d 100644
+--- a/src/Uno.UI.Runtime.WebAssembly.Browser/UI/Xaml/Controls/TextBox/BrowserInvisibleTextBoxViewExtension.cs
++++ b/src/Uno.UI.Runtime.WebAssembly.Browser/UI/Xaml/Controls/TextBox/BrowserInvisibleTextBoxViewExtension.cs
+@@ -87,11 +87,11 @@ internal partial class BrowserInvisibleTextBoxViewExtension : IOverlayTextBoxVie
+ 		}
+ 	}
+ 
+-	/// <param name="textChanged">Whether the input's text differs from the one at the previous sync or write.</param>
+ 	[JSExport]
+-	private static void OnInputTextChanged(string text, int selectionStart, int selectionLength, bool textChanged) => RunSyncingFromNative(() =>
++	private static void OnInputTextChanged(string text, int selectionStart, int selectionLength) => RunSyncingFromNative(() =>
+ 	{
+ 		var xamlRoot = WebAssemblyWindowWrapper.Instance.XamlRoot;
++		var ime = WasmImeTextBoxExtension.Instance;
+ 		// We are expecting this to be called only when the TextBox is focused, as it's the result of an interaction with the native HTML input.
+ 		switch (FocusManager.GetFocusedElement(xamlRoot!))
+ 		{
+@@ -99,13 +99,13 @@ internal partial class BrowserInvisibleTextBoxViewExtension : IOverlayTextBoxVie
+ 				// A multi-line TextBox's textarea breaks lines with \n where the TextBox uses \r: a text differing only
+ 				// by them is not an edit of the TextBox's own, which it would echo back and revert the caret for.
+ 				var nativeText = text.Replace('\n', '\r');
+-				var textBefore = core.Text;
+-				core.ApplyNativeInput(nativeText, selectionStart, selectionLength);
++				var refused = !core.ApplyNativeInput(nativeText, selectionStart, selectionLength);
+ 
+-				// The TextBox refused the edit, or kept text of another length (MaxLength, a length limit): its text goes back to
+-				// the input at once, which ends the composition, so the keyboard builds its next keystrokes and suggestions on
+-				// the text the TextBox kept.
+-				if (ImeSessionCoordinator.MustReturnTextToNative(core.Text, textBefore, nativeText, textChanged)
++				// The TextBox refused the composition's edit, or cut its text before the composition: its text goes back to the
++				// input at once, which ends the composition, so the keyboard builds its next keystrokes and suggestions on the
++				// text the TextBox kept.
++				if (ime.IsComposing
++					&& ImeSessionCoordinator.MustReturnTextToNative(core, nativeText, refused, ime.CompositionStart)
+ 					&& WasmImeTextBoxExtension.EndRefusedComposition())
+ 				{
+ 					// The input got the TextBox's text back, without its caret.
+@@ -113,10 +113,10 @@ internal partial class BrowserInvisibleTextBoxViewExtension : IOverlayTextBoxVie
+ 				}
+ 				break;
+ 			case RichEditBox richEditBox:
+-				// The same for a document that refused the edit or kept less of it (its text limit).
+-				var documentBefore = richEditBox.GetPlainTextContent();
+-				richEditBox.UpdateTextFromNative(text, selectionStart, selectionLength);
+-				if (ImeSessionCoordinator.MustReturnTextToNative(richEditBox.GetPlainTextContent(), documentBefore, text, textChanged)
++				// The same for a document that refused the edit or cut its text before the composition.
++				var documentRefused = !richEditBox.TryUpdateTextFromNative(text, selectionStart, selectionLength);
++				if (ime.IsComposing
++					&& ImeSessionCoordinator.MustReturnTextToNative(richEditBox, text, documentRefused, ime.CompositionStart)
+ 					&& WasmImeTextBoxExtension.EndRefusedComposition())
+ 				{
+ 					richEditBox.SelectNative();
+@@ -126,7 +126,7 @@ internal partial class BrowserInvisibleTextBoxViewExtension : IOverlayTextBoxVie
+ 	});
+ 
+ 	[JSExport]
+-	private static Task OnInputTextChangedAsync(string text, int selectionStart, int selectionLength, int generation, bool textChanged)
++	private static Task OnInputTextChangedAsync(string text, int selectionStart, int selectionLength, int generation)
+ 	{
+ 		// Queued by the browser thread: if the TextBox has written to the input since, the input's state is what counts.
+ 		var state = NativeMethods.GetSelectionState();
+@@ -135,11 +135,9 @@ internal partial class BrowserInvisibleTextBoxViewExtension : IOverlayTextBoxVie
+ 			text = NativeMethods.GetValue();
+ 			selectionStart = state[1];
+ 			selectionLength = state[2];
+-			// Whether that state's text changed isn't known.
+-			textChanged = true;
+ 		}
+ 
+-		OnInputTextChanged(text, selectionStart, selectionLength, textChanged);
++		OnInputTextChanged(text, selectionStart, selectionLength);
+ 
+ 		return Task.CompletedTask;
+ 	}
+diff --git a/src/Uno.UI.Runtime.WebAssembly.Browser/UI/Xaml/Controls/TextBox/WasmImeTextBoxExtension.cs b/src/Uno.UI.Runtime.WebAssembly.Browser/UI/Xaml/Controls/TextBox/WasmImeTextBoxExtension.cs
+index e60548644ea2bbd9efc8328728e1246700bddb31..31b73942954bb33dc6dffef7e5d75235aa045dc6 100644
+--- a/src/Uno.UI.Runtime.WebAssembly.Browser/UI/Xaml/Controls/TextBox/WasmImeTextBoxExtension.cs
++++ b/src/Uno.UI.Runtime.WebAssembly.Browser/UI/Xaml/Controls/TextBox/WasmImeTextBoxExtension.cs
+@@ -23,9 +23,13 @@ internal sealed partial class WasmImeTextBoxExtension : IImeTextBoxExtension
+ 
+ 	private bool _isComposing;
+ 	private bool _restartPending;
++	private int _compositionStart = -1;
+ 
+ 	public bool IsComposing => _isComposing;
+ 
++	/// <summary>Where the browser's composition starts in the input's text (0 until reported), or -1 when there is none.</summary>
++	internal int CompositionStart => _isComposing ? Math.Max(_compositionStart, 0) : -1;
++
+ 	public event EventHandler? CompositionStarted;
+ 	public event EventHandler<ImeCompositionEventArgs>? CompositionUpdated;
+ 	public event EventHandler<ImeCompositionEventArgs>? CompositionCompleted;
+@@ -85,10 +89,10 @@ internal sealed partial class WasmImeTextBoxExtension : IImeTextBoxExtension
+ 		}
+ 	}
+ 
+-	// The host refused an edit of the composition (BeforeTextChanging, read-only, MaxLength) or kept text of another length
+-	// (a length limit): its text goes back to the input at once instead of when the composition ends, so the keyboard's
+-	// next keystrokes build on the text the host kept. Replacing the input's value ends the browser's composition, so it
+-	// ends for the host too. Returns whether one was open.
++	// The host refused an edit of the composition (BeforeTextChanging, read-only) or cut its text before the composition:
++	// its text goes back to the input at once instead of when the composition ends, so the keyboard's next keystrokes
++	// build on the text the host kept. Replacing the input's value ends the browser's composition, so it ends for the
++	// host too. Returns whether one was open.
+ 	internal static bool EndRefusedComposition()
+ 	{
+ 		if (!Instance._isComposing)
+@@ -106,6 +110,7 @@ internal sealed partial class WasmImeTextBoxExtension : IImeTextBoxExtension
+ 	private static void OnCompositionStarted()
+ 	{
+ 		Instance._isComposing = true;
++		Instance._compositionStart = -1;
+ 		BrowserInvisibleTextBoxViewExtension.RunSyncingFromNative(static () => Instance.CompositionStarted?.Invoke(Instance, EventArgs.Empty));
+ 	}
+ 
+@@ -124,6 +129,7 @@ internal sealed partial class WasmImeTextBoxExtension : IImeTextBoxExtension
+ 		{
+ 			return;
+ 		}
++		Instance._compositionStart = compositionStart;
+ 		BrowserInvisibleTextBoxViewExtension.RunSyncingFromNative(() => Instance.CompositionUpdated?.Invoke(Instance, new ImeCompositionEventArgs(text, cursorPosition, textAlreadyApplied: true, compositionStart: compositionStart)));
+ 	}
+ 
+diff --git a/src/Uno.UI.Runtime.WebAssembly.Browser/ts/Runtime/BrowserInvisibleTextBoxViewExtension.ts b/src/Uno.UI.Runtime.WebAssembly.Browser/ts/Runtime/BrowserInvisibleTextBoxViewExtension.ts
+index 7ed416419386c892f861791660015e5c33135c9e..9f5d41a7490e1d91c88f6ba337165db1ca3168f0 100644
+--- a/src/Uno.UI.Runtime.WebAssembly.Browser/ts/Runtime/BrowserInvisibleTextBoxViewExtension.ts
++++ b/src/Uno.UI.Runtime.WebAssembly.Browser/ts/Runtime/BrowserInvisibleTextBoxViewExtension.ts
+@@ -466,8 +466,8 @@
+ 					}
+ 				}
+ 				if (textDiffers && BrowserInvisibleTextBoxViewExtension.isSyncTarget(input, generation)) {
+-					// The TextBox re-applies its same-length edits (a casing filter) to the committed value and pushes
+-					// the result to the input.
++					// The TextBox re-applies its edits (a TextChanging filter, MaxLength) to the committed value and
++					// pushes the result to the input.
+ 					BrowserInvisibleTextBoxViewExtension.syncTextFromInput(input);
+ 				}
+ 			});
+@@ -531,17 +531,14 @@
+ 		}
+ 
+ 		private static syncTextFromInput(input: HTMLInputElement | HTMLTextAreaElement) {
+-			// Whether the value changed since the previous sync or write tells an edit from the same text reported again. Both
+-			// are the input's own value, so their line breaks are written the same way.
+-			const textChanged = input.value !== BrowserInvisibleTextBoxViewExtension.syncedValue;
+ 			BrowserInvisibleTextBoxViewExtension.syncedValue = input.value;
+ 			const [start, length] = BrowserInvisibleTextBoxViewExtension.selectionOf(input);
+ 			if (WebAssemblyThreading.isThreadingEnabled()) {
+ 				const value = input.value;
+ 				const generation = BrowserInvisibleTextBoxViewExtension.pushGeneration;
+-				BrowserInvisibleTextBoxViewExtension.enqueue(() => BrowserInvisibleTextBoxViewExtension._exports.OnInputTextChangedAsync(value, start, length, generation, textChanged));
++				BrowserInvisibleTextBoxViewExtension.enqueue(() => BrowserInvisibleTextBoxViewExtension._exports.OnInputTextChangedAsync(value, start, length, generation));
+ 			} else {
+-				BrowserInvisibleTextBoxViewExtension._exports.OnInputTextChanged(input.value, start, length, textChanged);
++				BrowserInvisibleTextBoxViewExtension._exports.OnInputTextChanged(input.value, start, length);
+ 			}
+ 		}
+ 
+@@ -970,8 +967,8 @@
+ 			const input = BrowserInvisibleTextBoxViewExtension.inputElement;
+ 			if (input != null) {
+ 				// While a composition edits the text, the browser owns the value: overwriting it would destroy the
+-				// composition. A TextBox text that differs from it only as a same-length filter changes it (upper case) is
+-				// reconciled once it ends; for any other difference the TextBox ends the composition first.
++				// composition. A TextBox text that differs from it (an app edit, MaxLength) is reconciled once it ends,
++				// unless the TextBox refused the edit or cut its text before the composition: it then ends the composition first.
+ 				if (BrowserInvisibleTextBoxViewExtension.isCompositionReported) {
+ 					BrowserInvisibleTextBoxViewExtension.pendingText = BrowserInvisibleTextBoxViewExtension.asInputValue(input, text) === input.value ? null : text;
+ 					return;
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_ImeSessionCoordinator_RootOwnership.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_ImeSessionCoordinator_RootOwnership.skia.cs
+index 85b9d50fff9bb783245a9afbb16c5bc4a14f9d49..1a460cccacc64fa2b57c06a6f85c6c77af685ffa 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_ImeSessionCoordinator_RootOwnership.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_ImeSessionCoordinator_RootOwnership.skia.cs
+@@ -448,9 +448,7 @@ public class Given_ImeSessionCoordinator_RootOwnership
+ 		public CharacterCasing CharacterCasing => CharacterCasing.Normal;
+ 		public List<string> Callbacks { get; } = new();
+ 
+-		public void UpdateTextFromNative(string text, int selectionStart, int selectionLength)
+-		{
+-		}
++		public bool UpdateTextFromNative(string text, int selectionStart, int selectionLength) => true;
+ 
+ 		public void SelectFromNative(int selectionStart, int selectionLength)
+ 		{
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.Ime.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.Ime.skia.cs
+index 5a346156fb698f5a8a2f0fef87f8b63826b32474..23e6b82de761993193b4387cdb58afbcbe99220f 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.Ime.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.Ime.skia.cs
+@@ -625,11 +625,11 @@ public partial class Given_RichEditBox
+ 		}
+ 	}
+ 
+-	// Gboard composes every word, here past MaxLength. The document keeps what fits, and the input takes it back at once
+-	// and ends the composition, so the keyboard builds its next keystrokes and suggestions on the document's text.
++	// A composition goes past MaxLength. The document keeps what fits; the composition keeps its text until it ends, as a
++	// conversion IME may still bring it within MaxLength, and the input then takes the document's text.
+ 	[TestMethod]
+ 	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+-	public async Task When_Wasm_Composition_Past_MaxLength_Is_Written_Back()
++	public async Task When_Wasm_Composition_Past_MaxLength_Applies_At_Its_End()
+ 	{
+ 		var sut = new RichEditBox { MaxLength = 3 };
+ 		var ended = 0;
+@@ -649,12 +649,25 @@ public partial class Given_RichEditBox
+ 
+ 			GetTextWithoutFinalEop(sut.Document, out var text);
+ 			Assert.AreEqual("abc", text);
+-			Assert.AreEqual(1, ended, "the composition ends");
++			Assert.AreEqual(0, ended, "the composition goes on");
++			Assert.AreEqual(
++				"abcd|4",
++				global::Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Automation.WasmSemanticDomHelper.InvokeBrowserJs(
++					"(function(){const input=document.getElementById('uno-input');return `${input.value}|${input.selectionStart}`;})()"),
++				"the composition keeps its text");
++
++			global::Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Automation.WasmSemanticDomHelper.InvokeBrowserJs(
++				"(function(){document.getElementById('uno-input').dispatchEvent(new CompositionEvent('compositionend',{data:'abcd'}));return 'ok';})()");
++			await WindowHelper.WaitForIdle();
++
++			GetTextWithoutFinalEop(sut.Document, out text);
++			Assert.AreEqual("abc", text);
++			Assert.AreEqual(1, ended);
+ 			Assert.AreEqual(
+ 				"abc|3",
+ 				global::Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Automation.WasmSemanticDomHelper.InvokeBrowserJs(
+ 					"(function(){const input=document.getElementById('uno-input');return `${input.value}|${input.selectionStart}`;})()"),
+-				"the input takes the document's text at once");
++				"the input takes the document's text once the composition ends");
+ 		}
+ 		finally
+ 		{
+@@ -662,8 +675,8 @@ public partial class Given_RichEditBox
+ 		}
+ 	}
+ 
+-	// A key composed in the middle of a full document: the input takes the document's text back with the caret where the
+-	// composition started.
++	// A key composed in the middle of a full document: once the composition ends, the input takes the document's text back
++	// with the caret where the composition started.
+ 	[TestMethod]
+ 	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+ 	public async Task When_Wasm_Composition_Past_MaxLength_In_The_Middle_Keeps_The_Caret()
+@@ -686,7 +699,15 @@ public partial class Given_RichEditBox
+ 
+ 			GetTextWithoutFinalEop(sut.Document, out var text);
+ 			Assert.AreEqual("abc", text);
+-			Assert.AreEqual(1, ended, "the composition ends");
++			Assert.AreEqual(0, ended, "the composition goes on");
++
++			global::Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Automation.WasmSemanticDomHelper.InvokeBrowserJs(
++				"(function(){document.getElementById('uno-input').dispatchEvent(new CompositionEvent('compositionend',{data:'x'}));return 'ok';})()");
++			await WindowHelper.WaitForIdle();
++
++			GetTextWithoutFinalEop(sut.Document, out text);
++			Assert.AreEqual("abc", text);
++			Assert.AreEqual(1, ended);
+ 			Assert.AreEqual(
+ 				"abc|1",
+ 				global::Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Automation.WasmSemanticDomHelper.InvokeBrowserJs(
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.skia.cs
+index ff562244d80a56553f42773133a4638fdfc1ffbb..c5117eba8a209000e718437a389b4d75500e3ee0 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.skia.cs
+@@ -259,14 +259,14 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 				await ReplayOnHiddenInput(ImeCompose(0, 0, "hel", "hel", 3));
+ 				await ReplayOnHiddenInput(ImeCompose(0, 3, "hell", "hell", 4));
+ 				Assert.AreEqual("hel", SUT.Text, "MaxLength rejects the longer text");
+-				Assert.AreEqual("hel|3", GetHiddenInputState(), "the input takes the TextBox's text at once");
+-				Assert.IsFalse(SUT.IsComposing);
++				Assert.AreEqual("hell|4", GetHiddenInputState(), "the composition keeps its text until it ends");
++				Assert.IsTrue(SUT.IsComposing);
+ 
+-				// The browser's end of the composition the value change cancelled changes nothing.
+ 				await ReplayOnHiddenInput(ImeEnd("hell"));
+ 
+ 				Assert.AreEqual("hel", SUT.Text);
+-				Assert.AreEqual("hel|3", GetHiddenInputState());
++				Assert.AreEqual("hel|3", GetHiddenInputState(), "the input takes the TextBox's text once the composition ends");
++				Assert.IsFalse(SUT.IsComposing);
+ 			}
+ 			finally
+ 			{
+@@ -1419,9 +1419,8 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			}
+ 		}
+ 
+-		// A TextChanging handler limits the length and so puts the text back when the kana composition goes past it. The input
+-		// takes the TextBox's text at once and the composition ends, so the keyboard builds on the text the TextBox kept: the
+-		// kana is cut at the limit, and a conversion that would have brought it back within it doesn't come.
++		// A TextChanging handler limits the length, so it cuts the kana reading that goes past it. The reading stays in the
++		// input until the IME converts it, here into text within the limit, which the TextBox then takes.
+ 		[TestMethod]
+ 		[RunsOnUIThread]
+ 		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+@@ -1444,16 +1443,16 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 				await ReplayOnHiddenInput(ImeCompose(0, 1, "にほ", "にほ", 2));
+ 				await ReplayOnHiddenInput(ImeCompose(0, 2, "にほん", "にほん", 3));
+ 
+-				Assert.AreEqual("にほ", SUT.Text, "the handler puts the text back");
+-				Assert.AreEqual("にほ|2", GetHiddenInputState(), "the input takes the TextBox's text at once");
+-				Assert.IsFalse(SUT.IsComposing, "the composition ends");
+-				Assert.AreEqual(1, ended);
++				Assert.AreEqual("にほ", SUT.Text, "the handler cuts the text");
++				Assert.AreEqual("にほん|3", GetHiddenInputState(), "the reading stays in the input");
++				Assert.IsTrue(SUT.IsComposing, "the composition goes on");
++				Assert.AreEqual(0, ended);
+ 
+-				// The browser's end of the composition the value change cancelled changes nothing.
+-				await ReplayOnHiddenInput(ImeEnd("にほん"));
++				await ReplayOnHiddenInput(ImeCompose(0, 3, "日本", "日本", 2) + ImeEnd("日本"));
+ 
+-				Assert.AreEqual("にほ", SUT.Text);
+-				Assert.AreEqual("にほ|2", GetHiddenInputState());
++				Assert.AreEqual("日本", SUT.Text, "the conversion fits the limit");
++				Assert.AreEqual("日本|2", GetHiddenInputState());
++				Assert.IsFalse(SUT.IsComposing);
+ 				Assert.AreEqual(1, ended);
+ 			}
+ 			finally
+@@ -1463,9 +1462,8 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			}
+ 		}
+ 
+-		// A kana composition goes past MaxLength. The input takes the TextBox's text at once and the composition ends, so the
+-		// keyboard builds on the text the TextBox kept: the kana is cut at MaxLength, and a conversion that would have brought
+-		// it back within it doesn't come.
++		// A kana reading goes past MaxLength, which refuses it. The reading stays in the input until the IME converts it, here
++		// into text within MaxLength, which the TextBox then takes.
+ 		[TestMethod]
+ 		[RunsOnUIThread]
+ 		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+@@ -1482,15 +1480,15 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 				await ReplayOnHiddenInput(ImeCompose(0, 2, "にほん", "にほん", 3));
+ 
+ 				Assert.AreEqual("にほ", SUT.Text, "MaxLength refuses the longer text");
+-				Assert.AreEqual("にほ|2", GetHiddenInputState(), "the input takes the TextBox's text at once");
+-				Assert.IsFalse(SUT.IsComposing, "the composition ends");
+-				Assert.AreEqual(1, ended);
++				Assert.AreEqual("にほん|3", GetHiddenInputState(), "the reading stays in the input");
++				Assert.IsTrue(SUT.IsComposing, "the composition goes on");
++				Assert.AreEqual(0, ended);
+ 
+-				// The browser's end of the composition the value change cancelled changes nothing.
+-				await ReplayOnHiddenInput(ImeEnd("にほん"));
++				await ReplayOnHiddenInput(ImeCompose(0, 3, "日本", "日本", 2) + ImeEnd("日本"));
+ 
+-				Assert.AreEqual("にほ", SUT.Text);
+-				Assert.AreEqual("にほ|2", GetHiddenInputState());
++				Assert.AreEqual("日本", SUT.Text, "the conversion fits MaxLength");
++				Assert.AreEqual("日本|2", GetHiddenInputState());
++				Assert.IsFalse(SUT.IsComposing);
+ 				Assert.AreEqual(1, ended);
+ 			}
+ 			finally
+@@ -1500,6 +1498,46 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			}
+ 		}
+ 
++		// A pinyin IME (Microsoft Pinyin in Chrome) composes the reading, several times longer than the text it converts to.
++		// MaxLength refuses the reading past "zhan", which stays in the input until the IME converts "zhangsan" to two
++		// characters within MaxLength.
++		[TestMethod]
++		[RunsOnUIThread]
++		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
++		public async Task When_Browser_Ime_Pinyin_Reading_Past_MaxLength_Converts_Within_It()
++		{
++			var SUT = await LoadFocusedForBrowserIme("", maxLength: 4);
++			var ended = new List<string>();
++			SUT.TextCompositionEnded += (_, e) => ended.Add($"{e.StartIndex}+{e.Length} {SUT.Text}");
++			try
++			{
++				await ReplayOnHiddenInput(ImeStart());
++				var reading = "zhangsan";
++				for (var i = 1; i <= reading.Length; i++)
++				{
++					await ReplayOnHiddenInput(ImeCompose(0, i - 1, reading[..i], reading[..i], i));
++				}
++
++				Assert.AreEqual("zhan", SUT.Text, "MaxLength refuses the reading past it");
++				Assert.AreEqual("zhangsan|8", GetHiddenInputState(), "the reading stays in the input");
++				Assert.IsTrue(SUT.IsComposing, "the composition goes on");
++				Assert.AreEqual(0, ended.Count);
++
++				await ReplayOnHiddenInput(ImeCompose(0, 8, "张三", "张三", 2) + ImeEnd("张三"));
++
++				Assert.AreEqual("张三", SUT.Text, "the conversion fits MaxLength");
++				Assert.AreEqual("张三|2", GetHiddenInputState());
++				Assert.AreEqual(2, SUT.SelectionStart);
++				Assert.IsFalse(SUT.IsComposing);
++				CollectionAssert.AreEqual(new[] { "0+2 张三" }, ended);
++			}
++			finally
++			{
++				WindowHelper.WindowContent = null;
++				await WindowHelper.WaitForIdle();
++			}
++		}
++
+ 		// An upper-case filter leaves the TextBox's text ("AB") different from the composition's ("ab") until it ends. The input
+ 		// reporting its text again unchanged, the caret moved inside the preedit, is no new edit: the composition goes on.
+ 		[TestMethod]
+@@ -1558,69 +1596,20 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 
+ #if HAS_UNO
+ 		[TestMethod]
+-		[DataRow("AB", "AB", "ab", "ab", false, DisplayName = "Same-length filter, text reported again")]
+-		[DataRow("AB", "A", "ab", "a", false, DisplayName = "Same-length filter, new letter")]
+-		[DataRow("abc", "abc", "abcd", "abc", true, DisplayName = "Refused past MaxLength")]
+-		[DataRow("", "ab", "abc", "ab", true, DisplayName = "Coerced shorter")]
+-		[DataRow("a\rb", "a\rb", "a\nb", "a\nb", false, DisplayName = "Line breaks")]
+-		[DataRow("ab", "ab", "cd", "ab", true, DisplayName = "Same-length replacement refused")]
+-		// Under a casing filter, a case-only change of the preedit looks like a refusal, so it ends the composition by design.
+-		[DataRow("AB", "AB", "Ab", "ab", true, DisplayName = "Same-length filter, preedit case changed")]
+-		[DataRow("ABC", "ABC", "abd", "abc", true, DisplayName = "Same-length replacement refused after a filter")]
+-		[DataRow("ab", "ab", "cd", null, true, DisplayName = "Refused, input text before unknown")]
+-		[DataRow("ab", "ab", "ab", "ab", false, DisplayName = "Echo")]
+-		public void When_Native_Text_Is_Compared_To_The_Kept_Text(string kept, string hostBefore, string native, string nativeBefore, bool mustReturn)
+-		{
+-			Assert.AreEqual(mustReturn, ImeSessionCoordinator.MustReturnTextToNative(kept, hostBefore, native, nativeBefore));
+-			// The browser passes whether its input's value changed instead.
+-			Assert.AreEqual(mustReturn, ImeSessionCoordinator.MustReturnTextToNative(kept, hostBefore, native, nativeTextChanged: native != nativeBefore));
+-		}
++		[DataRow("AB", "ab", false, 0, false, DisplayName = "Same-length filter")]
++		[DataRow("abc", "abcd", false, 0, false, DisplayName = "Past MaxLength, waits for the end")]
++		[DataRow("ab", "abc", false, 2, false, DisplayName = "Cut at the composition start")]
++		[DataRow("", "abc", false, 2, true, DisplayName = "Cut before the composition start")]
++		[DataRow("ab", "cd", true, 0, true, DisplayName = "Refused")]
++		[DataRow("a\rb", "a\nb", true, 0, false, DisplayName = "Refused, but the same text with other line breaks")]
++		[DataRow("ab", "abc", true, -1, true, DisplayName = "Refused outside a composition")]
++		[DataRow("a", "abc", false, -1, true, DisplayName = "Limit outside a composition")]
++		[DataRow("AB", "ab", false, -1, true, DisplayName = "Same-length filter outside a composition")]
++		[DataRow("ab", "ab", false, 1, false, DisplayName = "Echo")]
++		public void When_Native_Text_Is_Compared_To_The_Kept_Text(string kept, string native, bool refused, int compositionStart, bool mustReturn)
++			=> Assert.AreEqual(mustReturn, ImeSessionCoordinator.MustReturnTextToNative(kept, native, refused, compositionStart));
+ #endif
+ 
+-		// Gboard composes every word, here past MaxLength ("abcde" in a TextBox limited to 3). The input keeps the TextBox's
+-		// text right after the refused update, so the keyboard builds its suggestions on "abc"; the next letter is refused the
+-		// same way, and one Backspace then deletes the "c".
+-		[TestMethod]
+-		[RunsOnUIThread]
+-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+-		public async Task When_Browser_Ime_Composes_Word_Past_MaxLength_Then_Input_Keeps_The_Limit()
+-		{
+-			var SUT = await LoadFocusedForBrowserIme("", maxLength: 3);
+-			try
+-			{
+-				await ReplayOnHiddenInput(ImeStart());
+-				await ReplayOnHiddenInput(ImeCompose(0, 0, "a", "a", 1));
+-				await ReplayOnHiddenInput(ImeCompose(0, 1, "ab", "ab", 2));
+-				await ReplayOnHiddenInput(ImeCompose(0, 2, "abc", "abc", 3));
+-				await ReplayOnHiddenInput(ImeCompose(0, 3, "abcd", "abcd", 4));
+-
+-				Assert.AreEqual("abc", SUT.Text);
+-				Assert.AreEqual(3, SUT.SelectionStart);
+-				Assert.AreEqual("abc|3", GetHiddenInputState(), "the input keeps the TextBox's text right after the update");
+-				Assert.IsFalse(SUT.IsComposing, "the composition ends");
+-
+-				// The browser ends the composition the value change cancelled, and the keyboard composes its next letter anew.
+-				await ReplayOnHiddenInput(ImeEnd("abcd"));
+-				await ReplayOnHiddenInput(ImeStart() + ImeCompose(3, 3, "e", "abce", 4));
+-
+-				Assert.AreEqual("abc", SUT.Text);
+-				Assert.AreEqual("abc|3", GetHiddenInputState());
+-				Assert.IsFalse(SUT.IsComposing);
+-
+-				// Chrome on Android applies the soft keyboard's Backspace to the input's own text.
+-				await ReplayOnHiddenInput("const c=t.selectionStart;t.value=t.value.slice(0,c-1)+t.value.slice(c);t.setSelectionRange(c-1,c-1);t.dispatchEvent(new InputEvent('input',{inputType:'deleteContentBackward'}));");
+-
+-				Assert.AreEqual("ab", SUT.Text, "one Backspace deletes the TextBox's last character");
+-				Assert.AreEqual(2, SUT.SelectionStart);
+-				Assert.AreEqual("ab|2", GetHiddenInputState());
+-			}
+-			finally
+-			{
+-				WindowHelper.WindowContent = null;
+-				await WindowHelper.WaitForIdle();
+-			}
+-		}
+-
+ 		// A read-only TextBox makes the hidden input read-only, and follows IsReadOnly as it changes. The input still
+ 		// carries the caret, the selection and the keys: they move the caret, extend the selection and copy, as they do in a
+ 		// read-only TextBox on WinUI.
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.IME.cs b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.IME.cs
+index a1c1df539225333e56132fbfdd811f6435adaa54..3192d927ed15594145e15732ac4ac08101b0bdc8 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.IME.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.IME.cs
+@@ -117,8 +117,8 @@ namespace Microsoft.UI.Xaml.Controls
+ 
+ 		CharacterCasing IImeSessionHost.CharacterCasing => CharacterCasing;
+ 
+-		void IImeSessionHost.UpdateTextFromNative(string text, int selectionStart, int selectionLength)
+-			=> UpdateTextFromNative(text, selectionStart, selectionLength);
++		bool IImeSessionHost.UpdateTextFromNative(string text, int selectionStart, int selectionLength)
++			=> TryUpdateTextFromNative(text, selectionStart, selectionLength);
+ 
+ 		void IImeSessionHost.SelectFromNative(int selectionStart, int selectionLength)
+ 			=> SelectFromNative(selectionStart, selectionLength);
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBox/IImeSessionHost.cs b/src/Uno.UI/UI/Xaml/Controls/TextBox/IImeSessionHost.cs
+index b7342cc1e117c97e161c4f3af03a933d3c0617b7..e9da5dbba36e0ba9a9699fb91e68e98a0641c031 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBox/IImeSessionHost.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBox/IImeSessionHost.cs
+@@ -67,7 +67,11 @@ namespace Microsoft.UI.Xaml.Controls
+ 		CharacterCasing CharacterCasing { get; }
+ 
+ 		/// <summary>Applies text and selection produced by a platform input connection.</summary>
+-		void UpdateTextFromNative(string text, int selectionStart, int selectionLength);
++		/// <returns>
++		/// False when the host refused the text change (read-only, BeforeTextChanging), so the input must take the host's text
++		/// back; true when it took the change, even if a limit or a handler then kept other text (MaxLength, TextChanging).
++		/// </returns>
++		bool UpdateTextFromNative(string text, int selectionStart, int selectionLength);
+ 
+ 		/// <summary>Applies a selection-only update produced by a platform input connection.</summary>
+ 		void SelectFromNative(int selectionStart, int selectionLength);
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBox/ImeSessionCoordinator.cs b/src/Uno.UI/UI/Xaml/Controls/TextBox/ImeSessionCoordinator.cs
+index 202e95feee84c644b8fa0215f49dbcb44e8c7e30..064cbc0ed18924dd30fc9ce2f219378ad452f999 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBox/ImeSessionCoordinator.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBox/ImeSessionCoordinator.cs
+@@ -39,29 +39,25 @@ namespace Microsoft.UI.Xaml.Controls
+ 
+ 		/// <summary>
+ 		/// Whether a platform's text input must take the host's text back at once after the host processed an edit the input
+-		/// applied, which ends the input's composition: the host kept text of another length than the input's (MaxLength, a
+-		/// length limit), or the input's text changed and the host refused it, keeping its own previous text. The keyboard then
+-		/// builds its next keystrokes and suggestions on the text the host kept. A change that keeps the length (a casing
+-		/// filter) stays in the composition until it ends, so an IME can still convert it, and so does the difference it left
+-		/// when the input reports its text again unchanged. Line breaks match whether written as '\r' (the host) or '\n' (the
+-		/// platform).
++		/// applied, which ends the input's composition: the host refused the edit (read-only, BeforeTextChanging), or kept text
++		/// that no longer reaches where the composition starts. The keyboard then builds its next keystrokes and suggestions on
++		/// the text the host kept. Any other difference (MaxLength, a TextChanging limit or filter) waits for the composition
++		/// to end, as a conversion IME's reading (pinyin, kana) can be longer than the text it converts to; outside a
++		/// composition it goes back too. Line breaks match whether written as '\r' (the host) or '\n' (the platform).
+ 		/// </summary>
+ 		/// <param name="keptText">The host's text after it processed the edit.</param>
+-		/// <param name="hostTextBefore">The host's text before the edit.</param>
+ 		/// <param name="nativeText">The input's text with the edit.</param>
+-		/// <param name="nativeTextBefore">The input's text before the edit, or null when unknown, which counts as changed.</param>
+-		internal static bool MustReturnTextToNative(string keptText, string hostTextBefore, string nativeText, string? nativeTextBefore)
+-			=> !IsSameText(keptText, nativeText)
+-				&& (keptText.Length != nativeText.Length
+-					|| (IsSameText(keptText, hostTextBefore) && (nativeTextBefore is null || !IsSameText(nativeText, nativeTextBefore))));
++		/// <param name="refused">Whether the host refused the edit (see <see cref="IImeSessionHost.UpdateTextFromNative"/>).</param>
++		/// <param name="compositionStart">Where the input's composition starts, or -1 when it has none.</param>
++		internal static bool MustReturnTextToNative(string keptText, string nativeText, bool refused, int compositionStart)
++			=> (refused || compositionStart < 0 || keptText.Length < compositionStart) && !IsSameText(keptText, nativeText);
+ 
+ 		/// <summary>
+-		/// <see cref="MustReturnTextToNative(string, string, string, string)"/> for a platform that only tells whether the
+-		/// input's text changed with the edit, so the text crosses once per edit: a changed text compares as an unknown one,
+-		/// and an unchanged one as the input's text itself.
++		/// <see cref="MustReturnTextToNative(string, string, bool, int)"/> with the host's text, read only when the answer
++		/// depends on it: reading a RichEditBox's text costs the document.
+ 		/// </summary>
+-		internal static bool MustReturnTextToNative(string keptText, string hostTextBefore, string nativeText, bool nativeTextChanged)
+-			=> MustReturnTextToNative(keptText, hostTextBefore, nativeText, nativeTextChanged ? null : nativeText);
++		internal static bool MustReturnTextToNative(IImeSessionHost host, string nativeText, bool refused, int compositionStart)
++			=> (refused || compositionStart != 0) && MustReturnTextToNative(host.Text, nativeText, refused, compositionStart);
+ 
+ 		// Compares without allocating a normalized copy, as this runs for every edit the platform applies.
+ 		private static bool IsSameText(string first, string second)
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.IME.cs b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.IME.cs
+index 91271cbcecd5bd86dcb22532754cd6b32c1919d7..238ac8840fb1c841249c8e43ef6ae682e6a6aa66 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.IME.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.IME.cs
+@@ -75,7 +75,7 @@ internal sealed partial class TextBoxCore : IImeSessionHost
+ 
+ 	CharacterCasing IImeSessionHost.CharacterCasing => CharacterCasing;
+ 
+-	void IImeSessionHost.UpdateTextFromNative(string text, int selectionStart, int selectionLength)
++	bool IImeSessionHost.UpdateTextFromNative(string text, int selectionStart, int selectionLength)
+ 	{
+ 		var isTextEcho = IsNativeEchoOfCurrentText(text);
+ 		if (isTextEcho && IsNativeEchoOfCurrentSelection(selectionStart, selectionLength))
+@@ -87,13 +87,14 @@ internal sealed partial class TextBoxCore : IImeSessionHost
+ 			}
+ 
+ 			OnPlatformTextSynced(refused: false);
+-			return;
++			return true;
+ 		}
+ 
+ 		var textBefore = Text;
+ 		var (selectionStartBefore, selectionLengthBefore) = (SelectionStart, SelectionLength);
+ 		// Pending so the text change itself lands the caret here instead of passing through 0.
+ 		SetPendingSelection(selectionStart, selectionLength);
++		_textInputRefused = false;
+ 		ProcessTextInput(text);
+ 		var refused = !isTextEcho && Text == textBefore;
+ 
+@@ -110,6 +111,7 @@ internal sealed partial class TextBoxCore : IImeSessionHost
+ 		}
+ 
+ 		OnPlatformTextSynced(refused);
++		return !(refused && _textInputRefused);
+ 	}
+ 
+ 	// The platform's text sync has landed: raises the TextCompositionChanged it was holding, unless the TextBox refused
+@@ -501,7 +503,7 @@ internal sealed partial class TextBoxCore : IImeSessionHost
+ 		{
+ 			// The platform already applied the text (e.g., Android EndBatchEdit), so don't cancel the composition.
+ 			// While its text is processed, edits by TextChanging handlers belong to it too: ProcessTextInput clears the flag. The
+-			// platform ends the composition afterwards if such an edit changed the text's length (MustReturnTextToNative).
++			// platform ends the composition afterwards if such an edit cut the text before its start (MustReturnTextToNative).
+ 			if (!_isInputModifyingText)
+ 			{
+ 				_platformTextApplyInProgress = false;
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs
+index df97247490e12f0f1d48176a877ef66f6335c73f..dd081c6cae049268f5e0a675e65373f4e1b16262 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs
+@@ -69,6 +69,9 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 	private bool _currentlyTyping;
+ 	private bool _suppressCurrentlyTyping;
+ 	private bool _isApplyingNativeInput;
++	// Whether IsReadOnly or a BeforeTextChanging handler refused the text input being processed, as opposed to a limit
++	// (MaxLength) or a TextChanging handler keeping other text.
++	private bool _textInputRefused;
+ 
+ 	internal bool IsApplyingNativeInput => _isApplyingNativeInput;
+ 
+@@ -131,12 +134,14 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 
+ 	// An edit the platform's input field already applied, with the caret it left there. Like a key the TextBox handles,
+ 	// it extends the current typing run: its own caret move doesn't end the run, so undo takes back the whole of it.
+-	internal void ApplyNativeInput(string text, int selectionStart, int selectionLength)
++	// Returns false when the TextBox refused the edit (see IImeSessionHost.UpdateTextFromNative).
++	internal bool ApplyNativeInput(string text, int selectionStart, int selectionLength)
+ 	{
+ 		var textBefore = Text;
+ 		var (selectionStartBefore, selectionLengthBefore) = (SelectionStart, SelectionLength);
+ 		bool refused;
+ 		_isApplyingNativeInput = true;
++		_textInputRefused = false;
+ 		try
+ 		{
+ 			// Pending so the text change itself lands the caret here instead of passing through 0.
+@@ -161,6 +166,7 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 		}
+ 
+ 		OnPlatformTextSynced(refused);
++		return !(refused && _textInputRefused);
+ 	}
+ 
+ 	// The platform's input field already applied this edit. It is typing, undoable like a key the TextBox handles, and a
+@@ -169,7 +175,7 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 	{
+ 		if (IsReadOnly)
+ 		{
+-			applied = false;
++			_textInputRefused = true;
+ 			return Text;
+ 		}
+ 
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.cs b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.cs
+index b2a2ea9046e623b2e0001a4cf2cf996aa844a707..2937d7531c449b6c458763ba69c2ae2858a89642 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.cs
+@@ -799,11 +799,7 @@ internal sealed partial class TextBoxCore
+ 
+ 		if (_host.RaiseBeforeValueChanging(baseString))
+ 		{
+-			if (isCoercingInput)
+-			{
+-				_wasInputCancelled = true;
+-			}
+-
++			_textInputRefused = true;
+ #if __SKIA__
+ 			// On WinUI, when a selection is canceled, the TextBox invokes a bunch of weird
+ 			// SelectionChanging events followed by a bunch of matching SelectionChanged.

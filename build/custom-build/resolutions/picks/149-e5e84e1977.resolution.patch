@@ -1,0 +1,801 @@
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_CalendarView.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_CalendarView.cs
+index a589eee84c2d2e0c6115c0093ae484c5a1edde38..851920d88f5f4e51f6474b5d35ec1177d3c2e4df 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_CalendarView.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_CalendarView.cs
+@@ -296,6 +296,54 @@ public class Given_CalendarView
+ 		await UITestHelper.WaitFor(() => calendarView.TemplateSettings.HeaderText == "enero de 2024", message: "HeaderText was not set to expected Spanish value");
+ 	}
+ 
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25572")]
++	public async Task When_Calendar_Is_Thai_Then_Headers_Show_Its_Years()
++	{
++		var calendarView = new CalendarView()
++		{
++			Language = "en-US",
++			CalendarIdentifier = Windows.Globalization.CalendarIdentifiers.Thai,
++		};
++		calendarView.SetDisplayDate(new DateTimeOffset(new DateTime(2024, 1, 15)));
++		TestServices.WindowHelper.WindowContent = calendarView;
++		await TestServices.WindowHelper.WaitForLoaded(calendarView);
++
++		// The month and year headers come from DateTimeFormatter, the decade view's from Calendar: all in 2567.
++		await TestServices.WindowHelper.WaitFor(() => calendarView.TemplateSettings.HeaderText, "January 2567", timeoutMS: 3000);
++
++		calendarView.DisplayMode = CalendarViewDisplayMode.Year;
++		await TestServices.WindowHelper.WaitFor(() => calendarView.TemplateSettings.HeaderText, "2567", timeoutMS: 3000);
++
++		calendarView.DisplayMode = CalendarViewDisplayMode.Decade;
++		await TestServices.WindowHelper.WaitFor(() => calendarView.TemplateSettings.HeaderText, "2560 - 2569", timeoutMS: 3000);
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25572")]
++	public async Task When_Arabic_Language_Then_Header_Has_Gregorian_Month()
++	{
++		var arabicGregorian = (System.Globalization.CultureInfo)new System.Globalization.CultureInfo("ar-SA").Clone();
++		arabicGregorian.DateTimeFormat.Calendar = new System.Globalization.GregorianCalendar();
++		if (arabicGregorian.DateTimeFormat.GetMonthName(1) == System.Globalization.CultureInfo.InvariantCulture.DateTimeFormat.GetMonthName(1))
++		{
++			Assert.Inconclusive("The ICU data loaded here has no Arabic names (the WebAssembly shard for the browser language).");
++		}
++
++		// ar-SA defaults to the Um al-Qura calendar, in which January 15, 2024 falls in Rajab (رجب).
++		var calendarView = new CalendarView() { Language = "ar-SA" };
++		calendarView.SetDisplayDate(new DateTimeOffset(new DateTime(2024, 1, 15)));
++		TestServices.WindowHelper.WindowContent = calendarView;
++		await TestServices.WindowHelper.WaitForLoaded(calendarView);
++
++		await TestServices.WindowHelper.WaitFor(
++			() => calendarView.TemplateSettings.HeaderText,
++			"يناير",
++			messageBuilder: actual => $"The header should name January, was '{actual}'",
++			comparer: (actual, month) => actual is not null && actual.Contains(month, StringComparison.Ordinal),
++			timeoutMS: 3000);
++	}
++
+ 	[TestMethod]
+ 	public async Task When_English_Language()
+ 	{
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_DatePicker.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_DatePicker.cs
+index 63cd914650fd5e932b6f7793b7ecd8aee517cdf5..e6a875746f74494a8713a04f5e7f1997ce94c2b6 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_DatePicker.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_DatePicker.cs
+@@ -95,6 +95,31 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			CheckDateTimeTextBlockPartPosition(datePicker, "DayTextBlock", expectedColumn: 2);
+ 		}
+ 
++		[TestMethod]
++		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25572")]
++		[DataRow(2024, 1, "يناير")]
++		[DataRow(2100, 3, "مارس")]
++		public async Task When_Arabic_Language_Then_Month_Is_Gregorian(int year, int month, string expectedMonth)
++		{
++			var arabicGregorian = (CultureInfo)new CultureInfo("ar-SA").Clone();
++			arabicGregorian.DateTimeFormat.Calendar = new GregorianCalendar();
++			if (arabicGregorian.DateTimeFormat.GetMonthName(1) == CultureInfo.InvariantCulture.DateTimeFormat.GetMonthName(1))
++			{
++				Assert.Inconclusive("The ICU data loaded here has no Arabic names (the WebAssembly shard for the browser language).");
++			}
++
++			using var lang = SetAmbiantLanguage("ar-SA");
++
++			// ar-SA defaults to the Um al-Qura calendar, in which January 2024 is Rajab (رجب), and which ends in 2077.
++			// DatePicker's calendar is Gregorian.
++			var datePicker = new DatePicker { SelectedDate = new DateTimeOffset(new DateTime(year, month, 15)) };
++			TestServices.WindowHelper.WindowContent = datePicker;
++			await TestServices.WindowHelper.WaitForIdle();
++
++			var monthTextBlock = (TextBlock)VisualTreeUtils.FindVisualChildByName(datePicker, "MonthTextBlock");
++			Assert.AreEqual(expectedMonth, monthTextBlock.Text);
++		}
++
+ 		[TestMethod]
+ 		[PlatformSensitive]
+ 		public async Task When_CanadaEnglish_Culture_Column_Order()
+diff --git a/src/Uno.UI.RuntimeTests/Windows/Globalization/Given_DateTimeFormatter.cs b/src/Uno.UI.RuntimeTests/Windows/Globalization/Given_DateTimeFormatter.cs
+index 2ea5a3378201a79a051133ccc6f3c67934c05443..97fa93e1ced4963245da67b87f9e28f3ccafc6f5 100644
+--- a/src/Uno.UI.RuntimeTests/Windows/Globalization/Given_DateTimeFormatter.cs
++++ b/src/Uno.UI.RuntimeTests/Windows/Globalization/Given_DateTimeFormatter.cs
+@@ -109,6 +109,84 @@ public class Given_DateTimeFormatter
+ 		Assert.ThrowsExactly<ArgumentException>(() => new DateTimeFormatter(HourFormat.Default, MinuteFormat.None, SecondFormat.Default));
+ 	}
+ 
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25572")]
++	public void When_Calendar_Is_Given_Then_Dates_Follow_It()
++	{
++		var noon = new DateTimeOffset(new DateTime(2024, 1, 15, 12, 0, 0));
++
++		// en-US has no names for the Thai calendar, whose months are the Gregorian ones, so as in WinRT they stay English.
++		var thai = new DateTimeFormatter("month year", new[] { "en-US" }, "ZZ", CalendarIdentifiers.Thai, ClockIdentifiers.TwelveHour);
++		Assert.AreEqual(CalendarIdentifiers.Thai, thai.Calendar);
++		Assert.AreEqual("January 2567", NormalizeText(thai.Format(noon)));
++		Assert.AreEqual("01/15/2567", NormalizeText(new DateTimeFormatter("{month.integer(2)}/{day.integer(2)}/{year.full}", new[] { "en-US" }, "ZZ", CalendarIdentifiers.Thai, ClockIdentifiers.TwelveHour).Format(noon)));
++
++		// March 1, 2100 is February 16 in the Julian calendar.
++		var julian = new DateTimeFormatter("month year", new[] { "en-US" }, "ZZ", CalendarIdentifiers.Julian, ClockIdentifiers.TwelveHour);
++		Assert.AreEqual("February 2100", NormalizeText(julian.Format(new DateTimeOffset(new DateTime(2100, 3, 1, 12, 0, 0)))));
++
++		// The time parts and their AM/PM designators stay in the language.
++		var time = new DateTimeOffset(new DateTime(2024, 1, 15, 13, 5, 0));
++		Assert.AreEqual("1:05 PM", NormalizeText(new DateTimeFormatter("shorttime", new[] { "en-US" }, "ZZ", CalendarIdentifiers.Hebrew, ClockIdentifiers.TwelveHour).Format(time)));
++		Assert.AreEqual("1:05 PM", NormalizeText(new DateTimeFormatter("{hour.integer}:{minute.integer(2)} {period.abbreviated}", new[] { "en-US" }, "ZZ", CalendarIdentifiers.Hebrew, ClockIdentifiers.TwelveHour).Format(time)));
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25572")]
++	public void When_Calendar_Differs_From_Language_Default_Then_Names_Follow_It()
++	{
++		var arabicGregorian = (CultureInfo)new CultureInfo("ar-SA").Clone();
++		arabicGregorian.DateTimeFormat.Calendar = new GregorianCalendar();
++		if (arabicGregorian.DateTimeFormat.GetMonthName(1) == CultureInfo.InvariantCulture.DateTimeFormat.GetMonthName(1)
++			|| new CultureInfo("he-IL").DateTimeFormat.GetMonthName(1) == CultureInfo.InvariantCulture.DateTimeFormat.GetMonthName(1))
++		{
++			Assert.Inconclusive("The ICU data loaded here has no Arabic or Hebrew names (the WebAssembly shard for the browser language).");
++		}
++
++		var january = new DateTimeOffset(new DateTime(2024, 1, 15, 12, 0, 0));
++		var march2100 = new DateTimeOffset(new DateTime(2100, 3, 1, 12, 0, 0));
++
++		// ar-SA defaults to the Um al-Qura calendar, in which January 15, 2024 falls in Rajab, and which ends in 2077.
++		var arabic = new DateTimeFormatter("month year", new[] { "ar-SA" }, "ZZ", CalendarIdentifiers.Gregorian, ClockIdentifiers.TwentyFourHour);
++		StringAssert.Contains(NormalizeText(arabic.Format(january)), "يناير");
++		StringAssert.Contains(NormalizeText(arabic.Format(march2100)), "مارس");
++
++		// DatePicker's month column.
++		var month = new DateTimeFormatter("{month.full}", new[] { "ar-SA" }, "ZZ", CalendarIdentifiers.Gregorian, ClockIdentifiers.TwentyFourHour);
++		Assert.AreEqual("مارس", NormalizeText(month.Format(march2100)));
++
++		var components = new DateTimeFormatter(
++			YearFormat.Default,
++			MonthFormat.Full,
++			DayFormat.None,
++			DayOfWeekFormat.None,
++			HourFormat.None,
++			MinuteFormat.None,
++			SecondFormat.None,
++			new[] { "ar-SA" },
++			"ZZ",
++			CalendarIdentifiers.Gregorian,
++			ClockIdentifiers.TwentyFourHour);
++		StringAssert.Contains(NormalizeText(components.Format(march2100)), "مارس");
++
++		// en-US has no names for the Hebrew calendar, so, as in WinRT, they come from Hebrew, with the two Adars of a
++		// leap year. WinRT writes them without the geresh (אדר א) that .NET adds (אדר א׳).
++		var hebrew = new DateTimeFormatter("month.full", new[] { "en-US" }, "ZZ", CalendarIdentifiers.Hebrew, ClockIdentifiers.TwelveHour);
++		Assert.AreEqual("שבט", NormalizeText(hebrew.Format(january)));
++		StringAssert.StartsWith(NormalizeText(hebrew.Format(new DateTimeOffset(new DateTime(2024, 2, 15, 12, 0, 0)))), "אדר א");
++		StringAssert.StartsWith(NormalizeText(hebrew.Format(new DateTimeOffset(new DateTime(2024, 3, 15, 12, 0, 0)))), "אדר ב");
++	}
++
++	[TestMethod]
++	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)] // WinRT uses Hebrew numerals (ה׳/ה׳/ה׳תשפ״ד).
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25572")]
++	public void When_Calendar_Is_Hebrew_Then_Numbers_Follow_It()
++	{
++		var formatter = new DateTimeFormatter("{month.integer(2)}/{day.integer(2)}/{year.full}", new[] { "en-US" }, "ZZ", CalendarIdentifiers.Hebrew, ClockIdentifiers.TwelveHour);
++
++		Assert.AreEqual("05/05/5784", formatter.Format(new DateTimeOffset(new DateTime(2024, 1, 15, 12, 0, 0))));
++	}
++
+ 	[TestMethod]
+ 	public void When_CreatingWithFormatTemplate_ShouldInitializeCorrectly()
+ 	{
+diff --git a/src/Uno.UI.UnitTests/Windows_Globalization/Given_DateTimeFormatter.cs b/src/Uno.UI.UnitTests/Windows_Globalization/Given_DateTimeFormatter.cs
+index 40c1ac4be88bd85e6d21ee33174f14d4c4d017cb..dd0daa1263f1a54642fc19fa072f07da92ebc03f 100644
+--- a/src/Uno.UI.UnitTests/Windows_Globalization/Given_DateTimeFormatter.cs
++++ b/src/Uno.UI.UnitTests/Windows_Globalization/Given_DateTimeFormatter.cs
+@@ -78,6 +78,60 @@ public class Given_DateTimeFormatter
+ 		}
+ 	}
+ 
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25572")]
++	[DataRow("en-US", "HebrewCalendar", "{month.integer(2)}/{day.integer(2)}/{year.full}", 2024, 1, 15, "05/05/5784")]
++	[DataRow("en-US", "HebrewCalendar", "{month.full}", 2024, 1, 15, "שבט")]
++	[DataRow("en-US", "HebrewCalendar", "{month.full}", 2024, 2, 15, "אדר א׳")]
++	[DataRow("en-US", "HebrewCalendar", "{month.full}", 2024, 3, 15, "אדר ב׳")]
++	[DataRow("en-US", "HebrewCalendar", "{hour.integer}:{minute.integer(2)} {period.abbreviated}", 2024, 1, 15, "1:05 PM")]
++	[DataRow("en-US", "ThaiCalendar", "month year", 2024, 1, 15, "January 2567")]
++	[DataRow("en-US", "ThaiCalendar", "{year.abbreviated(2)}", 2100, 3, 1, "43")]
++	[DataRow("en-US", "JulianCalendar", "{month.integer(2)}/{day.integer(2)}/{year.full}", 2024, 1, 15, "01/02/2024")]
++	[DataRow("en-US", "JulianCalendar", "month year", 2100, 3, 1, "February 2100")]
++	[DataRow("en-US", "JapaneseCalendar", "{era.abbreviated} {year.full}", 2024, 1, 15, "令和 6")]
++	[DataRow("ar-SA", "GregorianCalendar", "month year", 2024, 1, 15, "يناير 2024")]
++	[DataRow("ar-SA", "GregorianCalendar", "month year", 2100, 3, 1, "مارس 2100")]
++	public void When_Calendar_Is_Given_Then_Dates_Follow_It(string language, string calendar, string template, int year, int month, int day, string expected)
++	{
++		var formatter = new DateTimeFormatter(template, [language], "ZZ", calendar, ClockIdentifiers.TwelveHour);
++
++		Assert.AreEqual(calendar, formatter.Calendar);
++		Assert.AreEqual(expected, formatter.Format(new DateTimeOffset(new DateTime(year, month, day, 13, 5, 7))).Replace('\u202F', ' '));
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25572")]
++	public void When_Calendar_Has_No_DotNet_Calendar_Then_Formatter_Is_Created()
++	{
++		// .NET has no Korean lunar calendar, so the language's calendar formats, which WinRT may not do.
++		// This only checks that the identifier is still accepted, as it was before calendars were used.
++		var formatter = new DateTimeFormatter("month year", ["en-US"], "ZZ", CalendarIdentifiers.KoreanLunar, ClockIdentifiers.TwelveHour);
++
++		Assert.AreEqual(CalendarIdentifiers.KoreanLunar, formatter.Calendar);
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25572")]
++	public void When_Created_From_Components_With_Calendar_Then_Dates_Follow_It()
++	{
++		var formatter = new DateTimeFormatter(
++			YearFormat.Default,
++			MonthFormat.Full,
++			DayFormat.None,
++			DayOfWeekFormat.None,
++			HourFormat.None,
++			MinuteFormat.None,
++			SecondFormat.None,
++			["en-US"],
++			"ZZ",
++			CalendarIdentifiers.Thai,
++			ClockIdentifiers.TwelveHour);
++
++		Assert.AreEqual(CalendarIdentifiers.Thai, formatter.Calendar);
++		Assert.AreEqual("January 2567", formatter.Format(new DateTimeOffset(new DateTime(2024, 1, 15, 12, 0, 0))));
++	}
++
+ 	private static string FormatPeriod(string pattern, string cultureName)
+ 		=> new DateTimeFormatter(pattern, [cultureName], "ZZ", CalendarIdentifiers.Gregorian, ClockIdentifiers.TwelveHour)
+ 			.Format(new DateTimeOffset(2024, 1, 15, 17, 15, 0, TimeSpan.Zero));
+diff --git a/src/Uno.WinRT/Globalization/Calendar.cs b/src/Uno.WinRT/Globalization/Calendar.cs
+index 6d18622ea6cd07e18dc92062672ff01c85d11fb5..4af38a549081cacfd4467ea1a08591e717660423 100644
+--- a/src/Uno.WinRT/Globalization/Calendar.cs
++++ b/src/Uno.WinRT/Globalization/Calendar.cs
+@@ -11,7 +11,11 @@ namespace Windows.Globalization
+ 	public partial class Calendar
+ 	{
+ 		#region Static id parsing helpers
+-		private static _Calendar GetCalendar(string calendar)
++		internal static _Calendar GetCalendar(string calendar)
++			=> FindCalendar(calendar) ?? throw new ArgumentException(nameof(calendar), $"Unknown calendar {calendar}.");
++
++		// Null for the identifiers .NET has no calendar for (the lunar ones but Chinese).
++		internal static _Calendar? FindCalendar(string calendar)
+ 		{
+ 			return calendar switch
+ 			{
+@@ -32,11 +36,11 @@ namespace Windows.Globalization
+ 				// case CalendarIdentifiers.TaiwanLunarValue: return new global::System.Globalization.TaiwanLunarCalendar();
+ 				// case CalendarIdentifiers.KoreanLunarValue: return new global::System.Globalization.KoreanLunarCalendar();
+ 				// case CalendarIdentifiers.JapaneseLunarValue: return new global::System.Globalization.JapaneseLunarCalendar();
+-				_ => throw new ArgumentException(nameof(calendar), $"Unknown calendar {calendar}."),
++				_ => null,
+ 			};
+ 		}
+ 
+-		private static string GetCalendarSystem(_Calendar calendar)
++		internal static string GetCalendarSystem(_Calendar calendar)
+ 		{
+ 			return calendar switch
+ 			{
+@@ -101,7 +105,8 @@ namespace Windows.Globalization
+ 
+ 		// The calendar's language culture, formatting with the calendar system in use. As in WinRT, a language
+ 		// that has no names for that calendar defers to one that has (Hebrew months in Hebrew for en-US).
+-		private static CultureInfo ResolveFormatCulture(CultureInfo languageCulture, _Calendar calendar)
++		// DateTimeFormatter names its dates through it too.
++		internal static CultureInfo ResolveFormatCulture(CultureInfo languageCulture, _Calendar calendar)
+ 		{
+ 			if (languageCulture.Calendar.GetType() == calendar.GetType())
+ 			{
+@@ -568,11 +573,14 @@ namespace Windows.Globalization
+ 			=> Year.ToString(_formatCulture);
+ 
+ 		public string YearAsTruncatedString(int remainingDigits)
++			=> GetTruncatedYear(Year, remainingDigits, _formatCulture);
++
++		// The last digits, zero-padded to the length as WinRT does: 2567 gives "67" and year 6 "06" for 2,
++		// 2024 gives "002024" for 6.
++		internal static string GetTruncatedYear(int year, int digits, CultureInfo culture)
+ 		{
+-			// The last digits, zero-padded to the length as WinRT does: 2567 gives "67" and year 6 "06" for 2,
+-			// 2024 gives "002024" for 6.
+-			var year = Year.ToString(new string('0', remainingDigits), _formatCulture);
+-			return year.Length > remainingDigits ? year.Substring(year.Length - remainingDigits) : year;
++			var text = year.ToString(new string('0', digits), culture);
++			return text.Length > digits ? text.Substring(text.Length - digits) : text;
+ 		}
+ 
+ 		public string YearAsPaddedString(int minDigits)
+@@ -593,10 +601,23 @@ namespace Windows.Globalization
+ 			=> GetMonthName();
+ 
+ 		private string GetMonthName()
+-			=> _calendar is global::System.Globalization.JulianCalendar
++			=> GetMonthName(DateTime, _calendar, _formatCulture, abbreviated: true);
++
++		// The month of the date in the calendar in use, named through ResolveFormatCulture's culture. Formatting
++		// the date, rather than naming its month number, keeps the Hebrew leap months (Adar I, Adar II).
++		internal static string GetMonthName(DateTime date, _Calendar calendar, CultureInfo formatCulture, bool abbreviated)
++		{
++			if (calendar is global::System.Globalization.JulianCalendar)
++			{
+ 				// Julian months are the Gregorian ones, by number.
+-				? _formatCulture.DateTimeFormat.GetAbbreviatedMonthName(Month)
+-				: _time.ToString("MMM", _formatCulture);
++				var month = calendar.GetMonth(date);
++				return abbreviated
++					? formatCulture.DateTimeFormat.GetAbbreviatedMonthName(month)
++					: formatCulture.DateTimeFormat.GetMonthName(month);
++			}
++
++			return date.ToString(abbreviated ? "MMM" : "MMMM", formatCulture);
++		}
+ 
+ 		public string MonthAsNumericString()
+ 			=> Month.ToString(_formatCulture);
+diff --git a/src/Uno.WinRT/Globalization/DateTimeFormatting/DateTimeFormatter.cs b/src/Uno.WinRT/Globalization/DateTimeFormatting/DateTimeFormatter.cs
+index 3a5137fd25ef55a37133ef4304d44d4de63f0cbc..9f476a495c5f4aeb77a5a837b6fc78d62e1ca706 100644
+--- a/src/Uno.WinRT/Globalization/DateTimeFormatting/DateTimeFormatter.cs
++++ b/src/Uno.WinRT/Globalization/DateTimeFormatting/DateTimeFormatter.cs
+@@ -16,7 +16,7 @@ namespace Windows.Globalization.DateTimeFormatting;
+ /// </summary>
+ public sealed partial class DateTimeFormatter
+ {
+-	private readonly CultureInfo _firstCulture;
++	private readonly PatternFormatContext _context;
+ 
+ 	private readonly PatternRootNode _patternRootNode;
+ 
+@@ -63,13 +63,24 @@ public sealed partial class DateTimeFormatter
+ 		ArgumentNullException.ThrowIfNull(formatTemplate);
+ 
+ 		Languages = languageList ?? ApplicationLanguages.Languages;
+-		_firstCulture = ApplicationLanguages.ResolveCulture(Languages);
+-		Calendar = calendarIdentifier ?? new WinCalendar(Languages).GetCalendarSystem();
+-		Clock = clockIdentifier ?? WinCalendar.GetDefaultClock(_firstCulture);
++		var languageCulture = ApplicationLanguages.ResolveCulture(Languages);
++		// The identifiers .NET has no calendar for (the lunar ones but Chinese) format in the language's calendar.
++		var calendar = (calendarIdentifier is null ? null : WinCalendar.FindCalendar(calendarIdentifier)) ?? languageCulture.Calendar;
++		Calendar = calendarIdentifier ?? WinCalendar.GetCalendarSystem(calendar);
++		Clock = clockIdentifier ?? WinCalendar.GetDefaultClock(languageCulture);
+ 
+ 		// TODO:MZ:
+ 		GeographicRegion = region ?? "ZZ";
+ 
++		// The date parts are numbered in the calendar and named through a culture that has names for it, as in WinRT
++		// (Hebrew names for en-US with the Hebrew calendar). The time parts and their AM/PM designators stay in the
++		// language. The cultures and the pattern are built here, once, rather than on each Format call.
++		_context = new PatternFormatContext(
++			calendar,
++			WinCalendar.ResolveFormatCulture(languageCulture, calendar),
++			languageCulture,
++			isTwentyFourHours: Clock == ClockIdentifiers.TwentyFourHour);
++
+ 		// The input can be either a template or a pattern. We try parsing it as a template
+ 		// first (without throwing), and fall back to treating it as a pattern otherwise.
+ 		// Using a non-throwing TryParse here avoids first-chance exceptions for the common
+@@ -316,7 +327,7 @@ public sealed partial class DateTimeFormatter
+ 	{
+ 		try
+ 		{
+-			return _patternRootNode.Format(value, _firstCulture, isTwentyFourHours: Clock == ClockIdentifiers.TwentyFourHour);
++			return _patternRootNode.Format(value.DateTime, _context);
+ 		}
+ 		catch (Exception e)
+ 		{
+@@ -465,28 +476,29 @@ public sealed partial class DateTimeFormatter
+ 
+ 	private string BuildPattern()
+ 	{
+-		var format = _firstCulture.DateTimeFormat;
++		// The date parts follow the calendar in use.
++		var dateFormat = _context.DateCulture.DateTimeFormat;
+ 
+ 		// One case per date production of the template grammar, each with only the parts it names.
+ 		string datePattern;
+ 		if (IsLongDate)
+ 		{
+-			datePattern = ConstructPattern(format.LongDatePattern);
++			datePattern = ConstructPattern(dateFormat.LongDatePattern);
+ 		}
+ 		else if (IsShortDate)
+ 		{
+-			datePattern = ConstructPattern(format.ShortDatePattern);
++			datePattern = ConstructPattern(dateFormat.ShortDatePattern);
+ 		}
+ 		else
+ 		{
+ 			datePattern = (IncludeYear != YearFormat.None, IncludeMonth != MonthFormat.None, IncludeDay != DayFormat.None, IncludeDayOfWeek != DayOfWeekFormat.None) switch
+ 			{
+ 				(false, false, false, false) => string.Empty,
+-				(true, true, true, true) => ConstructPattern(format.LongDatePattern),
+-				(true, true, true, false) => ConstructPattern(format.ShortDatePattern),
+-				(true, true, false, false) => ConstructPattern(format.YearMonthPattern),
+-				(false, true, true, true) => RemoveFields(ConstructPattern(format.LongDatePattern), YearOrEraFieldRegex()),
+-				(false, true, true, false) => ConstructPattern(format.MonthDayPattern),
++				(true, true, true, true) => ConstructPattern(dateFormat.LongDatePattern),
++				(true, true, true, false) => ConstructPattern(dateFormat.ShortDatePattern),
++				(true, true, false, false) => ConstructPattern(dateFormat.YearMonthPattern),
++				(false, true, true, true) => RemoveFields(ConstructPattern(dateFormat.LongDatePattern), YearOrEraFieldRegex()),
++				(false, true, true, false) => ConstructPattern(dateFormat.MonthDayPattern),
+ 
+ 				// The patterns WinRT gives for a single part.
+ 				(true, false, false, false) => IncludeYear == YearFormat.Abbreviated ? "{year.abbreviated}" : "{year.full}",
+@@ -503,23 +515,31 @@ public sealed partial class DateTimeFormatter
+ 			};
+ 		}
+ 
++		if (dateFormat.Calendar is GregorianCalendar)
++		{
++			// WinRT names no era in Gregorian dates, which some .NET patterns have ("MMMM yyyy g" for ar-SA).
++			datePattern = RemoveFields(datePattern, EraFieldRegex());
++		}
++
++		// The time parts follow the language.
++		var timeFormat = _context.TimeCulture.DateTimeFormat;
+ 		string timePattern;
+ 		if (IsLongTime)
+ 		{
+-			timePattern = ConstructPattern(format.LongTimePattern);
++			timePattern = ConstructPattern(timeFormat.LongTimePattern);
+ 		}
+ 		else if (IsShortTime)
+ 		{
+-			timePattern = ConstructPattern(format.ShortTimePattern);
++			timePattern = ConstructPattern(timeFormat.ShortTimePattern);
+ 		}
+ 		else
+ 		{
+ 			timePattern = (IncludeHour != HourFormat.None, IncludeMinute != MinuteFormat.None, IncludeSecond != SecondFormat.None) switch
+ 			{
+ 				(false, false, false) => string.Empty,
+-				(true, true, true) => ConstructPattern(format.LongTimePattern),
+-				(true, true, false) => ConstructPattern(format.ShortTimePattern),
+-				(true, false, false) => GetHourPattern(ConstructPattern(format.ShortTimePattern)),
++				(true, true, true) => ConstructPattern(timeFormat.LongTimePattern),
++				(true, true, false) => ConstructPattern(timeFormat.ShortTimePattern),
++				(true, false, false) => GetHourPattern(ConstructPattern(timeFormat.ShortTimePattern)),
+ 				_ => throw new ArgumentException($"The template '{Template}' has no time pattern."),
+ 			};
+ 
+@@ -819,4 +839,7 @@ public sealed partial class DateTimeFormatter
+ 
+ 	[GeneratedRegex(@"\{(?:year|era)[^}]*\}")]
+ 	private static partial Regex YearOrEraFieldRegex();
++
++	[GeneratedRegex(@"\{era[^}]*\}")]
++	private static partial Regex EraFieldRegex();
+ }
+diff --git a/src/Uno.WinRT/Globalization/DateTimeFormatting/DateTimePatternParser/PatternNodes.cs b/src/Uno.WinRT/Globalization/DateTimeFormatting/DateTimePatternParser/PatternNodes.cs
+index 9b9c3bfcde0e1fccaec0b69a47de5eecaf62b6dd..aa3292b56e841a063967299e389b036fd36bed28 100644
+--- a/src/Uno.WinRT/Globalization/DateTimeFormatting/DateTimePatternParser/PatternNodes.cs
++++ b/src/Uno.WinRT/Globalization/DateTimeFormatting/DateTimePatternParser/PatternNodes.cs
+@@ -3,9 +3,33 @@
+ using System;
+ using System.Globalization;
+ using System.Text;
++using _Calendar = global::System.Globalization.Calendar;
+ 
+ namespace Windows.Globalization.DateTimeFormatting;
+ 
++// What a formatter's pattern reads, built once per formatter.
++internal sealed class PatternFormatContext
++{
++	public PatternFormatContext(_Calendar calendar, CultureInfo dateCulture, CultureInfo timeCulture, bool isTwentyFourHours)
++	{
++		Calendar = calendar;
++		DateCulture = dateCulture;
++		TimeCulture = timeCulture;
++		IsTwentyFourHours = isTwentyFourHours;
++	}
++
++	// Numbers the date parts.
++	public _Calendar Calendar { get; }
++
++	// Names the date parts in the calendar in use (Calendar.ResolveFormatCulture).
++	public CultureInfo DateCulture { get; }
++
++	// The requested language, which formats the time parts and names the period.
++	public CultureInfo TimeCulture { get; }
++
++	public bool IsTwentyFourHours { get; }
++}
++
+ // <pattern> ::= [<literal-text>] <datetime-pattern> [<literal-text>] |
+ //               [<literal-text>] <datetime-pattern> <pattern>
+ internal sealed class PatternRootNode
+@@ -38,19 +62,19 @@ internal sealed class PatternRootNode
+ 	public PatternLiteralTextNode? OptionalSuffixLiteralText { get; }
+ 	public PatternRootNode? OptionalSuffixPattern { get; }
+ 
+-	internal string Format(DateTimeOffset dateTime, CultureInfo culture, bool isTwentyFourHours)
++	internal string Format(DateTime dateTime, PatternFormatContext context)
+ 	{
+ 		var builder = new StringBuilder();
+-		Format(builder, dateTime, culture, isTwentyFourHours);
++		Format(builder, dateTime, context);
+ 		return builder.ToString();
+ 	}
+ 
+-	internal void Format(StringBuilder builder, DateTimeOffset dateTime, CultureInfo culture, bool isTwentyFourHours)
++	internal void Format(StringBuilder builder, DateTime dateTime, PatternFormatContext context)
+ 	{
+-		OptionalPrefixLiteralText?.Format(builder, dateTime, culture, isTwentyFourHours);
+-		DateTimeNode.Format(builder, dateTime, culture, isTwentyFourHours);
+-		OptionalSuffixLiteralText?.Format(builder, dateTime, culture, isTwentyFourHours);
+-		OptionalSuffixPattern?.Format(builder, dateTime, culture, isTwentyFourHours);
++		OptionalPrefixLiteralText?.Format(builder, dateTime, context);
++		DateTimeNode.Format(builder, dateTime, context);
++		OptionalSuffixLiteralText?.Format(builder, dateTime, context);
++		OptionalSuffixPattern?.Format(builder, dateTime, context);
+ 	}
+ }
+ 
+@@ -65,7 +89,7 @@ internal sealed class PatternLiteralTextNode
+ 
+ 	public string Text { get; }
+ 
+-	internal void Format(StringBuilder builder, DateTimeOffset dateTime, CultureInfo culture, bool isTwentyFourHours)
++	internal void Format(StringBuilder builder, DateTime dateTime, PatternFormatContext context)
+ 		=> builder.Append(Text);
+ }
+ 
+@@ -73,7 +97,7 @@ internal sealed class PatternLiteralTextNode
+ //                        <period> | <hour> | <minute> | <second> | <timezone>
+ internal abstract class PatternDateTimeNode
+ {
+-	internal abstract void Format(StringBuilder builder, DateTimeOffset dateTime, CultureInfo culture, bool isTwentyFourHours);
++	internal abstract void Format(StringBuilder builder, DateTime dateTime, PatternFormatContext context);
+ }
+ 
+ // <era> ::= "{era.abbreviated" [<ideal-length>] "}"
+@@ -87,11 +111,22 @@ internal sealed class PatternEraNode : PatternDateTimeNode
+ 	// Era is always "era.abbreviated", so no need to distinguish.
+ 	public int? IdealLength { get; }
+ 
+-	internal override void Format(StringBuilder builder, DateTimeOffset dateTime, CultureInfo culture, bool isTwentyFourHours)
++	internal override void Format(StringBuilder builder, DateTime dateTime, PatternFormatContext context)
+ 	{
+-		// C# can't represent negative dates (i.e, before christ).
+-		// So, looks like Era will always be "AD" (Anno Domini).
+-		builder.Append(IdealLength.HasValue && IdealLength.Value < 4 ? "AD" : "A.D.");
++		var format = context.DateCulture.DateTimeFormat;
++		if (format.Calendar is GregorianCalendar)
++		{
++			// C# can't represent negative dates (i.e, before christ).
++			// So, looks like Era will always be "AD" (Anno Domini).
++			builder.Append(IdealLength is < 4 ? "AD" : "A.D.");
++			return;
++		}
++
++		// Other calendars name their eras (令和, พ.ศ.). As in WinRT, an ideal length shorter than the name takes
++		// the abbreviated one (令).
++		var era = format.Calendar.GetEra(dateTime);
++		var name = format.GetEraName(era);
++		builder.Append(IdealLength < name.Length ? format.GetAbbreviatedEraName(era) : name);
+ 	}
+ }
+ 
+@@ -114,31 +149,18 @@ internal sealed class PatternYearNode : PatternDateTimeNode
+ 	public YearKind Kind { get; }
+ 	public int? IdealLength { get; }
+ 
+-	internal override void Format(StringBuilder builder, DateTimeOffset dateTime, CultureInfo culture, bool isTwentyFourHours)
++	internal override void Format(StringBuilder builder, DateTime dateTime, PatternFormatContext context)
+ 	{
++		var year = context.Calendar.GetYear(dateTime);
+ 		if (Kind == YearKind.Full)
+ 		{
+-			if (IdealLength.HasValue)
+-			{
+-				builder.Append(dateTime.Year.ToString(new string('0', IdealLength.Value), culture));
+-			}
+-			else
+-			{
+-				builder.Append(dateTime.Year);
+-			}
++			builder.Append(IdealLength is { } idealLength
++				? year.ToString(new string('0', idealLength), context.DateCulture)
++				: year.ToString(context.DateCulture));
+ 		}
+ 		else if (Kind == YearKind.Abbreviated)
+ 		{
+-			if (IdealLength.HasValue)
+-			{
+-				// TODO: This might not always be the right approach for all calendars.
+-				// This implementation assumes gregorian calendar. The "correct" approach isn't yet known.
+-				builder.Append((dateTime.Year % (10 * IdealLength.Value)).ToString(new string('0', IdealLength.Value), culture));
+-			}
+-			else
+-			{
+-				builder.Append((dateTime.Year % 100).ToString("00", culture));
+-			}
++			builder.Append(Calendar.GetTruncatedYear(year, IdealLength ?? 2, context.DateCulture));
+ 		}
+ 	}
+ }
+@@ -170,42 +192,22 @@ internal sealed class PatternMonthNode : PatternDateTimeNode
+ 	// Always null for full and solo.full
+ 	public int? IdealLength { get; }
+ 
+-	internal override void Format(StringBuilder builder, DateTimeOffset dateTime, CultureInfo culture, bool isTwentyFourHours)
++	internal override void Format(StringBuilder builder, DateTime dateTime, PatternFormatContext context)
+ 	{
+-		if (Kind == MonthKind.Full)
+-		{
+-			builder.Append(dateTime.ToString("MMMM", culture));
+-		}
+-		else if (Kind == MonthKind.SoloFull)
++		if (Kind is MonthKind.Full or MonthKind.SoloFull)
+ 		{
+-			builder.Append(dateTime.ToString("MMMM", culture));
++			builder.Append(Calendar.GetMonthName(dateTime, context.Calendar, context.DateCulture, abbreviated: false));
+ 		}
+-		else if (Kind == MonthKind.Abbreviated)
++		else if (Kind is MonthKind.Abbreviated or MonthKind.SoloAbbreviated)
+ 		{
+-			builder.Append(dateTime.ToString("MMM", culture));
+-		}
+-		else if (Kind == MonthKind.SoloAbbreviated)
+-		{
+-			builder.Append(dateTime.ToString("MMM", culture));
++			builder.Append(Calendar.GetMonthName(dateTime, context.Calendar, context.DateCulture, abbreviated: true));
+ 		}
+ 		else if (Kind == MonthKind.Integer)
+ 		{
+-			if (IdealLength.HasValue)
+-			{
+-				var idealLength = IdealLength.Value;
+-				if (idealLength >= 2)
+-				{
+-					builder.Append(dateTime.ToString("MM", culture));
+-				}
+-				else
+-				{
+-					builder.Append(dateTime.Month);
+-				}
+-			}
+-			else
+-			{
+-				builder.Append(dateTime.Month);
+-			}
++			var month = context.Calendar.GetMonth(dateTime);
++			builder.Append(IdealLength is { } idealLength
++				? month.ToString(new string('0', idealLength), context.DateCulture)
++				: month.ToString(context.DateCulture));
+ 		}
+ 	}
+ }
+@@ -235,24 +237,12 @@ internal sealed class PatternDayOfWeekNode : PatternDateTimeNode
+ 	// Always null for full and solo.full
+ 	public int? IdealLength { get; }
+ 
+-	internal override void Format(StringBuilder builder, DateTimeOffset dateTime, CultureInfo culture, bool isTwentyFourHours)
++	internal override void Format(StringBuilder builder, DateTime dateTime, PatternFormatContext context)
+ 	{
+-		if (Kind == DayOfWeekKind.Full)
+-		{
+-			builder.Append(dateTime.ToString("dddd", culture));
+-		}
+-		else if (Kind == DayOfWeekKind.SoloFull)
+-		{
+-			builder.Append(dateTime.ToString("dddd", culture));
+-		}
+-		else if (Kind == DayOfWeekKind.Abbreviated)
+-		{
+-			builder.Append(dateTime.ToString("ddd", culture));
+-		}
+-		else if (Kind == DayOfWeekKind.SoloAbbreviated)
+-		{
+-			builder.Append(dateTime.ToString("ddd", culture));
+-		}
++		var format = context.DateCulture.DateTimeFormat;
++		builder.Append(Kind is DayOfWeekKind.Full or DayOfWeekKind.SoloFull
++			? format.GetDayName(dateTime.DayOfWeek)
++			: format.GetAbbreviatedDayName(dateTime.DayOfWeek));
+ 	}
+ }
+ 
+@@ -266,16 +256,12 @@ internal sealed class PatternDayNode : PatternDateTimeNode
+ 
+ 	public int? IdealLength { get; }
+ 
+-	internal override void Format(StringBuilder builder, DateTimeOffset dateTime, CultureInfo culture, bool isTwentyFourHours)
++	internal override void Format(StringBuilder builder, DateTime dateTime, PatternFormatContext context)
+ 	{
+-		if (IdealLength.HasValue)
+-		{
+-			builder.Append(dateTime.Day.ToString(new string('0', IdealLength.Value), culture));
+-		}
+-		else
+-		{
+-			builder.Append(dateTime.Day);
+-		}
++		var day = context.Calendar.GetDayOfMonth(dateTime);
++		builder.Append(IdealLength is { } idealLength
++			? day.ToString(new string('0', idealLength), context.DateCulture)
++			: day.ToString(context.DateCulture));
+ 	}
+ }
+ 
+@@ -289,16 +275,17 @@ internal sealed class PatternPeriodNode : PatternDateTimeNode
+ 
+ 	public int? IdealLength { get; }
+ 
+-	internal override void Format(StringBuilder builder, DateTimeOffset dateTime, CultureInfo culture, bool isTwentyFourHours)
++	internal override void Format(StringBuilder builder, DateTime dateTime, PatternFormatContext context)
+ 	{
+-		if (isTwentyFourHours)
++		if (context.IsTwentyFourHours)
+ 		{
+ 			return;
+ 		}
+ 
+ 		// The ideal length is a hint, so designators like "p.m." or "μ.μ." stay whole. Only the narrow
+ 		// form, which .NET doesn't provide, is approximated by the first character.
+-		string period = dateTime.ToString("tt", culture);
++		var format = context.TimeCulture.DateTimeFormat;
++		string period = dateTime.Hour < 12 ? format.AMDesignator : format.PMDesignator;
+ 		if (IdealLength == 1 && period.Length > 1)
+ 		{
+ 			builder.Append(period[0]);
+@@ -320,10 +307,10 @@ internal sealed class PatternHourNode : PatternDateTimeNode
+ 
+ 	public int? IdealLength { get; }
+ 
+-	internal override void Format(StringBuilder builder, DateTimeOffset dateTime, CultureInfo culture, bool isTwentyFourHours)
++	internal override void Format(StringBuilder builder, DateTime dateTime, PatternFormatContext context)
+ 	{
+ 		int hour = dateTime.Hour;
+-		if (!isTwentyFourHours)
++		if (!context.IsTwentyFourHours)
+ 		{
+ 			// Midnight and noon are 12 on a 12-hour clock.
+ 			hour = hour % 12 == 0 ? 12 : hour % 12;
+@@ -331,7 +318,7 @@ internal sealed class PatternHourNode : PatternDateTimeNode
+ 
+ 		if (IdealLength.HasValue)
+ 		{
+-			builder.Append(hour.ToString(new string('0', IdealLength.Value), culture));
++			builder.Append(hour.ToString(new string('0', IdealLength.Value), context.TimeCulture));
+ 		}
+ 		else
+ 		{
+@@ -350,11 +337,11 @@ internal sealed class PatternMinuteNode : PatternDateTimeNode
+ 
+ 	public int? IdealLength { get; }
+ 
+-	internal override void Format(StringBuilder builder, DateTimeOffset dateTime, CultureInfo culture, bool isTwentyFourHours)
++	internal override void Format(StringBuilder builder, DateTime dateTime, PatternFormatContext context)
+ 	{
+ 		if (IdealLength.HasValue)
+ 		{
+-			builder.Append(dateTime.Minute.ToString(new string('0', IdealLength.Value), culture));
++			builder.Append(dateTime.Minute.ToString(new string('0', IdealLength.Value), context.TimeCulture));
+ 		}
+ 		else
+ 		{
+@@ -373,11 +360,11 @@ internal sealed class PatternSecondNode : PatternDateTimeNode
+ 
+ 	public int? IdealLength { get; }
+ 
+-	internal override void Format(StringBuilder builder, DateTimeOffset dateTime, CultureInfo culture, bool isTwentyFourHours)
++	internal override void Format(StringBuilder builder, DateTime dateTime, PatternFormatContext context)
+ 	{
+ 		if (IdealLength.HasValue)
+ 		{
+-			builder.Append(dateTime.Second.ToString(new string('0', IdealLength.Value), culture));
++			builder.Append(dateTime.Second.ToString(new string('0', IdealLength.Value), context.TimeCulture));
+ 		}
+ 		else
+ 		{
+@@ -407,7 +394,7 @@ internal sealed class PatternTimeZoneNode : PatternDateTimeNode
+ 	// Always null for full
+ 	public int? IdealLength { get; }
+ 
+-	internal override void Format(StringBuilder builder, DateTimeOffset dateTime, CultureInfo culture, bool isTwentyFourHours)
++	internal override void Format(StringBuilder builder, DateTime dateTime, PatternFormatContext context)
+ 	{
+ 		// Important: dateTime parameter shouldn't be used here.
+ 		// WinUI uses the local time zone info.

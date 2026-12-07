@@ -7,6 +7,7 @@ Our apps run on a custom build of Uno Platform 7. It contains fixes they need th
 - **Based on:** Uno's `master` at `a74db9743f` (Dec 7, 2026), plus our pull requests to Uno that are still in review.
 - **NuGet feed:** `https://nuget.singulink.com/index.json`
 - **Pack script:** [`build/Pack-LocalFeed.ps1`](Pack-LocalFeed.ps1)
+- **Replay recipe:** [`build/custom-build/`](custom-build/README.md), the pull request commits in order and the conflict resolutions that make this branch
 
 ## How the branch is made
 

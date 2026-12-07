@@ -1,0 +1,10 @@
+test(automation): Wait for the empty landmark TextBlock to load
+
+#27374 reports WinUI's ActualWidth for a TextBlock: the text's own, 0
+for an empty text whatever its Width. The WebAssembly landmark test
+(on master) loads an empty TextBlock and waited for a non-zero size;
+it waits for IsLoaded now.
+
+Fix-up between master and #27374. Upstream it belongs in #27374,
+which makes the text 0 wide.
+

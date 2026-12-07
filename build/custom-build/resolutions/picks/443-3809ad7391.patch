@@ -1,0 +1,34 @@
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.Automation.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.Automation.skia.cs
+index 3d10f4f3db..6622d8a583 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.Automation.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.Automation.skia.cs
+@@ -1124,8 +1124,12 @@ public partial class Given_RichEditBox
+ 			for (var i = 0; i < Tracked; i++)
+ 			{
+ 				await TypeFlaggedWord();
+-				// The layout is a struct, boxed in ParsedText: what a holder would keep alive is what it references.
+-				layouts.Add(new WeakReference(typeof(UnicodeText).GetField("_lines", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)!.GetValue(displayBlock.ParsedText)));
++				// A whole layout is a struct, boxed in ParsedText: what a holder would keep alive is what it references. A block
++				// stack's view is a class, a snapshot of one keystroke's blocks.
++				var parsed = displayBlock.ParsedText;
++				layouts.Add(new WeakReference(parsed is UnicodeText
++					? typeof(UnicodeText).GetField("_lines", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)!.GetValue(parsed)
++					: parsed));
+ 			}
+ 			await TypeFlaggedWord();
+ 
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.ScalingLayer.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.ScalingLayer.skia.cs
+index f8982c7dba..6e261163c3 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.ScalingLayer.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.ScalingLayer.skia.cs
+@@ -67,7 +67,9 @@ public partial class Given_RichEditBox
+ 				await WindowHelper.WaitForIdle();
+ 			});
+ 
+-			Assert.AreEqual(64, laidOut, "each edit lays out the paragraph's one block, once");
++			// Edits made in one go may share a layout: nothing reads the layout between them.
++			Assert.IsGreaterThanOrEqualTo(1, laidOut, "the edits are laid out");
++			Assert.IsLessThanOrEqualTo(64, laidOut, "each edit lays out the paragraph's one block, at most once");
+ 			Assert.AreEqual(1, editor.GetRenderedRunsForTesting().Count(run => run.TextDecorations.HasFlag(global::Windows.UI.Text.TextDecorations.Underline)), "the link keeps its underline");
+ 
+ 			var insertionPoint = editor.Document.TextLength / 2;

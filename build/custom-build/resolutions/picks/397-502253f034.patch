@@ -1,0 +1,37 @@
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Documents/Given_RichTextBlockView_Skip.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Documents/Given_RichTextBlockView_Skip.skia.cs
+index 549b426328..269cfaaf5f 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Documents/Given_RichTextBlockView_Skip.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Documents/Given_RichTextBlockView_Skip.skia.cs
+@@ -117,7 +117,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Documents
+ 			Assert.AreEqual(reference.ContentEnd(), end, $"[{name}] content end");
+ 			for (var position = -2; position <= end + 3; position++)
+ 			{
+-				Assert.AreEqual(reference.GetCharacterIndex(position), view.GetCharacterIndex(position), $"[{name}] GetCharacterIndex({position})");
++				Assert.AreEqual(reference.GetCharacterIndex(position), view.GetFlatCharacterIndex(position), $"[{name}] GetCharacterIndex({position})");
+ 				if (position >= 0)
+ 				{
+ 					var p = (uint)position;
+@@ -163,7 +163,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Documents
+ 			var chars = rtb.GetPlainText().Length;
+ 			for (var index = -2; index <= chars + 3; index++)
+ 			{
+-				Assert.AreEqual(reference.GetAdjustedPosition(index), view.GetAdjustedPosition(index), $"[{name}] GetAdjustedPosition({index})");
++				Assert.AreEqual(reference.GetAdjustedPosition(index), view.GetFlatAdjustedPosition(index), $"[{name}] GetAdjustedPosition({index})");
+ 			}
+ 
+ 			var nodeEnd = (int)(page.GetStartPosition() + page.GetContentLength());
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Documents/Given_RichTextBlockView_Walks.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Documents/Given_RichTextBlockView_Walks.skia.cs
+index 7a5a441865..0706c876b4 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Documents/Given_RichTextBlockView_Walks.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Documents/Given_RichTextBlockView_Walks.skia.cs
+@@ -307,8 +307,8 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Documents
+ 				var view = SUT._pTextView!;
+ 				var end = (int)(view.GetContentStartPosition() + view.GetContentLength());
+ 				var chars = "first".Length + 2 + nested.Text.Length + top.Text.Length;
+-				Assert.AreEqual(chars, view.GetCharacterIndex(end), $"After setting \"{text}\": the character index of the end");
+-				Assert.AreEqual(end, view.GetAdjustedPosition(chars), $"After setting \"{text}\": the position of the last character index");
++				Assert.AreEqual(chars, view.GetFlatCharacterIndex(end), $"After setting \"{text}\": the character index of the end");
++				Assert.AreEqual(end, view.GetFlatAdjustedPosition(chars), $"After setting \"{text}\": the position of the last character index");
+ 			}
+ 		}
+ 

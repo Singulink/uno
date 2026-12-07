@@ -1,0 +1,333 @@
+diff --git a/src/Uno.UI/FeatureConfiguration.cs b/src/Uno.UI/FeatureConfiguration.cs
+index 17a10bc59f2da72ae120e57acdef2985b5428071..a0894b9dbf1e3fcfe882df914e294bf7eacc4967 100644
+--- a/src/Uno.UI/FeatureConfiguration.cs
++++ b/src/Uno.UI/FeatureConfiguration.cs
+@@ -244,17 +244,55 @@ namespace Uno.UI
+ 		public static class Image
+ 		{
+ 			/// <summary>
+-			/// On platforms that support caching BitmapImage assets, this sets
+-			/// the maximum number of entries in the cache. The value must be a
+-			/// positive integer.
++			/// No longer used: the bitmap cache is bounded by <see cref="MaxBitmapImageCacheBytes"/>, and decoded images nothing
++			/// displays by <see cref="MaxUndisplayedImageBytes"/>.
+ 			/// </summary>
++			[Obsolete("No longer used: the bitmap cache is bounded by MaxBitmapImageCacheBytes, and undisplayed decoded images by MaxUndisplayedImageBytes.")]
+ 			public static int MaxBitmapImageCacheCount { get; set; } = 100;
+ 
++			/// <summary>
++			/// The memory, in bytes, that the bitmap cache may use for the encoded bytes of images downloaded over http or https,
++			/// so that an image decoded again after its pixels were released is not downloaded again. Past it, the least
++			/// recently used are dropped first.
++			/// </summary>
++			/// <remarks>
++			/// Defaults: 64 MB on desktop, 32 MB on Android, iOS, tvOS and WebAssembly. Lowering it drops what no longer fits.
++			/// </remarks>
++			public static long MaxBitmapImageCacheBytes
++			{
++				get => _maxBitmapImageCacheBytes;
++				set
++				{
++					_maxBitmapImageCacheBytes = value;
++					Uno.Helpers.EncodedImageCache.Trim();
++				}
++			}
++
++			private static long _maxBitmapImageCacheBytes =
++				OperatingSystem.IsAndroid() || OperatingSystem.IsIOS() || OperatingSystem.IsTvOS() || OperatingSystem.IsBrowser()
++					? 32L * 1024 * 1024
++					: 64L * 1024 * 1024;
++
+ 			/// <summary>
+ 			/// Enables the bitmap cache: BitmapImages that load the same UriSource with the same decode size share one download
+-			/// and one decode, which is released like any other once nothing displays it (see <see cref="MaxUndisplayedImageBytes"/>).
++			/// and one decode, and the encoded bytes of downloaded images are kept (see <see cref="MaxBitmapImageCacheBytes"/>).
++			/// A shared decode is released like any other once nothing displays it (see <see cref="MaxUndisplayedImageBytes"/>).
++			/// Turning it off drops the encoded bytes kept.
+ 			/// </summary>
+-			public static bool EnableBitmapImageCache { get; set; } = true;
++			public static bool EnableBitmapImageCache
++			{
++				get => _enableBitmapImageCache;
++				set
++				{
++					_enableBitmapImageCache = value;
++					if (!value)
++					{
++						Uno.Helpers.EncodedImageCache.Clear();
++					}
++				}
++			}
++
++			private static bool _enableBitmapImageCache = true;
+ 
+ 			/// <summary>
+ 			/// The memory, in bytes, that decoded images nothing displays may keep (0 or more). Such an image keeps its pixels
+diff --git a/src/Uno.UI/UI/Xaml/Media/Imaging/BitmapImage.cs b/src/Uno.UI/UI/Xaml/Media/Imaging/BitmapImage.cs
+index 107c06f6c6ae85fca5c1305ee052c96828450e26..1c54db176458eb465d1f6ae595b914e4db6b42b4 100644
+--- a/src/Uno.UI/UI/Xaml/Media/Imaging/BitmapImage.cs
++++ b/src/Uno.UI/UI/Xaml/Media/Imaging/BitmapImage.cs
+@@ -317,7 +317,7 @@ namespace Microsoft.UI.Xaml.Media.Imaging
+ 					{
+ 						share = SharedImageDecode.GetOrStart(
+ 							new BitmapImageCacheKey(uri, decodeWidth, decodeHeight),
+-							() => ImageSourceHelpers.GetImageDataFromUriAsCompositionSurface(uri, CancellationToken.None, decodeWidth, decodeHeight));
++							() => ImageSourceHelpers.GetImageDataFromUriAsCompositionSurface(uri, CancellationToken.None, decodeWidth, decodeHeight, useEncodedCache: true));
+ 
+ 						share.BeginOpen();
+ 						imageDataTask = share.Load;
+diff --git a/src/Uno.UI/UI/Xaml/Media/Imaging/EncodedImageCache.cs b/src/Uno.UI/UI/Xaml/Media/Imaging/EncodedImageCache.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..bf71964aa0e73221d9d965bbef03e1bd81f94abf
+--- /dev/null
++++ b/src/Uno.UI/UI/Xaml/Media/Imaging/EncodedImageCache.cs
+@@ -0,0 +1,124 @@
++#nullable enable
++
++using System;
++using System.Collections.Generic;
++using System.Diagnostics;
++using System.Diagnostics.CodeAnalysis;
++using Uno.UI;
++
++namespace Uno.Helpers;
++
++/// <summary>
++/// The encoded bytes of recently downloaded images, so that an image decoded again after its pixels were released is not
++/// downloaded again. WinUI keeps them only while a BitmapImage uses its ImageCache, and a later request downloads again
++/// through the system HTTP stack, whose cache follows the caching headers (MUX Reference: ImageCache::Download —
++/// ImageCache.cpp); Uno's HttpClient has no such cache on desktop. Bounded by
++/// <see cref="FeatureConfiguration.Image.MaxBitmapImageCacheBytes"/>, the least recently used going first, and bytes
++/// unused for <see cref="IdleExpiry"/> are dropped. Thread-safe.
++/// </summary>
++internal static class EncodedImageCache
++{
++	private static readonly object _gate = new();
++	private static readonly Dictionary<Uri, LinkedListNode<Entry>> _entries = new();
++	private static readonly LinkedList<Entry> _recentFirst = new();
++	private static long _byteCount;
++
++	private sealed class Entry(Uri uri, byte[] bytes)
++	{
++		public Uri Uri { get; } = uri;
++
++		public byte[] Bytes { get; } = bytes;
++
++		public long LastUse { get; set; } = Stopwatch.GetTimestamp();
++	}
++
++	/// <summary>
++	/// How long bytes nothing used are kept, as the bitmap cache this replaces dropped entries unused for 5 minutes.
++	/// Checked whenever the cache is used. Tests override it.
++	/// </summary>
++	internal static TimeSpan IdleExpiry { get; set; } = TimeSpan.FromMinutes(5);
++
++	/// <summary>
++	/// Whether the bytes of <paramref name="uri"/> are kept: app assets and local files are cheap to read again.
++	/// </summary>
++	internal static bool CanCache(Uri uri) => uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps;
++
++	internal static bool TryGet(Uri uri, [NotNullWhen(true)] out byte[]? bytes)
++	{
++		lock (_gate)
++		{
++			Trim();
++
++			if (_entries.TryGetValue(uri, out var node))
++			{
++				node.Value.LastUse = Stopwatch.GetTimestamp();
++				_recentFirst.Remove(node);
++				_recentFirst.AddFirst(node);
++				bytes = node.Value.Bytes;
++				return true;
++			}
++		}
++
++		bytes = null;
++		return false;
++	}
++
++	internal static void Add(Uri uri, byte[] bytes)
++	{
++		// A download in flight when the cache was turned off does not refill it.
++		if (!FeatureConfiguration.Image.EnableBitmapImageCache)
++		{
++			return;
++		}
++
++		lock (_gate)
++		{
++			if (_entries.Remove(uri, out var previous))
++			{
++				RemoveNode(previous);
++			}
++
++			// An image larger than the cache would only evict the others.
++			if (bytes.Length <= FeatureConfiguration.Image.MaxBitmapImageCacheBytes)
++			{
++				_entries[uri] = _recentFirst.AddFirst(new Entry(uri, bytes));
++				_byteCount += bytes.Length;
++			}
++
++			Trim();
++		}
++	}
++
++	/// <summary>
++	/// Drops the least recently used bytes past the bound, and those nothing used for <see cref="IdleExpiry"/>.
++	/// </summary>
++	internal static void Trim()
++	{
++		lock (_gate)
++		{
++			var now = Stopwatch.GetTimestamp();
++			while (_recentFirst.Last is { } last
++				&& (_byteCount > FeatureConfiguration.Image.MaxBitmapImageCacheBytes || Stopwatch.GetElapsedTime(last.Value.LastUse, now) > IdleExpiry))
++			{
++				_entries.Remove(last.Value.Uri);
++				RemoveNode(last);
++			}
++		}
++	}
++
++	internal static void Clear()
++	{
++		lock (_gate)
++		{
++			_entries.Clear();
++			_recentFirst.Clear();
++			_byteCount = 0;
++		}
++	}
++
++	private static void RemoveNode(LinkedListNode<Entry> node)
++	{
++		_recentFirst.Remove(node);
++		_byteCount -= node.Value.Bytes.Length;
++	}
++}
+diff --git a/src/Uno.UI/UI/Xaml/Media/Imaging/ImageSourceHelpers.cs b/src/Uno.UI/UI/Xaml/Media/Imaging/ImageSourceHelpers.cs
+index 2f73ff0565b3df3da1eee0e07890f33795d05f40..fa4709f45939726a552d6d9fe8c8cd63e36496f3 100644
+--- a/src/Uno.UI/UI/Xaml/Media/Imaging/ImageSourceHelpers.cs
++++ b/src/Uno.UI/UI/Xaml/Media/Imaging/ImageSourceHelpers.cs
+@@ -40,10 +40,17 @@ internal static partial class ImageSourceHelpers
+ 
+ #if __SKIA__
+ 	public static async Task<ImageData> ReadFromStreamAsCompositionSurface(Stream imageStream, CancellationToken ct, int? targetWidth = null, int? targetHeight = null)
++		=> await DecodeAsCompositionSurface(await ReadAllAsync(imageStream, ct), targetWidth, targetHeight);
++
++	private static async Task<byte[]> ReadAllAsync(Stream imageStream, CancellationToken ct)
+ 	{
+ 		var buffer = new byte[imageStream.Length - imageStream.Position];
+ 		await imageStream.ReadExactlyAsync(buffer, 0, buffer.Length, ct);
++		return buffer;
++	}
+ 
++	private static async Task<ImageData> DecodeAsCompositionSurface(byte[] buffer, int? targetWidth, int? targetHeight)
++	{
+ 		bool hasTargetSize = targetWidth is not null || targetHeight is not null;
+ 
+ 		// Only the codec decodes every frame of an animation. The content check is only a hint, so the browser still
+@@ -99,7 +106,7 @@ internal static partial class ImageSourceHelpers
+ 	private static ImageData LoadWithCodec(byte[] buffer, int? targetWidth, int? targetHeight)
+ 	{
+ 		var surface = new CompositionImageSurface();
+-		var result = surface.LoadFromStream(targetWidth, targetHeight, new MemoryStream(buffer));
++		var result = surface.LoadFromStream(targetWidth, targetHeight, new MemoryStream(buffer, writable: false));
+ 
+ 		if (result.success)
+ 		{
+@@ -134,12 +141,46 @@ internal static partial class ImageSourceHelpers
+ 	}
+ 
+ #if __SKIA__
+-	public static async Task<ImageData> GetImageDataFromUriAsCompositionSurface(Uri uri, CancellationToken ct, int? targetWidth = null, int? targetHeight = null)
++	/// <param name="useEncodedCache">Whether the encoded bytes of a downloaded image are kept and reused (see <see cref="EncodedImageCache"/>).</param>
++	public static async Task<ImageData> GetImageDataFromUriAsCompositionSurface(Uri uri, CancellationToken ct, int? targetWidth = null, int? targetHeight = null, bool useEncodedCache = false)
+ 	{
+ 		try
+ 		{
+-			using var stream = await AppDataUriEvaluator.ToStream(uri, ct);
+-			return await ReadFromStreamAsCompositionSurface(stream, ct, targetWidth, targetHeight);
++			useEncodedCache &= EncodedImageCache.CanCache(uri);
++
++			if (useEncodedCache && EncodedImageCache.TryGet(uri, out var encoded))
++			{
++				return await DecodeAsCompositionSurface(encoded, targetWidth, targetHeight);
++			}
++
++			byte[] buffer;
++			if (useEncodedCache)
++			{
++				// Only http and https get here. Bytes the server asks not to reuse without revalidation are not kept; their
++				// freshness (max-age, ETag) is not checked otherwise.
++				var download = await AppDataUriEvaluator.DownloadAsync(uri, ct);
++				using (download.Content)
++				{
++					buffer = await ReadAllAsync(download.Content, ct);
++				}
++
++				useEncodedCache = download.IsReusable;
++			}
++			else
++			{
++				using var stream = await AppDataUriEvaluator.ToStream(uri, ct);
++				buffer = await ReadAllAsync(stream, ct);
++			}
++
++			var data = await DecodeAsCompositionSurface(buffer, targetWidth, targetHeight);
++
++			// Only bytes that decode: a truncated or corrupt download is downloaded again.
++			if (useEncodedCache && data.HasData)
++			{
++				EncodedImageCache.Add(uri, buffer);
++			}
++
++			return data;
+ 		}
+ 		catch (Exception e)
+ 		{
+diff --git a/src/Uno.WinRT/Helpers/AppDataUriEvaluator.cs b/src/Uno.WinRT/Helpers/AppDataUriEvaluator.cs
+index 508d532d999ba48a204fddab37a5d552a77f59ef..83ae171146b7eef10c9839b92b2016c649e1878d 100644
+--- a/src/Uno.WinRT/Helpers/AppDataUriEvaluator.cs
++++ b/src/Uno.WinRT/Helpers/AppDataUriEvaluator.cs
+@@ -1,6 +1,7 @@
+ ﻿using System;
+ using System.Globalization;
+ using System.IO;
++using System.Linq;
+ using System.Net.Http;
+ using System.Threading;
+ using System.Threading.Tasks;
+@@ -132,9 +133,30 @@ namespace Uno.Helpers
+ 				return File.OpenRead(uri.LocalPath);
+ 			}
+ 
++			return (await DownloadAsync(uri, ct)).Content;
++		}
++
++		/// <summary>
++		/// Downloads an http or https uri, and tells whether its content may be reused for it without asking the server
++		/// again: only a successful response that was not redirected, without Cache-Control no-store, no-cache or
++		/// max-age=0, or Pragma: no-cache without Cache-Control. Other freshness rules are not checked.
++		/// </summary>
++		/// <remarks>
++		/// A redirect is seen through RequestMessage.RequestUri, which the browser HttpClient on WebAssembly does not update.
++		/// </remarks>
++		public static async Task<(Stream Content, bool IsReusable)> DownloadAsync(Uri uri, CancellationToken ct)
++		{
+ 			_httpClient ??= new HttpClient();
+ 			var response = await _httpClient.GetAsync(uri, HttpCompletionOption.ResponseContentRead, ct);
+-			return await response.Content.ReadAsStreamAsync();
++
++			var headers = response.Headers;
++			var isReusable = response.IsSuccessStatusCode
++				&& response.RequestMessage?.RequestUri == uri
++				&& (headers.CacheControl is { } cacheControl
++					? !cacheControl.NoStore && !cacheControl.NoCache && cacheControl.MaxAge != TimeSpan.Zero
++					: !headers.Pragma.Any(static pragma => string.Equals(pragma.Name, "no-cache", StringComparison.OrdinalIgnoreCase)));
++
++			return (await response.Content.ReadAsStreamAsync(), isReusable);
+ 		}
+ 	}
+ }

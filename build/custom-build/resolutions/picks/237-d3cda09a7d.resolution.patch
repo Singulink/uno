@@ -1,0 +1,1857 @@
+diff --git a/doc/articles/migrating-from-previous-releases.md b/doc/articles/migrating-from-previous-releases.md
+index 3a991a00108509c057319cdbe608332b8b3341c2..6381561a516b64f973f440252c2d318485e40003 100644
+--- a/doc/articles/migrating-from-previous-releases.md
++++ b/doc/articles/migrating-from-previous-releases.md
+@@ -41,6 +41,13 @@ The other changes are:
+ 
+ See [Inspecting the runtime visual tree](xref:Uno.Contributing.InspectVisualTree) for how to use `TreeGraph`.
+ 
++### `MaxLength` limits only user input
++
++`MaxLength` on `TextBox` and `PasswordBox` now limits only user input, as on WinUI:
++
++- **Text set from code is kept whole.** Before, a `Text` or `Password` value longer than `MaxLength`, set from code or through a binding, was rejected and the box kept its previous text; with a two-way binding, the next edit could then write that previous text into the new source. Now the value is kept whole, and a `PasswordBox` masks all of it. The user still can't type or paste past `MaxLength`, and can now delete from text that is over it. Code that relied on `MaxLength` to reject the values it sets should check their length itself.
++- **UI Automation refuses an over-long value.** Setting a value longer than `MaxLength` through the Value pattern now fails with an error and leaves the text unchanged, as on WinUI; a value that fits is applied like text set from code.
++
+ ## Uno Platform 7.0
+ 
+ Uno Platform 7.0 is the Skia-unification major release: Skia is the rendering engine on every
+diff --git a/src/Uno.UI.Runtime.Android/UI/Xaml/Controls/TextBox/TextInputPlugin.cs b/src/Uno.UI.Runtime.Android/UI/Xaml/Controls/TextBox/TextInputPlugin.cs
+index 8e74e6ee2e0d09bb79609456930e0ca63f9c54ce..7dcf5ea0073ee3896ef098b0ad8254cd2d4dd239 100644
+--- a/src/Uno.UI.Runtime.Android/UI/Xaml/Controls/TextBox/TextInputPlugin.cs
++++ b/src/Uno.UI.Runtime.Android/UI/Xaml/Controls/TextBox/TextInputPlugin.cs
+@@ -329,11 +329,11 @@ internal sealed class TextInputPlugin
+ 				{
+ 					try
+ 					{
+-						textBox.Text = value.TextValue ?? string.Empty;
++						textBox.ApplyAutofill(value.TextValue ?? string.Empty);
+ 					}
+ 					catch (Exception e)
+ 					{
+-						// Setting Text runs app code (TextChanging, bindings): don't skip the remaining fields (e.g. the password).
++						// Applying the value runs app code (TextChanging, bindings): don't skip the remaining fields (e.g. the password).
+ 						if (this.Log().IsEnabled(LogLevel.Error))
+ 						{
+ 							this.Log().Error($"{nameof(Autofill)} failed for a field", e);
+diff --git a/src/Uno.UI.Runtime.AppleUIKit/UI/Xaml/Controls/TextBox/InvisibleTextBoxViewExtension.cs b/src/Uno.UI.Runtime.AppleUIKit/UI/Xaml/Controls/TextBox/InvisibleTextBoxViewExtension.cs
+index b8bf28c0dd1f1114e815de863f7501a2d670657a..e928cdce497ef1d65a69863ee766ef1f1cfa8e36 100644
+--- a/src/Uno.UI.Runtime.AppleUIKit/UI/Xaml/Controls/TextBox/InvisibleTextBoxViewExtension.cs
++++ b/src/Uno.UI.Runtime.AppleUIKit/UI/Xaml/Controls/TextBox/InvisibleTextBoxViewExtension.cs
+@@ -1,6 +1,7 @@
+ ﻿using System;
+ using System.Diagnostics.CodeAnalysis;
+ using System.Linq;
++using Foundation;
+ using Microsoft.UI.Xaml;
+ using Microsoft.UI.Xaml.Controls;
+ using Microsoft.UI.Xaml.Input;
+@@ -35,6 +36,30 @@ internal class InvisibleTextBoxViewExtension : IOverlayTextBoxViewExtension, INa
+ 
+ 	private IImeSessionHost? ImeHost => _owner.Host as IImeSessionHost;
+ 
++	/// <summary>
++	/// Whether MaxLength lets the native view replace <paramref name="range"/> of its text. A change that fits goes in, and so
++	/// does a deletion, as on WinUI, and a change that results in the TextBox's own text, as when a PasswordBox's native field puts
++	/// its text back on focus.
++	/// </summary>
++	internal static bool IsAllowedByMaxLength(IImeSessionHost host, string? nativeText, NSRange range, string replacementString)
++	{
++		var text = nativeText ?? string.Empty;
++		if (host.MaxLength <= 0
++			|| replacementString.Length == 0
++			|| text.Length + replacementString.Length - range.Length <= host.MaxLength)
++		{
++			return true;
++		}
++
++		if (range.Location < 0 || range.Length < 0 || range.Location + range.Length > text.Length)
++		{
++			return false;
++		}
++
++		var start = (int)range.Location;
++		return text.Remove(start, (int)range.Length).Insert(start, replacementString) == host.Text;
++	}
++
+ 	internal AppleUIKitImeTextBoxExtension? GetImeExtension(IInvisibleTextBoxView source)
+ 	{
+ 		if (ReferenceEquals(_textBoxView, source)
+diff --git a/src/Uno.UI.Runtime.AppleUIKit/UI/Xaml/Controls/TextBox/MultilineInvisibleTextBoxDelegate.cs b/src/Uno.UI.Runtime.AppleUIKit/UI/Xaml/Controls/TextBox/MultilineInvisibleTextBoxDelegate.cs
+index ab8f4e9c01783773d212218e1b8802d01b7da1f6..20cb49db21b271d3c7298e83861f61a42dcfdc1f 100644
+--- a/src/Uno.UI.Runtime.AppleUIKit/UI/Xaml/Controls/TextBox/MultilineInvisibleTextBoxDelegate.cs
++++ b/src/Uno.UI.Runtime.AppleUIKit/UI/Xaml/Controls/TextBox/MultilineInvisibleTextBoxDelegate.cs
+@@ -65,14 +65,8 @@ internal partial class MultilineInvisibleTextBoxDelegate : UITextViewDelegate
+ 			//	return false;
+ 			//}
+ 
+-			if (host.MaxLength > 0)
+-			{
+-				// When replacing text from pasting (multiple characters at once)
+-				// we should only allow it (return true) when the new text length
+-				// is lower or equal to the allowed length.
+-				var newLength = (textBoxView.Text?.Length ?? 0) + replacementString.Length - range.Length;
+-				return newLength <= host.MaxLength;
+-			}
++			// Typing and pasting go in only when they fit; deleting and putting the TextBox's own text back always do.
++			return InvisibleTextBoxViewExtension.IsAllowedByMaxLength(host, textBoxView.Text, range, replacementString);
+ 		}
+ 
+ 		return true;
+diff --git a/src/Uno.UI.Runtime.AppleUIKit/UI/Xaml/Controls/TextBox/SinglelineInvisibleTextBoxDelegate.cs b/src/Uno.UI.Runtime.AppleUIKit/UI/Xaml/Controls/TextBox/SinglelineInvisibleTextBoxDelegate.cs
+index 3f18277ceac7df2a8b98d5e3b090bfcd2e255101..275786fd5809a7f0c4d2eb75d8e5c30aa9a72a0a 100644
+--- a/src/Uno.UI.Runtime.AppleUIKit/UI/Xaml/Controls/TextBox/SinglelineInvisibleTextBoxDelegate.cs
++++ b/src/Uno.UI.Runtime.AppleUIKit/UI/Xaml/Controls/TextBox/SinglelineInvisibleTextBoxDelegate.cs
+@@ -57,14 +57,8 @@ internal partial class SinglelineInvisibleTextBoxDelegate : UITextFieldDelegate
+ 			//	return false;
+ 			//}
+ 
+-			if (host.MaxLength > 0)
+-			{
+-				// When replacing text from pasting (multiple characters at once)
+-				// we should only allow it (return true) when the new text length
+-				// is lower or equal to the allowed length.
+-				var newLength = (textBoxView.Text?.Length ?? 0) + replacementString.Length - range.Length;
+-				return newLength <= host.MaxLength;
+-			}
++			// Typing and pasting go in only when they fit; deleting and putting the TextBox's own text back always do.
++			return InvisibleTextBoxViewExtension.IsAllowedByMaxLength(host, textBoxView.Text, range, replacementString);
+ 		}
+ 
+ 		return true;
+diff --git a/src/Uno.UI.Runtime.MacOS/Accessibility/MacOSAccessibility.cs b/src/Uno.UI.Runtime.MacOS/Accessibility/MacOSAccessibility.cs
+index 496a078f96ebe67518cd2c3b66ae5cfd7572e2d4..59dc6c073565ab8ef8196238955bc458edaad31e 100644
+--- a/src/Uno.UI.Runtime.MacOS/Accessibility/MacOSAccessibility.cs
++++ b/src/Uno.UI.Runtime.MacOS/Accessibility/MacOSAccessibility.cs
+@@ -272,13 +272,17 @@ internal sealed class MacOSAccessibility : SkiaAccessibilityBase
+ 		}
+ 	}
+ 
++	// The bits of the native set-text callback's flags (UNOAccessibility.h).
++	private const int NativeSetTextSelectionIsBackward = 1;
++	private const int NativeSetTextIsValueSet = 2;
++
+ 	[UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+ 	private static void OnNativeSetText(
+ 		nint handle,
+ 		nint valuePtr,
+ 		int selectionStart,
+ 		int selectionEnd,
+-		int selectionIsBackward)
++		int flags)
+ 	{
+ 		if (handle == nint.Zero || valuePtr == nint.Zero)
+ 		{
+@@ -297,15 +301,33 @@ internal sealed class MacOSAccessibility : SkiaAccessibilityBase
+ 						value,
+ 						selectionStart,
+ 						selectionEnd,
+-						selectionIsBackward != 0);
++						(flags & NativeSetTextSelectionIsBackward) != 0);
++				}
++				else if ((flags & NativeSetTextIsValueSet) == 0 && owner is ITextBoxHost { Core: { } core })
++				{
++					// A selected-text replacement, such as dictation, is user input, so MaxLength applies.
++					if (!core.ApplyAccessibilityTextInput(value, selectionStart, selectionEnd))
++					{
++						ResyncNativeText(owner);
++					}
+ 				}
+ 				else
+ 				{
++					// Setting the whole value is like UI Automation's SetValue: the peer refuses a value longer than MaxLength.
+ 					var peer = owner.GetOrCreateAutomationPeer();
+ 					if (peer?.GetPattern(PatternInterface.Value) is IValueProvider valueProvider &&
+ 						!valueProvider.IsReadOnly)
+ 					{
+-						valueProvider.SetValue(value);
++						try
++						{
++							valueProvider.SetValue(value);
++						}
++						catch (InvalidOperationException) when (owner is ITextBoxHost)
++						{
++							ResyncNativeText(owner);
++							return;
++						}
++
+ 						if (owner is TextBox textBox)
+ 						{
+ 							var start = Math.Clamp(selectionStart, 0, textBox.Text.Length);
+@@ -322,6 +344,10 @@ internal sealed class MacOSAccessibility : SkiaAccessibilityBase
+ 		}
+ 	}
+ 
++	// After a refused edit, shows the native element the text again through the shared text sync, which hides a password.
++	private static void ResyncNativeText(UIElement owner)
++		=> (AccessibilityRouter.Resolve(owner) as MacOSAccessibility)?.ResyncTextValue(owner);
++
+ 	[UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+ 	private static void OnNativeSetSelection(
+ 		nint handle,
+diff --git a/src/Uno.UI.Runtime.MacOS/UnoNativeMac/UnoNativeMac/UNOAccessibility.h b/src/Uno.UI.Runtime.MacOS/UnoNativeMac/UnoNativeMac/UNOAccessibility.h
+index 97baae1bb0b39619a9a29562f67bc8b72ff59091..0a8b67e85dec5a7a8debe323b4481650d53b2a73 100644
+--- a/src/Uno.UI.Runtime.MacOS/UnoNativeMac/UnoNativeMac/UNOAccessibility.h
++++ b/src/Uno.UI.Runtime.MacOS/UnoNativeMac/UnoNativeMac/UNOAccessibility.h
+@@ -83,12 +83,16 @@ typedef void (*accessibility_focus_fn_ptr)(intptr_t handle);
+ typedef void (*accessibility_increment_fn_ptr)(intptr_t handle);
+ typedef void (*accessibility_decrement_fn_ptr)(intptr_t handle);
+ typedef void (*accessibility_expand_collapse_fn_ptr)(intptr_t handle);
++// The bits of the set-text callback's flags. A value set replaces the whole value, as UI Automation's SetValue does;
++// without it, the text comes from an edit such as a selected-text replacement.
++#define UNO_ACCESSIBILITY_SET_TEXT_SELECTION_IS_BACKWARD 1
++#define UNO_ACCESSIBILITY_SET_TEXT_IS_VALUE_SET 2
+ typedef void (*accessibility_set_text_fn_ptr)(
+ 	intptr_t handle,
+ 	const char* _Nonnull value,
+ 	int32_t selectionStart,
+ 	int32_t selectionEnd,
+-	int32_t selectionIsBackward);
++	int32_t flags);
+ typedef void (*accessibility_set_selection_fn_ptr)(
+ 	intptr_t handle,
+ 	int32_t selectionStart,
+diff --git a/src/Uno.UI.Runtime.MacOS/UnoNativeMac/UnoNativeMac/UNOAccessibility.m b/src/Uno.UI.Runtime.MacOS/UnoNativeMac/UnoNativeMac/UNOAccessibility.m
+index 7b9b9fe65c883ff1029a82437ccc3264513048ba..a9bbc2e00a4d93df63d9396ade5af9da05fa2a88 100644
+--- a/src/Uno.UI.Runtime.MacOS/UnoNativeMac/UnoNativeMac/UNOAccessibility.m
++++ b/src/Uno.UI.Runtime.MacOS/UnoNativeMac/UnoNativeMac/UNOAccessibility.m
+@@ -342,7 +342,7 @@ UNOAccessibilityContext * _Nullable uno_a11y_context_for_window(NSWindow *window
+ 			NSString *text = [stringValue copy];
+ 			[self uno_dispatchManagedAction:^(intptr_t handle) {
+ 				if (g_setTextCallback) {
+-					g_setTextCallback(handle, [text UTF8String], (int32_t)caret, (int32_t)caret, 0);
++					g_setTextCallback(handle, [text UTF8String], (int32_t)caret, (int32_t)caret, UNO_ACCESSIBILITY_SET_TEXT_IS_VALUE_SET);
+ 				}
+ 			}];
+ 		}
+diff --git a/src/Uno.UI.Runtime.WebAssembly.Browser/Accessibility/WebAssemblyAccessibility.cs b/src/Uno.UI.Runtime.WebAssembly.Browser/Accessibility/WebAssemblyAccessibility.cs
+index c326f10c296de16612ce99c8429d627a86b783b6..19ad804a64ce00fa638cf39b1b54925540dde0f8 100644
+--- a/src/Uno.UI.Runtime.WebAssembly.Browser/Accessibility/WebAssemblyAccessibility.cs
++++ b/src/Uno.UI.Runtime.WebAssembly.Browser/Accessibility/WebAssemblyAccessibility.cs
+@@ -1546,7 +1546,8 @@ internal partial class WebAssemblyAccessibility : SkiaAccessibilityBase
+ 
+ 	/// <summary>
+ 	/// Called when text is input in a text box.
+-	/// Routes to the IValueProvider.SetValue() method on the automation peer.
++	/// Routes RichEditBox, TextBox and PasswordBox input to their own accessibility input, and other controls to the
++	/// IValueProvider.SetValue() method on the automation peer.
+ 	/// </summary>
+ 	[JSExport]
+ 	public static void OnTextInput(
+@@ -1577,10 +1578,14 @@ internal partial class WebAssemblyAccessibility : SkiaAccessibilityBase
+ 
+ 			if (owner is ITextBoxHost { Core: { } core })
+ 			{
+-				var maxLength = value?.Length ?? 0;
+-				selectionStart = Math.Max(0, Math.Min(selectionStart, maxLength));
+-				selectionEnd = Math.Max(selectionStart, Math.Min(selectionEnd, maxLength));
+-				core.SetPendingSelection(selectionStart, selectionEnd - selectionStart);
++				// The browser's input events are typing, IME, dictation or autocorrect: user input, not a value set from code.
++				if (!core.ApplyAccessibilityTextInput(value, selectionStart, selectionEnd))
++				{
++					// Nothing changed in the TextBox, so nothing else shows the semantic element its text again.
++					@this.SyncTextBoxValueAndSelection(core);
++				}
++
++				return;
+ 			}
+ 
+ 			var peer = owner.GetOrCreateAutomationPeer();
+diff --git a/src/Uno.UI.Runtime/Accessibility/SkiaAccessibilityBase.cs b/src/Uno.UI.Runtime/Accessibility/SkiaAccessibilityBase.cs
+index 12f0c4a71c8b53425ebf1cd84e9ccdf11f2a681e..07c8f45bbebb487cbdbe219c068d7ec6871c6047 100644
+--- a/src/Uno.UI.Runtime/Accessibility/SkiaAccessibilityBase.cs
++++ b/src/Uno.UI.Runtime/Accessibility/SkiaAccessibilityBase.cs
+@@ -756,6 +756,18 @@ internal abstract class SkiaAccessibilityBase : IUnoAccessibility, IAutomationPe
+ 		}
+ 	}
+ 
++	/// <summary>
++	/// Shows the native element of a text control the control's text again, as a text change does, after the control
++	/// refused an edit made in that element.
++	/// </summary>
++	protected void ResyncTextValue(UIElement element)
++	{
++		if (!_isDisposed && IsAccessibilityEnabled && element.GetOrCreateAutomationPeer() is { } peer)
++		{
++			UpdateTextValueFromProvider(peer, element);
++		}
++	}
++
+ 	private void UpdateTextValueFromProvider(AutomationPeer peer, UIElement element)
+ 	{
+ 		if (peer.IsPassword() || !PushesTextValue)
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Automation/Given_AccessibleTextBox.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Automation/Given_AccessibleTextBox.cs
+index a1b66d8884b6c32c480116264ead666557ab5d6a..387ac31540474b76750cac1898a1445d5fb20574 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Automation/Given_AccessibleTextBox.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Automation/Given_AccessibleTextBox.cs
+@@ -508,6 +508,127 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Automation
+ 			}
+ 		}
+ 
++		/// <summary>
++		/// Typing through the semantic textbox is user input, so MaxLength refuses what doesn't fit, and the semantic element
++		/// shows the TextBox's text again.
++		/// </summary>
++		[TestMethod]
++		[RunsOnUIThread]
++		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
++		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++		[DataRow(false, DisplayName = "Single-line")]
++		[DataRow(true, DisplayName = "Multi-line, the browser reports \\n")]
++		public async Task When_SemanticTextBox_Input_Exceeds_MaxLength_Then_It_Is_Refused(bool multiline)
++		{
++			var textBox = new TextBox { AcceptsReturn = multiline, Text = multiline ? "a\rb" : "abc", MaxLength = 3 };
++
++			try
++			{
++				await LoadWithSemanticElement(textBox);
++
++				SetSemanticTextControlValueAndSelection(textBox, multiline ? "a\nxb" : "axbc", 2, 2);
++				await UITestHelper.WaitForIdle();
++
++				Assert.AreEqual(multiline ? "a\rb" : "abc", textBox.Text, "the typed character doesn't fit");
++				Assert.AreEqual(multiline ? "a\nb" : "abc", GetSemanticTextBoxValue(textBox), "the semantic element shows the TextBox's text again");
++			}
++			finally
++			{
++				TestServices.WindowHelper.WindowContent = null;
++			}
++		}
++
++		/// <summary>
++		/// Semantic input that only deletes goes in, even while the text set from code is longer than MaxLength.
++		/// </summary>
++		[TestMethod]
++		[RunsOnUIThread]
++		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
++		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++		[DataRow(false, DisplayName = "Single-line")]
++		[DataRow(true, DisplayName = "Multi-line, the browser reports \\n")]
++		public async Task When_SemanticTextBox_Deletes_From_Text_Longer_Than_MaxLength(bool multiline)
++		{
++			var textBox = new TextBox { AcceptsReturn = multiline, Text = multiline ? "ab\rcdefghij" : "0123456789", MaxLength = 5 };
++
++			try
++			{
++				await LoadWithSemanticElement(textBox);
++
++				SetSemanticTextControlValueAndSelection(textBox, multiline ? "ab\ncdefghi" : "012345678", multiline ? 10 : 9, multiline ? 10 : 9);
++				await UITestHelper.WaitForIdle();
++
++				Assert.AreEqual(multiline ? "ab\rcdefghi" : "012345678", textBox.Text);
++			}
++			finally
++			{
++				TestServices.WindowHelper.WindowContent = null;
++			}
++		}
++
++		/// <summary>
++		/// A read-only or disabled TextBox refuses semantic input, and the semantic element shows its text again.
++		/// </summary>
++		[TestMethod]
++		[RunsOnUIThread]
++		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
++		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++		[DataRow(true, DisplayName = "Read-only")]
++		[DataRow(false, DisplayName = "Disabled")]
++		public async Task When_SemanticTextBox_Input_Reaches_A_ReadOnly_Or_Disabled_TextBox(bool readOnly)
++		{
++			var textBox = new TextBox { Text = "abc" };
++
++			try
++			{
++				await LoadWithSemanticElement(textBox);
++				if (readOnly)
++				{
++					textBox.IsReadOnly = true;
++				}
++				else
++				{
++					textBox.IsEnabled = false;
++				}
++
++				await UITestHelper.WaitForIdle();
++
++				SetSemanticTextControlValueAndSelection(textBox, "abcd", 4, 4);
++				await UITestHelper.WaitForIdle();
++
++				Assert.AreEqual("abc", textBox.Text);
++				Assert.AreEqual("abc", GetSemanticTextBoxValue(textBox));
++			}
++			finally
++			{
++				TestServices.WindowHelper.WindowContent = null;
++			}
++		}
++
++		[TestMethod]
++		[RunsOnUIThread]
++		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
++		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++		public async Task When_SemanticPasswordBox_Input_Exceeds_MaxLength_Then_It_Is_Refused()
++		{
++			var passwordBox = new PasswordBox { Password = "abc", MaxLength = 3 };
++
++			try
++			{
++				await LoadWithSemanticElement(passwordBox);
++
++				SetSemanticTextControlValueAndSelection(passwordBox, "abcd", 4, 4);
++				await UITestHelper.WaitForIdle();
++
++				Assert.AreEqual("abc", passwordBox.Password);
++				Assert.AreEqual("abc", GetSemanticTextControlValue(passwordBox), "the semantic element shows the password again");
++			}
++			finally
++			{
++				TestServices.WindowHelper.WindowContent = null;
++			}
++		}
++
+ 		/// <summary>
+ 		/// T046/FR-016 (WASM DOM): a single-line TextBox emits a native &lt;input type="text"&gt; semantic element
+ 		/// whose value mirrors TextBox.Text.
+@@ -867,8 +988,17 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Automation
+ 			bool isBackward = false)
+ 			=> InvokeBrowserJs($"(function(){{const semanticElement = document.getElementById('{GetSemanticElementId(element)}'); if (!semanticElement) {{ return 'missing'; }} semanticElement.focus(); semanticElement.setSelectionRange({selectionStart}, {selectionEnd}, '{(isBackward ? "backward" : "forward")}'); semanticElement.dispatchEvent(new Event('select', {{ bubbles: true }})); return 'ok'; }})()");
+ 
+-		private static bool HiddenNativeTextBoxExists()
+-			=> InvokeBrowserJs("(function(){return document.getElementById('uno-input') ? '1' : '0';})()") == "1";
++		private static async Task LoadWithSemanticElement(Control control)
++		{
++			await UITestHelper.Load(control);
++			control.Focus(FocusState.Programmatic);
++			control.GetOrCreateAutomationPeer();
++
++			EnableAccessibilityThroughDom();
++			await UITestHelper.WaitFor(
++				() => SemanticElementExists(control), timeoutMS: 5000, message: "Timed out waiting for the semantic element to be created.");
++			await UITestHelper.WaitForIdle();
++		}
+ 
+ 		private static void TypeCharacterIntoSemanticTextBox(TextBox textBox, string character)
+ 		{
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Automation/WasmSemanticDomHelper.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Automation/WasmSemanticDomHelper.cs
+index 8e3198365d23649d6fa1ff8e4b0a04956d05b9fa..2a21f42a9c329971d73691b27319be25a59716e2 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Automation/WasmSemanticDomHelper.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Automation/WasmSemanticDomHelper.cs
+@@ -156,6 +156,12 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Automation
+ 				"})()");
+ 		}
+ 
++		/// <summary>
++		/// Whether the hidden browser input that a focused TextBox takes its text from is in the DOM.
++		/// </summary>
++		public static bool HiddenNativeTextBoxExists()
++			=> InvokeBrowserJs("(function(){return document.getElementById('uno-input') ? '1' : '0';})()") == "1";
++
+ 		/// <summary>
+ 		/// Invokes <c>Uno.Foundation.WebAssemblyRuntime.InvokeJS</c> via reflection. The runtime
+ 		/// assembly isn't a direct reference of the runtime-tests project, so the lookup is kept
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.MaxLength.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.MaxLength.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..8f904a6e3c0a222f895e54a980e95a59259af7b6
+--- /dev/null
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.MaxLength.cs
+@@ -0,0 +1,181 @@
++#nullable enable
++
++using System.ComponentModel;
++using System.Threading.Tasks;
++using Microsoft.UI.Xaml.Controls;
++using Microsoft.UI.Xaml.Data;
++using Uno.UI.RuntimeTests.Helpers;
++using static Private.Infrastructure.TestServices;
++
++namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls;
++
++// MaxLength limits only user input: text set from code is kept whole, as on WinUI.
++// The expected values were recorded on WinUI (Windows App SDK 1.8) with an app that drives a TextBox through its own APIs, the
++// WinUI recording app, unless a test says otherwise.
++[TestClass]
++[RunsOnUIThread]
++public partial class Given_TextBox_MaxLength
++{
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	public async Task When_Text_Set_From_Code_Is_Longer_Than_MaxLength()
++	{
++		try
++		{
++			var SUT = new TextBox { MaxLength = 5, Text = "0123456789" };
++			Assert.AreEqual("0123456789", SUT.Text, "before the TextBox is loaded");
++
++			await UITestHelper.Load(SUT);
++			Assert.AreEqual("0123456789", SUT.Text, "once the TextBox is loaded");
++
++			SUT.Text = "abcdefghij";
++			Assert.AreEqual("abcdefghij", SUT.Text, "set while the TextBox is loaded");
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	public async Task When_Text_Set_From_Code_Is_Longer_Than_MaxLength_Then_Events_Are_Raised()
++	{
++		try
++		{
++			var SUT = new TextBox { MaxLength = 5 };
++			await UITestHelper.Load(SUT);
++			string? beforeTextChangingNewText = null;
++			var textChanging = 0;
++			var textChanged = 0;
++			SUT.BeforeTextChanging += (_, e) => beforeTextChangingNewText = e.NewText;
++			SUT.TextChanging += (_, _) => textChanging++;
++			SUT.TextChanged += (_, _) => textChanged++;
++
++			SUT.Text = "0123456789";
++			await WindowHelper.WaitForIdle();
++
++			Assert.AreEqual("0123456789", beforeTextChangingNewText);
++			Assert.AreEqual(1, textChanging);
++			Assert.AreEqual(1, textChanged);
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	public async Task When_Bound_Text_Is_Longer_Than_MaxLength()
++	{
++		try
++		{
++			// A single editor reused for a list of items: moving to an item with a long value must show that value, not keep the
++			// previous item's text, which the next edit would otherwise write into the current item.
++			var shortItem = new BoundItem { Value = "abc" };
++			var longItem = new BoundItem { Value = "0123456789" };
++			var SUT = new TextBox { MaxLength = 5, DataContext = shortItem };
++			SUT.SetBinding(TextBox.TextProperty, new Binding { Path = new(nameof(BoundItem.Value)), Mode = BindingMode.TwoWay });
++
++			await UITestHelper.Load(SUT);
++			Assert.AreEqual("abc", SUT.Text);
++
++			SUT.DataContext = longItem;
++			Assert.AreEqual("0123456789", SUT.Text);
++
++			SUT.DataContext = shortItem;
++			Assert.AreEqual("abc", SUT.Text);
++			Assert.AreEqual("abc", shortItem.Value);
++			Assert.AreEqual("0123456789", longItem.Value);
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	public async Task When_SelectedText_Set_From_Code_Goes_Past_MaxLength()
++	{
++		try
++		{
++			var SUT = new TextBox { MaxLength = 5, Text = "01234" };
++			await UITestHelper.Load(SUT);
++
++			SUT.Select(5, 0);
++			SUT.SelectedText = "XYZ";
++
++			// WinUI also selects the inserted text, (5,3); Uno selects (0,3), a separate and older bug.
++			Assert.AreEqual("01234XYZ", SUT.Text);
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	public async Task When_MaxLength_Lowered_Below_Text_Length()
++	{
++		try
++		{
++			var SUT = new TextBox { Text = "0123456789" };
++			await UITestHelper.Load(SUT);
++
++			SUT.MaxLength = 5;
++
++			Assert.AreEqual("0123456789", SUT.Text);
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	public async Task When_Password_Set_From_Code_Is_Longer_Than_MaxLength()
++	{
++		try
++		{
++			var SUT = new PasswordBox { MaxLength = 5, Password = "0123456789" };
++			Assert.AreEqual("0123456789", SUT.Password, "before the PasswordBox is loaded");
++
++			await UITestHelper.Load(SUT);
++			Assert.AreEqual("0123456789", SUT.Password, "once the PasswordBox is loaded");
++
++			SUT.Password = "abcdefghij";
++			Assert.AreEqual("abcdefghij", SUT.Password, "set while the PasswordBox is loaded");
++#if __UNO__
++			Assert.AreEqual(10, SUT.Core.TextBoxView.DisplayBlock.Text.Length, "the PasswordBox shows one mask character per password character");
++#endif
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	// The attribute is required when running WinUI. See:
++	// https://github.com/microsoft/microsoft-ui-xaml/issues/4723#issuecomment-812753123
++	[Microsoft.UI.Xaml.Data.Bindable]
++	public sealed partial class BoundItem : INotifyPropertyChanged
++	{
++		private string _value = "";
++
++		public string Value
++		{
++			get => _value;
++			set
++			{
++				_value = value;
++				PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Value)));
++			}
++		}
++
++		public event PropertyChangedEventHandler? PropertyChanged;
++	}
++}
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.MaxLength.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.MaxLength.skia.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..bf10716af82751a428d8c0a72ad7672afa4bf1d9
+--- /dev/null
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.MaxLength.skia.cs
+@@ -0,0 +1,623 @@
++#nullable enable
++
++using System;
++using System.Threading.Tasks;
++using Microsoft.UI.Xaml;
++using Microsoft.UI.Xaml.Automation.Peers;
++using Microsoft.UI.Xaml.Automation.Provider;
++using Microsoft.UI.Xaml.Controls;
++using Microsoft.UI.Xaml.Data;
++using Microsoft.UI.Xaml.Input;
++using MUXControlsTestApp.Utilities;
++using Uno.UI.RuntimeTests.Helpers;
++using Windows.System;
++using static Private.Infrastructure.TestServices;
++using static Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Automation.WasmSemanticDomHelper;
++
++namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls;
++
++// How MaxLength limits user input: typing, deleting, line breaks, paste, native views, autofill and accessibility input. Undo,
++// Redo, UI Automation and text set from code aren't limited the same way.
++// The expected values were recorded on WinUI (Windows App SDK 1.8) with an app that drives a TextBox through its own APIs, the
++// WinUI recording app, unless a test says otherwise.
++public partial class Given_TextBox_MaxLength
++{
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	[DataRow(10, 0, 'x', "0123456789", 10, 0, 0, DisplayName = "At the end")]
++	[DataRow(0, 3, 'y', "0123456789", 0, 3, 0, DisplayName = "Over a selection, still too long")]
++	[DataRow(0, 5, 'u', "0123456789", 0, 5, 0, DisplayName = "Over a selection, one past the limit")]
++	[DataRow(0, 6, 'v', "v6789", 1, 0, 1, DisplayName = "Over a selection, reaching the limit")]
++	[DataRow(0, 9, 'w', "w9", 1, 0, 1, DisplayName = "Over a selection, under the limit")]
++	public async Task When_Typing_Into_Text_Longer_Than_MaxLength(
++		int selectionStart,
++		int selectionLength,
++		char typed,
++		string expectedText,
++		int expectedSelectionStart,
++		int expectedSelectionLength,
++		int expectedBeforeTextChanging)
++	{
++		try
++		{
++			var SUT = await LoadFocused("0123456789", maxLength: 5);
++			var beforeTextChanging = 0;
++			SUT.BeforeTextChanging += (_, _) => beforeTextChanging++;
++
++			SUT.Select(selectionStart, selectionLength);
++			await Type(SUT, typed.ToString());
++
++			Assert.AreEqual(expectedText, SUT.Text);
++			Assert.AreEqual(expectedSelectionStart, SUT.SelectionStart);
++			Assert.AreEqual(expectedSelectionLength, SUT.SelectionLength);
++			Assert.AreEqual(expectedBeforeTextChanging, beforeTextChanging, "BeforeTextChanging is raised only when the key press goes in");
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	public async Task When_Deleting_From_Text_Longer_Than_MaxLength()
++	{
++		try
++		{
++			var SUT = await LoadFocused("0123456789", maxLength: 5);
++
++			SUT.Select(10, 0);
++			await Press(SUT, VirtualKey.Back);
++			Assert.AreEqual("012345678", SUT.Text);
++			Assert.AreEqual(9, SUT.SelectionStart);
++
++			SUT.Select(0, 0);
++			await Press(SUT, VirtualKey.Delete);
++			Assert.AreEqual("12345678", SUT.Text);
++			Assert.AreEqual(0, SUT.SelectionStart);
++
++			SUT.Select(1, 2);
++			await Press(SUT, VirtualKey.Back);
++			Assert.AreEqual("145678", SUT.Text);
++			Assert.AreEqual(1, SUT.SelectionStart);
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	public async Task When_Moving_The_Caret_In_Text_Longer_Than_MaxLength()
++	{
++		try
++		{
++			var SUT = await LoadFocused("0123456789", maxLength: 5);
++			SUT.Select(10, 0);
++
++			await Press(SUT, VirtualKey.Left);
++			Assert.AreEqual(9, SUT.SelectionStart);
++			Assert.AreEqual(0, SUT.SelectionLength);
++
++			// Not recorded on WinUI: the WinUI recording app can't hold Shift down.
++			await Press(SUT, VirtualKey.Left, VirtualKeyModifiers.Shift);
++			Assert.AreEqual(8, SUT.SelectionStart);
++			Assert.AreEqual(1, SUT.SelectionLength);
++			Assert.AreEqual("0123456789", SUT.Text);
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	public async Task When_Editing_Multiline_Text_Longer_Than_MaxLength()
++	{
++		try
++		{
++			var SUT = await LoadFocused("ab\r\ncdefghij", maxLength: 5, acceptsReturn: true);
++			Assert.AreEqual("ab\rcdefghij", SUT.Text);
++
++			SUT.Select(3, 0);
++			await Press(SUT, VirtualKey.Back);
++			Assert.AreEqual("abcdefghij", SUT.Text, "Backspace after the line break deletes it");
++
++			SUT.Text = "ab\rcdefghij";
++			SUT.Select(11, 0);
++			await Press(SUT, VirtualKey.Enter, unicodeKey: '\r');
++			Assert.AreEqual("ab\rcdefghij", SUT.Text, "Enter adds a line break, which doesn't fit");
++
++			await Press(SUT, VirtualKey.Back);
++			Assert.AreEqual("ab\rcdefghi", SUT.Text);
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	public async Task When_Native_View_Deletes_From_Multiline_Text_Longer_Than_MaxLength()
++	{
++		try
++		{
++			// Not recorded on WinUI, which has no native view. Browsers and the Android keyboard report line breaks
++			// as \n, where the TextBox stores \r.
++			var SUT = await LoadFocused("ab\rcdefghij", maxLength: 5, acceptsReturn: true);
++
++			SUT.Core.TextBoxView.UpdateTextFromNative("ab\ncdefghi");
++
++			Assert.AreEqual("ab\rcdefghi", SUT.Text);
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	[DataRow(9, "012345678x", 10, 9, DisplayName = "At the end")]
++	[DataRow(3, "012x345678", 4, 3, DisplayName = "In the middle")]
++	public async Task When_Native_View_Inserts_Past_MaxLength(int caret, string nativeText, int nativeCaret, int expectedCaret)
++	{
++		try
++		{
++			// Not recorded on WinUI, which has no native view. The Android and iOS hosts report the native text this way.
++			var SUT = await LoadFocused("012345678", maxLength: 5);
++			SUT.Select(caret, 0);
++			var host = (IImeSessionHost)SUT.Core;
++
++			host.UpdateTextFromNative(nativeText, nativeCaret, 0);
++			await WindowHelper.WaitForIdle();
++			Assert.AreEqual("012345678", SUT.Text, "the inserted character doesn't fit");
++			Assert.AreEqual(expectedCaret, SUT.SelectionStart, "the caret of the refused native text isn't applied");
++
++			host.UpdateTextFromNative("01234567", 8, 0);
++			await WindowHelper.WaitForIdle();
++			Assert.AreEqual("01234567", SUT.Text, "a deletion goes in");
++			Assert.AreEqual(8, SUT.SelectionStart);
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	[DataRow(true, "0123456789", DisplayName = "In TextChanging")]
++	[DataRow(false, "abcdefghij", DisplayName = "In SelectionChanged")]
++	public async Task When_Code_Sets_Text_During_A_User_Edit(bool inTextChanging, string setText)
++	{
++		try
++		{
++			var SUT = await LoadFocused("0123", maxLength: 5);
++			SUT.Select(4, 0);
++			var armed = true;
++			void SetOnce()
++			{
++				if (armed && SUT.Text == "0123z")
++				{
++					armed = false;
++					SUT.Text = setText;
++				}
++			}
++
++			if (inTextChanging)
++			{
++				SUT.TextChanging += (_, _) => SetOnce();
++			}
++			else
++			{
++				SUT.SelectionChanged += (_, _) => SetOnce();
++			}
++
++			await Type(SUT, "z");
++
++			Assert.AreEqual(setText, SUT.Text, "text set from code inside a handler isn't limited");
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	[DataRow(10, 0, "ab", "0123456789", 10, DisplayName = "No selection, nothing fits")]
++	[DataRow(0, 8, "abcdef", "abc89", 3, DisplayName = "Over a selection, cut to fit")]
++	public async Task When_Pasting_Into_Text_Longer_Than_MaxLength(
++		int selectionStart, int selectionLength, string pasted, string expectedText, int expectedSelectionStart)
++	{
++		try
++		{
++			var SUT = await LoadFocused("0123456789", maxLength: 5);
++			SUT.Select(selectionStart, selectionLength);
++
++			SUT.Core.PasteFromClipboard(pasted);
++			await WindowHelper.WaitForIdle();
++
++			Assert.AreEqual(expectedText, SUT.Text);
++			Assert.AreEqual(expectedSelectionStart, SUT.SelectionStart);
++			Assert.AreEqual(0, SUT.SelectionLength);
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	public async Task When_Undoing_Deletion_From_Text_Longer_Than_MaxLength()
++	{
++		try
++		{
++			var SUT = await LoadFocused("0123456789", maxLength: 5);
++			Assert.IsFalse(SUT.CanUndo, "text set from code isn't an undo step");
++
++			SUT.Select(10, 0);
++			await Press(SUT, VirtualKey.Back);
++			Assert.AreEqual("012345678", SUT.Text);
++			// WinUI reports CanUndo here already; Uno counts a typing run only once it ends, a separate and older difference.
++
++			SUT.Undo();
++			await WindowHelper.WaitForIdle();
++			Assert.AreEqual("0123456789", SUT.Text);
++			Assert.IsFalse(SUT.CanUndo);
++			Assert.IsTrue(SUT.CanRedo);
++
++			SUT.Redo();
++			await WindowHelper.WaitForIdle();
++			Assert.AreEqual("012345678", SUT.Text);
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	public async Task When_Redoing_Typing_Past_A_Lowered_MaxLength()
++	{
++		try
++		{
++			var SUT = await LoadFocused("0123456789", maxLength: 0);
++
++			SUT.Select(10, 0);
++			await Type(SUT, "k");
++			Assert.AreEqual("0123456789k", SUT.Text);
++
++			SUT.MaxLength = 5;
++
++			SUT.Undo();
++			await WindowHelper.WaitForIdle();
++			Assert.AreEqual("0123456789", SUT.Text);
++
++			SUT.Redo();
++			await WindowHelper.WaitForIdle();
++			Assert.AreEqual("0123456789k", SUT.Text);
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	public async Task When_Editing_After_Bound_Text_Longer_Than_MaxLength()
++	{
++		try
++		{
++			var shortItem = new BoundItem { Value = "abc" };
++			var longItem = new BoundItem { Value = "0123456789" };
++			var SUT = await LoadFocused("", maxLength: 5, configure: tb =>
++			{
++				tb.DataContext = shortItem;
++				tb.SetBinding(TextBox.TextProperty, new Binding
++				{
++					Path = new(nameof(BoundItem.Value)),
++					Mode = BindingMode.TwoWay,
++					UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged,
++				});
++			});
++
++			SUT.DataContext = longItem;
++			await WindowHelper.WaitForIdle();
++
++			SUT.Select(SUT.Text.Length, 0);
++			await Press(SUT, VirtualKey.Back);
++
++			Assert.AreEqual("012345678", longItem.Value, "the edit applies to the current item's text");
++			Assert.AreEqual("abc", shortItem.Value);
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	public async Task When_Typing_Into_Password_Longer_Than_MaxLength()
++	{
++		try
++		{
++			// Password before MaxLength, the order XAML applies them in when Password comes first.
++			var SUT = new PasswordBox { Width = 200, Password = "0123456789", MaxLength = 5 };
++			await UITestHelper.Load(SUT);
++			SUT.Focus(FocusState.Programmatic);
++			await WindowHelper.WaitForIdle();
++
++			await Press(SUT, VirtualKey.End);
++			await Type(SUT, "x");
++			Assert.AreEqual("0123456789", SUT.Password, "typing doesn't fit");
++
++			await Press(SUT, VirtualKey.Back);
++			Assert.AreEqual("012345678", SUT.Password, "Backspace deletes");
++
++			SUT.Password = "0123";
++			await Press(SUT, VirtualKey.End);
++			await Type(SUT, "yz");
++			Assert.AreEqual("0123y", SUT.Password, "typing stops at MaxLength");
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	public async Task When_Deleting_Words_From_Text_Longer_Than_MaxLength()
++	{
++		try
++		{
++			// Not recorded on WinUI: the WinUI recording app can't hold Ctrl down.
++			var SUT = await LoadFocused("abcdef ghij", maxLength: 5);
++			SUT.Select(11, 0);
++			await Press(SUT, VirtualKey.Back, VirtualKeyModifiers.Control);
++			Assert.AreEqual("abcdef ", SUT.Text, "Ctrl+Backspace deletes the last word");
++
++			SUT.Text = "abcd efghij";
++			SUT.Select(0, 0);
++			await Press(SUT, VirtualKey.Delete, VirtualKeyModifiers.Control);
++			Assert.AreEqual("efghij", SUT.Text, "Ctrl+Delete deletes the first word and the space after it");
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	public async Task When_Clear_Button_Clears_Text_Longer_Than_MaxLength()
++	{
++		try
++		{
++			// Not recorded on WinUI: the WinUI recording app doesn't reach the template's delete button.
++			var SUT = await LoadFocused("0123456789", maxLength: 5);
++			var button = (Button)SUT.FindVisualChildByName("DeleteButton");
++
++			button.Command.Execute(null);
++			await WindowHelper.WaitForIdle();
++
++			Assert.AreEqual("", SUT.Text);
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	[DataRow("0123456789", "01234", DisplayName = "Cut to fit")]
++	[DataRow("0123\U0001F600", "0123", DisplayName = "A surrogate pair left out whole")]
++	[DataRow("012", "012", DisplayName = "Fits")]
++	public async Task When_Autofilled(string value, string expectedText)
++	{
++		try
++		{
++			// Not recorded on WinUI, which has no autofill service. Android's own text fields cut an autofilled value to their
++			// maximum length.
++			var SUT = new TextBox { Width = 200, MaxLength = 5 };
++			var passwordBox = new PasswordBox { Width = 200, MaxLength = 5 };
++			await UITestHelper.Load(new StackPanel { Children = { SUT, passwordBox } }, x => x.IsLoaded);
++
++			SUT.Core.ApplyAutofill(value);
++			passwordBox.Core.ApplyAutofill(value);
++			await WindowHelper.WaitForIdle();
++
++			Assert.AreEqual(expectedText, SUT.Text);
++			Assert.AreEqual(expectedText, passwordBox.Password);
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	[DataRow(true, DisplayName = "Read-only")]
++	[DataRow(false, DisplayName = "Disabled")]
++	public async Task When_Autofilled_While_ReadOnly_Or_Disabled(bool readOnly)
++	{
++		try
++		{
++			// Not recorded on WinUI, which has no autofill service. The user can't edit the text, so neither can autofill.
++			var SUT = new TextBox { Width = 200, Text = "abc" };
++			if (readOnly)
++			{
++				SUT.IsReadOnly = true;
++			}
++			else
++			{
++				SUT.IsEnabled = false;
++			}
++
++			await UITestHelper.Load(SUT, x => x.IsLoaded);
++
++			SUT.Core.ApplyAutofill("xyz");
++			await WindowHelper.WaitForIdle();
++
++			Assert.AreEqual("abc", SUT.Text);
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	public async Task When_Automation_Sets_A_Value_Longer_Than_MaxLength()
++	{
++		try
++		{
++			// On WinUI, the UI Automation Value pattern refuses such a value (E_FAIL) and keeps the text, and applies a value
++			// that fits like text set from code. Uno's automation peer stands in for that pattern on the other hosts.
++			var SUT = new TextBox { Width = 200, MaxLength = 5, Text = "ab" };
++			var passwordBox = new PasswordBox { Width = 200, MaxLength = 5, Password = "ab" };
++			await UITestHelper.Load(new StackPanel { Children = { SUT, passwordBox } }, x => x.IsLoaded);
++			var textBoxValue = (IValueProvider)SUT.GetOrCreateAutomationPeer()!.GetPattern(PatternInterface.Value)!;
++			var passwordBoxValue = (IValueProvider)passwordBox.GetOrCreateAutomationPeer()!.GetPattern(PatternInterface.Value)!;
++
++			Assert.ThrowsExactly<InvalidOperationException>(() => textBoxValue.SetValue("0123456789"));
++			Assert.ThrowsExactly<InvalidOperationException>(() => passwordBoxValue.SetValue("0123456789"));
++			Assert.AreEqual("ab", SUT.Text);
++			Assert.AreEqual("ab", passwordBox.Password);
++
++			textBoxValue.SetValue("xyz");
++			passwordBoxValue.SetValue("xyz");
++			Assert.AreEqual("xyz", SUT.Text);
++			Assert.AreEqual("xyz", passwordBox.Password);
++			Assert.IsFalse(SUT.CanUndo);
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	public async Task When_Accessibility_Input_Edits_Text_Longer_Than_MaxLength()
++	{
++		try
++		{
++			// Not recorded on WinUI. The browser's semantic text box and a macOS selected-text replacement edit the text this way.
++			var SUT = await LoadFocused("0123456789", maxLength: 5);
++
++			Assert.IsFalse(SUT.Core.ApplyAccessibilityTextInput("01234x56789", 6, 6), "an insertion doesn't fit");
++			Assert.AreEqual("0123456789", SUT.Text);
++
++			Assert.IsTrue(SUT.Core.ApplyAccessibilityTextInput("012346789", 5, 5), "a deletion goes in");
++			Assert.AreEqual("012346789", SUT.Text);
++			Assert.AreEqual(5, SUT.SelectionStart);
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	public async Task When_Code_Set_During_A_User_Edit_Is_Cancelled()
++	{
++		try
++		{
++			// Not recorded on WinUI. Cancelling the text a handler sets from code doesn't cancel the user's own edit.
++			var SUT = await LoadFocused("0123", maxLength: 5);
++			var armed = true;
++			SUT.TextChanging += (_, _) =>
++			{
++				if (armed && SUT.Text == "0123z")
++				{
++					armed = false;
++					SUT.Text = "abc";
++				}
++			};
++			SUT.BeforeTextChanging += (_, e) => e.Cancel = e.NewText == "abc";
++
++			Assert.IsTrue(SUT.Core.ApplyAccessibilityTextInput("0123z", 5, 5), "the user's edit went in");
++			await WindowHelper.WaitForIdle();
++			Assert.AreEqual("0123z", SUT.Text);
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
++	public async Task When_Browser_Input_Is_Refused_By_MaxLength()
++	{
++		try
++		{
++			// Not recorded on WinUI, which has no browser input. The browser reports its hidden input's text and caret.
++			var SUT = await LoadFocused("012345678", maxLength: 5);
++			SUT.Select(3, 0);
++			await UITestHelper.WaitFor(
++				() => HiddenNativeTextBoxExists(), timeoutMS: 3000, message: "the hidden input should exist while the TextBox is focused");
++
++			var input = """
++				(function () {
++					const input = document.getElementById('uno-input');
++					input.value = '012x345678';
++					input.setSelectionRange(4, 4);
++					input.dispatchEvent(new Event('input', { bubbles: true }));
++					return 'ok';
++				})()
++				""";
++			Assert.AreEqual("ok", InvokeBrowserJs(input));
++			await WindowHelper.WaitForIdle();
++
++			Assert.AreEqual("012345678", SUT.Text, "the inserted character doesn't fit");
++			Assert.AreEqual(3, SUT.SelectionStart, "the caret of the refused input isn't applied");
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	private static async Task<TextBox> LoadFocused(string text, int maxLength, bool acceptsReturn = false, Action<TextBox>? configure = null)
++	{
++		// Text before MaxLength, the order XAML applies them in when Text comes first.
++		var SUT = new TextBox { Width = 200, AcceptsReturn = acceptsReturn, Text = text, MaxLength = maxLength };
++		configure?.Invoke(SUT);
++		await UITestHelper.Load(SUT);
++
++		SUT.Focus(FocusState.Programmatic);
++		await WindowHelper.WaitForIdle();
++		return SUT;
++	}
++
++	private static async Task Type(UIElement element, string text)
++	{
++		foreach (var c in text)
++		{
++			element.SafeRaiseEvent(UIElement.KeyDownEvent, new KeyRoutedEventArgs(element, VirtualKey.None, VirtualKeyModifiers.None, unicodeKey: c));
++			await WindowHelper.WaitForIdle();
++		}
++	}
++
++	private static async Task Press(UIElement element, VirtualKey key, VirtualKeyModifiers modifiers = VirtualKeyModifiers.None, char? unicodeKey = null)
++	{
++		element.SafeRaiseEvent(UIElement.KeyDownEvent, new KeyRoutedEventArgs(element, key, modifiers, unicodeKey: unicodeKey));
++		await WindowHelper.WaitForIdle();
++	}
++}
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.skia.cs
+index 673312f58c8f5f52ae7ae8db2c6cd90d32502293..0add681f1b4bd9a127456652fb57b511fd91eb8a 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.skia.cs
+@@ -573,6 +573,153 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			}
+ 		}
+ 
++		// The browser's caret belongs to the text the TextBox refused, so the TextBox's selection doesn't move, not even on its
++		// way back to where it was.
++		[TestMethod]
++		[RunsOnUIThread]
++		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
++		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++		public async Task When_Browser_Input_Is_Refused_By_MaxLength_Then_Selection_Stays()
++		{
++			var SUT = await LoadFocusedForBrowserIme("012", maxLength: 3);
++			var selectionChanges = 0;
++			try
++			{
++				SUT.Select(1, 1);
++				await UITestHelper.WaitFor(() => GetHiddenInputState() == "012|1", timeoutMS: 3000, message: "the selection should reach the hidden input");
++				await WindowHelper.WaitForIdle();
++				SUT.SelectionChanged += (_, _) => selectionChanges++;
++
++				await ReplayOnHiddenInput(NativeInput("0xy2", 3, "insertText"));
++				await WindowHelper.WaitForIdle();
++
++				Assert.AreEqual("012", SUT.Text);
++				Assert.AreEqual(1, SUT.SelectionStart);
++				Assert.AreEqual(1, SUT.SelectionLength);
++				Assert.AreEqual(0, selectionChanges);
++				Assert.AreEqual("012|1", GetHiddenInputState());
++			}
++			finally
++			{
++				WindowHelper.WindowContent = null;
++				await WindowHelper.WaitForIdle();
++			}
++		}
++
++		// Text set from code can be longer than MaxLength. Soft keyboards delete from it through the browser, which is no reason
++		// to refuse the edit, and undo puts the whole text back.
++		[TestMethod]
++		[RunsOnUIThread]
++		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
++		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++		public async Task When_Browser_Input_Deletes_From_Text_Longer_Than_MaxLength()
++		{
++			var SUT = await LoadFocusedForBrowserIme("0123456789", maxLength: 5);
++			try
++			{
++				await ReplayOnHiddenInput(NativeInput("012345678", 9, "deleteContentBackward"));
++				await WindowHelper.WaitForIdle();
++
++				Assert.AreEqual("012345678", SUT.Text);
++				Assert.AreEqual(9, SUT.SelectionStart);
++				Assert.AreEqual("012345678|9", GetHiddenInputState());
++
++				SUT.Undo();
++				await WindowHelper.WaitForIdle();
++
++				Assert.AreEqual("0123456789", SUT.Text);
++				Assert.AreEqual("0123456789", GetHiddenInputState().Split('|')[0]);
++			}
++			finally
++			{
++				WindowHelper.WindowContent = null;
++				await WindowHelper.WaitForIdle();
++			}
++		}
++
++		[TestMethod]
++		[RunsOnUIThread]
++		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
++		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++		public async Task When_Browser_Input_Adds_To_Text_Longer_Than_MaxLength()
++		{
++			var SUT = await LoadFocusedForBrowserIme("0123456789", maxLength: 5);
++			try
++			{
++				await ReplayOnHiddenInput(NativeInput("0123456789x", 11, "insertText"));
++				await WindowHelper.WaitForIdle();
++
++				Assert.AreEqual("0123456789", SUT.Text);
++				Assert.AreEqual(10, SUT.SelectionStart);
++				Assert.AreEqual("0123456789|10", GetHiddenInputState());
++				Assert.IsFalse(SUT.CanUndo, "a refused edit leaves nothing to undo");
++			}
++			finally
++			{
++				WindowHelper.WindowContent = null;
++				await WindowHelper.WaitForIdle();
++			}
++		}
++
++		// The refused edit's caret must not wait for the next text change, which would land there instead of at the start. The text
++		// changes right after the edit, because the selection the browser reports later would clear that caret too.
++		[TestMethod]
++		[RunsOnUIThread]
++		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
++		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++		public async Task When_Browser_Input_Edits_Read_Only_TextBox_Then_Text_From_Code_Starts_At_Zero()
++		{
++			var SUT = await LoadFocusedForBrowserIme("one");
++			SUT.IsReadOnly = true;
++			try
++			{
++				var replay = ReplayOnHiddenInput(NativeInput("onex", 4, "insertText"));
++				SUT.Text = "other text";
++
++				Assert.AreEqual(0, SUT.SelectionStart);
++
++				await replay;
++			}
++			finally
++			{
++				WindowHelper.WindowContent = null;
++				await WindowHelper.WaitForIdle();
++			}
++		}
++
++		// A refused update changes no text, which still has to end the platform's text apply: the next change from code is an
++		// outside change that ends the composition.
++		[TestMethod]
++		[RunsOnUIThread]
++		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
++		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++		public async Task When_Browser_Ime_Update_Is_Refused_Then_Text_From_Code_Ends_Composition()
++		{
++			var SUT = await LoadFocusedForBrowserIme("", maxLength: 3);
++			var ended = 0;
++			SUT.TextCompositionEnded += (_, _) => ended++;
++			try
++			{
++				await ReplayOnHiddenInput(ImeStart());
++				await ReplayOnHiddenInput(ImeCompose(0, 0, "hel", "hel", 3));
++				await ReplayOnHiddenInput(ImeCompose(0, 3, "hell", "hell", 4));
++				Assert.AreEqual("hel", SUT.Text);
++				Assert.AreEqual(0, ended);
++
++				SUT.Text = "XY";
++				await WindowHelper.WaitForIdle();
++
++				Assert.AreEqual(1, ended);
++				Assert.AreEqual("XY", SUT.Text);
++				Assert.AreEqual("XY", GetHiddenInputState().Split('|')[0]);
++			}
++			finally
++			{
++				WindowHelper.WindowContent = null;
++				await WindowHelper.WaitForIdle();
++			}
++		}
++
+ 		// Text the browser applied (a composition, here) is typing: undo takes it back, as it does a key the TextBox
+ 		// handles.
+ 		[TestMethod]
+diff --git a/src/Uno.UI/UI/Xaml/Automation/Peers/PasswordBoxAutomationPeer.cs b/src/Uno.UI/UI/Xaml/Automation/Peers/PasswordBoxAutomationPeer.cs
+index 6c34cf156e158352685ce525f5fad67a90b8e2bf..e8b6b362a922130254e8ebba1e105aebed87f7eb 100644
+--- a/src/Uno.UI/UI/Xaml/Automation/Peers/PasswordBoxAutomationPeer.cs
++++ b/src/Uno.UI/UI/Xaml/Automation/Peers/PasswordBoxAutomationPeer.cs
+@@ -81,6 +81,12 @@ namespace Microsoft.UI.Xaml.Automation.Peers
+ 		{
+ 			if (Owner is PasswordBox passwordBox)
+ 			{
++				// Like WinUI's UI Automation Value pattern, refuse a value longer than MaxLength instead of cutting it.
++				if (passwordBox.MaxLength > 0 && (value?.Length ?? 0) > passwordBox.MaxLength)
++				{
++					throw new InvalidOperationException("Cannot set a value longer than the PasswordBox's MaxLength.");
++				}
++
+ 				passwordBox.Password = value ?? string.Empty;
+ 			}
+ 		}
+diff --git a/src/Uno.UI/UI/Xaml/Automation/Peers/TextBoxAutomationPeer.cs b/src/Uno.UI/UI/Xaml/Automation/Peers/TextBoxAutomationPeer.cs
+index fced0be8c7180b5ea6de824294760b6bbee743b7..42675a2c790f78693b4f474daefed19f4609b0f7 100644
+--- a/src/Uno.UI/UI/Xaml/Automation/Peers/TextBoxAutomationPeer.cs
++++ b/src/Uno.UI/UI/Xaml/Automation/Peers/TextBoxAutomationPeer.cs
+@@ -65,7 +65,14 @@ public partial class TextBoxAutomationPeer : FrameworkElementAutomationPeer, Pro
+ 			throw new InvalidOperationException("Cannot set value on a read-only TextBox.");
+ 		}
+ 
+-		((TextBox)Owner).Text = value;
++		// Like WinUI's UI Automation Value pattern, refuse a value longer than MaxLength instead of cutting it.
++		var textBox = (TextBox)Owner;
++		if (textBox.MaxLength > 0 && (value?.Length ?? 0) > textBox.MaxLength)
++		{
++			throw new InvalidOperationException("Cannot set a value longer than the TextBox's MaxLength.");
++		}
++
++		textBox.Text = value;
+ 	}
+ 
+ 	/// <summary>
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.uno.cs b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.uno.cs
+index 289222506ca64290bdb69f7d7339cf8f3ee84898..fdbffa64eab87f75ee0d082ed713367ef6339c0f 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.uno.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.uno.cs
+@@ -410,9 +410,9 @@ namespace Microsoft.UI.Xaml.Controls
+ 
+ 		void ITextBoxViewHost.UpdateLayout() => UpdateLayout();
+ 
+-		string ITextBoxViewHost.ProcessTextInput(string newText, int selectionStart, int selectionLength)
++		string ITextBoxViewHost.ProcessTextInput(string newText, int selectionStart, int selectionLength, out bool applied)
+ 		{
+-			TryUpdateTextFromNative(newText, selectionStart, selectionLength);
++			applied = TryUpdateTextFromNative(newText, selectionStart, selectionLength);
+ 			return GetPlainTextContent();
+ 		}
+ 
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBox/ITextBoxViewHost.cs b/src/Uno.UI/UI/Xaml/Controls/TextBox/ITextBoxViewHost.cs
+index 6ac7fff598d0740ac1cae5598529fa7c277ea662..d636643e50d8a963bbab6d498a133639ffa6a8b7 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBox/ITextBoxViewHost.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBox/ITextBoxViewHost.cs
+@@ -65,7 +65,8 @@ namespace Microsoft.UI.Xaml.Controls
+ 		/// Runs the host's text-input pipeline (BeforeTextChanging, TextChanging, DP coercion, etc.)
+ 		/// on <paramref name="newText"/> and returns the resulting (possibly modified) text.
+ 		/// </summary>
+-		string ProcessTextInput(string newText, int selectionStart, int selectionLength);
++		/// <param name="applied">Whether the host applied the text: it can refuse it, as MaxLength does.</param>
++		string ProcessTextInput(string newText, int selectionStart, int selectionLength, out bool applied);
+ 
+ 		/// <summary>Forces an immediate layout pass on the host.</summary>
+ 		void UpdateLayout();
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBox/TextBoxView.cs b/src/Uno.UI/UI/Xaml/Controls/TextBox/TextBoxView.cs
+index a875b1afe3aa6796d15caf88e68d6bba2e9ea0cc..3747bc3b0e2dd36841d05c57cf511b0aaabe9780 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBox/TextBoxView.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBox/TextBoxView.cs
+@@ -180,7 +180,8 @@ namespace Microsoft.UI.Xaml.Controls
+ 			}
+ 		}
+ 
+-		internal void UpdateTextFromNative(string newText)
++		/// <returns>Whether the host applied the text: it can refuse it, as MaxLength does.</returns>
++		internal bool UpdateTextFromNative(string newText)
+ 		{
+ 			if (Host is { } host)
+ 			{
+@@ -188,7 +189,8 @@ namespace Microsoft.UI.Xaml.Controls
+ 				var oldSelection = SelectionBeforeKeyDown; // On Gtk, SelectionBeforeKeyDown just points to Selection, which is updated by SetTextNative, so we need to read it before SetTextNative.
+ 				var selectionStart = _overlayTextBoxViewExtension?.GetSelectionStart() ?? oldSelection.start;
+ 				var selectionLength = _overlayTextBoxViewExtension?.GetSelectionLength() ?? oldSelection.length;
+-				var modifiedText = host.ProcessTextInput(newText, selectionStart, selectionLength); // new text after BeforeTextChanging, TextChanging, DP callback, etc
++				// new text after BeforeTextChanging, TextChanging, DP callback, etc
++				var modifiedText = host.ProcessTextInput(newText, selectionStart, selectionLength, out var applied);
+ 				UpdateDisplayBlockText(modifiedText);
+ 				if (modifiedText != newText)
+ 				{
+@@ -207,7 +209,11 @@ namespace Microsoft.UI.Xaml.Controls
+ 						});
+ 					}
+ 				}
++
++				return applied;
+ 			}
++
++			return false;
+ 		}
+ 
+ 		public void UpdateMaxLength() => _overlayTextBoxViewExtension?.UpdateNativeView();
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.IME.cs b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.IME.cs
+index 62b058cca7e73b2257465f6fdbf4860fd21d3c6b..fb22a3ad1aa01e6aa196dd6d0524c8c3e72b7ef8 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.IME.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.IME.cs
+@@ -80,8 +80,13 @@ internal sealed partial class TextBoxCore : IImeSessionHost
+ 
+ 		// Pending so the text change itself lands the caret here instead of passing through 0.
+ 		SetPendingSelection(selectionStart, selectionLength);
+-		ProcessTextInput(text);
+-		Select(selectionStart, selectionLength);
++		ProcessTextInput(text, out var applied);
++
++		// The native caret belongs to the native text, so a refused edit keeps the TextBox's own selection.
++		if (applied)
++		{
++			Select(selectionStart, selectionLength);
++		}
+ 	}
+ 
+ 	void IImeSessionHost.SelectFromNative(int selectionStart, int selectionLength)
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs
+index 590cfd740d712a1e9366801108bade301a4008e0..3b87906f3aed9744308f9248c1c6d071021aa730 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs
+@@ -130,8 +130,17 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 		{
+ 			// Pending so the text change itself lands the caret here instead of passing through 0.
+ 			SetPendingSelection(selectionStart, selectionLength);
+-			TextBoxView.UpdateTextFromNative(text);
+-			SelectInternal(selectionStart, selectionLength);
++
++			// The native caret belongs to the native text, so a refused edit keeps the TextBox's own selection.
++			if (TextBoxView.UpdateTextFromNative(text))
++			{
++				SelectInternal(selectionStart, selectionLength);
++			}
++			else
++			{
++				// The next text change mustn't land on the refused edit's caret.
++				_pendingSelection = null;
++			}
+ 		}
+ 		finally
+ 		{
+@@ -141,10 +150,11 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 
+ 	// The platform's input field already applied this edit. It is typing, undoable like a key the TextBox handles, and a
+ 	// read-only TextBox refuses it (TextBoxView then puts its text back in the field).
+-	string ITextBoxViewHost.ProcessTextInput(string newText, int selectionStart, int selectionLength)
++	string ITextBoxViewHost.ProcessTextInput(string newText, int selectionStart, int selectionLength, out bool applied)
+ 	{
+ 		if (IsReadOnly)
+ 		{
++			applied = false;
+ 			return Text;
+ 		}
+ 
+@@ -154,7 +164,7 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 		_clearHistoryOnTextChanged = false;
+ 		try
+ 		{
+-			var text = ProcessTextInput(newText);
++			var text = ProcessTextInput(newText, out applied);
+ 			if (startsTypingRun && text == textBefore)
+ 			{
+ 				// A refused edit (MaxLength, BeforeTextChanging) isn't typing: its run would record an undo step that
+@@ -1610,7 +1620,7 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 		ImeSessionCoordinator.UpdateSession(this, ImeSessionUpdate.TextAndSelection);
+ 	}
+ 
+-	private string RemoveLF(string baseString)
++	private string RemoveLF(string baseString, bool adjustPendingSelection)
+ 	{
+ 		// It only rewrites \n and \r\n, both of which contain a \n: without one, the text is returned as is.
+ 		var firstLineFeed = baseString.IndexOf('\n');
+@@ -1630,7 +1640,7 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 			}
+ 			else if (c == '\r' && i + 1 < baseString.Length && baseString[i + 1] == '\n')
+ 			{
+-				if (_pendingSelection is { } selection)
++				if (adjustPendingSelection && _pendingSelection is { } selection)
+ 				{
+ 					var (start, end) = (selection.start, selection.start + selection.length);
+ 					if (start > i)
+@@ -1733,11 +1743,11 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 				_pendingSelection = currentAction.SelectionEndsAtTheStart ?
+ 					(currentAction.SelectionStart + currentAction.SelectionLength, -currentAction.SelectionLength) :
+ 					(currentAction.SelectionStart, currentAction.SelectionLength);
+-				ProcessTextInput(r.OldText);
++				ProcessTextInput(r.OldText, limitToMaxLength: false);
+ 				break;
+ 			case DeleteAction d:
+ 				_pendingSelection = (d.UndoSelectionStart, d.UndoSelectionLength);
+-				ProcessTextInput(d.OldText);
++				ProcessTextInput(d.OldText, limitToMaxLength: false);
+ 				break;
+ 			case SentinelAction:
+ 				break;
+@@ -1765,11 +1775,11 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 		{
+ 			case ReplaceAction r:
+ 				_pendingSelection = (r.caretIndexAfterReplacement, 0); // we always have an empty selection here.
+-				ProcessTextInput(r.NewText);
++				ProcessTextInput(r.NewText, limitToMaxLength: false);
+ 				break;
+ 			case DeleteAction d:
+ 				_pendingSelection = (Math.Min(d.UndoSelectionStart, d.UndoSelectionStart + d.UndoSelectionLength), 0);
+-				ProcessTextInput(d.NewText);
++				ProcessTextInput(d.NewText, limitToMaxLength: false);
+ 				break;
+ 			case SentinelAction:
+ 				break;
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.cs b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.cs
+index b82566de261c81863ca74a42a60a76d0a702a1e2..f02ccaf74c25be55fa98d535e396d5668b3c4b79 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.cs
+@@ -3,6 +3,7 @@
+ using System;
+ using System.Linq;
+ using Microsoft.UI.Input;
++using Microsoft.UI.Text;
+ using Microsoft.UI.Xaml.Automation;
+ using Microsoft.UI.Xaml.Automation.Peers;
+ using Microsoft.UI.Xaml.Controls.Primitives;
+@@ -223,6 +224,15 @@ internal sealed partial class TextBoxCore
+ 	/// </summary>
+ 	private bool _isInputClearingText;
+ 	/// <summary>
++	/// Set when a BeforeTextChanging handler cancels the edit that <see cref="ProcessTextInput(string, out bool, bool)"/> applies.
++	/// </summary>
++	private bool _wasInputCancelled;
++	/// <summary>
++	/// Set while <see cref="Text"/> takes the value of <see cref="ProcessTextInput(string, out bool, bool)"/>, until that value's
++	/// coercion runs, so a value set from code by a handler during the edit can't mark the edit as cancelled.
++	/// </summary>
++	private bool _isCoercingInput;
++	/// <summary>
+ 	/// Indicates how many TextChanged events are pending. This is needed for AutoSuggestBox, which needs to
+ 	/// respond only to the last TextChange event, not all of them.
+ 	/// </summary>
+@@ -773,28 +783,12 @@ internal sealed partial class TextBoxCore
+ 			return ""; //Pushing null to the binding resets the text. (Setting null to the Text property directly throws an exception.)
+ 		}
+ 
+-		if (MaxLength > 0 && baseString.Length > MaxLength)
+-		{
+-			// Reject the new string if it's longer than the MaxLength
+-#if __SKIA__
+-			_pendingSelection = null;
+-#endif
+-			return DependencyProperty.UnsetValue;
+-		}
++		var isCoercingInput = _isCoercingInput;
++		_isCoercingInput = false;
+ 
+-		if (!AcceptsReturn)
+-		{
+-			baseString = GetFirstLine(baseString);
+-		}
++		// The pending selection uses indices from before the \n of each \r\n is removed, so it moves with the removal.
++		baseString = NormalizeLineBreaks(baseString, adjustPendingSelection: true);
+ #if __SKIA__
+-		else
+-		{
+-			// WinUI replaces all \n's and and \r\n's by \r. This is annoying because
+-			// the _pendingSelection uses indices before this removal.
+-			// On UIKit targets we use invisible overlay and replacing newlines would break the sync between
+-			// the native input and the managed representation.
+-			baseString = RemoveLF(baseString);
+-		}
+ 
+ 		// make sure this coercion doesn't cause the pending selection to be out of range
+ 		if (_pendingSelection is { } selection2)
+@@ -807,6 +801,11 @@ internal sealed partial class TextBoxCore
+ 
+ 		if (_host.RaiseBeforeValueChanging(baseString))
+ 		{
++			if (isCoercingInput)
++			{
++				_wasInputCancelled = true;
++			}
++
+ #if __SKIA__
+ 			// On WinUI, when a selection is canceled, the TextBox invokes a bunch of weird
+ 			// SelectionChanging events followed by a bunch of matching SelectionChanged.
+@@ -957,16 +956,43 @@ internal sealed partial class TextBoxCore
+ 	/// Respond to text input from user interaction.
+ 	/// </summary>
+ 	/// <param name="newText">The most recent version of the text from the input field.</param>
++	/// <param name="limitToMaxLength">Whether <see cref="MaxLength"/> applies; undo and redo put back text the control already held.</param>
+ 	/// <returns>The value of the <see cref="Text"/> property, which may have been modified programmatically.</returns>
+-	internal string ProcessTextInput(string newText)
++	internal string ProcessTextInput(string newText, bool limitToMaxLength = true)
++		=> ProcessTextInput(newText, out _, limitToMaxLength);
++
++	/// <inheritdoc cref="ProcessTextInput(string, bool)"/>
++	/// <param name="applied">Whether the edit went in: false when MaxLength or a BeforeTextChanging handler refused it.</param>
++	internal string ProcessTextInput(string newText, out bool applied, bool limitToMaxLength = true)
+ 	{
++		if (limitToMaxLength && IsRefusedByMaxLength(newText))
++		{
++#if __SKIA__
++			_pendingSelection = null;
++#endif
++			// No text change follows, which is what would otherwise end the platform's text apply.
++			if (!_isInputModifyingText)
++			{
++				_platformTextApplyInProgress = false;
++			}
++
++			applied = false;
++			return Text;
++		}
++
+ 		var isCurrentlyModifying = _isInputModifyingText;
++		var wasInputCancelled = _wasInputCancelled;
++		var wasCoercingInput = _isCoercingInput;
+ 
+ 		try
+ 		{
+ 			_isInputModifyingText = true;
++			_wasInputCancelled = false;
++			_isCoercingInput = true;
+ 			var oldText = Text;
+ 			Text = newText;
++			_isCoercingInput = false;
++			applied = !_wasInputCancelled;
+ 
+ #if __SKIA__
+ 			if (_pendingSelection is { } selection && Text == oldText)
+@@ -981,6 +1007,8 @@ internal sealed partial class TextBoxCore
+ 		}
+ 		finally
+ 		{
++			_isCoercingInput = wasCoercingInput;
++			_wasInputCancelled = wasInputCancelled;
+ 			if (!isCurrentlyModifying)
+ 			{
+ 				// The all to ProcessTextInput may be recursing, we only want to restore
+@@ -993,6 +1021,89 @@ internal sealed partial class TextBoxCore
+ 		return Text; //This may have been modified by BeforeTextChanging, TextChanging, DP callback, etc
+ 	}
+ 
++	/// <summary>
++	/// MaxLength limits user input only. It refuses an edit that would leave the text longer than MaxLength unless the edit
++	/// only deletes, so while the text is over the limit, a replacement of the same length or shorter is refused too. Text
++	/// that doesn't change, such as a caret move, is let through.
++	/// </summary>
++	private bool IsRefusedByMaxLength(string newText)
++	{
++		// Normalizing line breaks never lengthens the text, so text within MaxLength needs no closer look.
++		if (MaxLength <= 0 || newText.Length <= MaxLength)
++		{
++			return false;
++		}
++
++		// Compare the text as the coercion will store it, so a native view's line breaks don't hide a deletion.
++		var text = Text;
++		var normalizedText = NormalizeLineBreaks(newText);
++		return normalizedText.Length > MaxLength
++			&& normalizedText != text
++			&& !IsDeletionOnly(text, normalizedText);
++	}
++
++	/// <summary>
++	/// Returns <paramref name="text"/> with its line breaks as the TextBox stores them, as on WinUI: only the first line in a
++	/// single-line TextBox, and \r for every line break in a multi-line one. The coercion and the MaxLength check both use it.
++	/// </summary>
++	/// <param name="adjustPendingSelection">Whether the pending selection, which counts each \r\n as two characters, follows the change.</param>
++	private string NormalizeLineBreaks(string text, bool adjustPendingSelection = false)
++		=> AcceptsReturn ? RemoveLF(text, adjustPendingSelection) : GetFirstLine(text);
++
++	/// <summary>
++	/// Whether <paramref name="newText"/> is <paramref name="oldText"/> with one contiguous range deleted.
++	/// </summary>
++	private static bool IsDeletionOnly(string oldText, string newText)
++	{
++		if (newText.Length >= oldText.Length)
++		{
++			return false;
++		}
++
++		var prefixLength = oldText.AsSpan().CommonPrefixLength(newText);
++		return oldText.AsSpan(prefixLength).EndsWith(newText.AsSpan(prefixLength));
++	}
++
++	/// <summary>
++	/// Fills the text from an autofill service. Like Android's own text fields, it cuts the value to MaxLength, and the value
++	/// goes in as user input.
++	/// </summary>
++	internal void ApplyAutofill(string value)
++	{
++		if (IsReadOnly || !Owner.IsEnabled)
++		{
++			return;
++		}
++
++		if (MaxLength > 0)
++		{
++			value = TextUnitNavigation.TruncateToUtf16Limit(value, MaxLength);
++		}
++
++		SetPendingSelection(value.Length, 0);
++		ProcessTextInput(value);
++	}
++
++	/// <summary>
++	/// Applies an edit made in an accessibility element, such as the browser's semantic text box or a macOS selected-text
++	/// replacement, as user input, so MaxLength applies. It mirrors RichEditBox.ApplyAccessibilityTextInput.
++	/// </summary>
++	/// <returns>Whether the edit was applied. When it wasn't, the host shows its element the TextBox's text again.</returns>
++	internal bool ApplyAccessibilityTextInput(string? value, int selectionStart, int selectionEnd)
++	{
++		if (IsReadOnly || !Owner.IsEnabled)
++		{
++			return false;
++		}
++
++		var text = value ?? string.Empty;
++		var start = Math.Clamp(selectionStart, 0, text.Length);
++		var end = Math.Clamp(selectionEnd, start, text.Length);
++		SetPendingSelection(start, end - start);
++		ProcessTextInput(text, out var applied);
++		return applied;
++	}
++
+ 	private void DeleteButtonClick()
+ 	{
+ 		try

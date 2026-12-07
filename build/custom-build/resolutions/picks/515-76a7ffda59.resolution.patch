@@ -1,0 +1,129 @@
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.InlinesText.cs b/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.InlinesText.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..0d53949a650af1bf160e154196ede943b3002ed3
+--- /dev/null
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.InlinesText.cs
+@@ -0,0 +1,60 @@
++﻿#nullable enable
++
++using System.Linq;
++using Microsoft.UI.Xaml.Automation;
++using Microsoft.UI.Xaml.Automation.Peers;
++using Microsoft.UI.Xaml.Documents;
++using Uno.UI.Dispatching;
++
++namespace Microsoft.UI.Xaml.Controls;
++
++// Text built from the inlines when it is next looked up, while nothing can see its change (see InvalidateInlines).
++partial class TextBlock : IPendingPropertyValueSource
++{
++	private string BuildInlinesText() => string.Concat(_inlines.Select(InlineExtensions.GetText));
++
++	// Deferring Text is invisible only while a change of it reaches nothing but OnTextChanged, and OnTextChanged would
++	// do nothing InvalidateInlines doesn't: a subclass may override it, a text box drives the selection of its display
++	// block, a selection would be reset, and automation would raise events.
++	private bool CanDeferText()
++		=> GetType() == typeof(TextBlock)
++			&& OwningTextBox is null
++			&& _selection == default
++			&& AutomationProperties.GetLiveSetting(this) == AutomationLiveSetting.Off
++			&& !HasPropertyObservers(TextProperty)
++			// Last: on Win32 it asks the system whether any UI Automation client listens.
++			&& AutomationPeer.AutomationPeerListener?.ListenerExistsHelper(AutomationEvents.PropertyChanged) != true;
++
++	// Off the UI thread, a read gets the Text last written, as it never reads the inlines another thread is changing.
++	bool IPendingPropertyValueSource.CanSupplyPendingValue => NativeDispatcher.Main.HasThreadAccess;
++
++	object IPendingPropertyValueSource.GetPendingValue(DependencyProperty property)
++	{
++		global::System.Diagnostics.Debug.Assert(property == TextProperty);
++		return _inlinesText = BuildInlinesText();
++	}
++
++	private bool _isWatchingLiveSetting;
++
++	private void DeferText()
++	{
++		SetPendingValue(TextProperty);
++
++		if (!_isWatchingLiveSetting)
++		{
++			// A live region raises an event on each text change, which Text can't defer any more. Watched only by a
++			// TextBlock that defers its text, so others pay nothing.
++			_isWatchingLiveSetting = true;
++			RegisterPropertyChangedCallback(AutomationProperties.LiveSettingProperty, static (sender, _) => ((TextBlock)sender).ApplyPendingText());
++		}
++	}
++
++	// Called before an observer that doesn't look Text up appears, so that its first change starts from the current text.
++	private void ApplyPendingText()
++	{
++		if (_inlines is not null)
++		{
++			_ = ReadLocalValue(TextProperty);
++		}
++	}
++}
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs b/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
+index 9cea1801bc805604c945abc74c0b58dcfa71c078..24a3477e61bdf88f728906c193bba3881d68f968 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
+@@ -90,6 +90,12 @@ namespace Microsoft.UI.Xaml.Controls
+ 			{
+ 				if (_selection != value)
+ 				{
++					if (_selection == default)
++					{
++						// A selection is reset by the next text change, which Text can't defer any more.
++						ApplyPendingText();
++					}
++
+ 					_selection = value;
+ 					OnSelectionChanged();
+ 				}
+@@ -194,6 +200,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 
+ 			if (updateText)
+ 			{
++				var deferText = false;
+ 				if (knownText is not null)
+ 				{
+ 					_inlinesText = knownText;
+@@ -202,13 +209,23 @@ namespace Microsoft.UI.Xaml.Controls
+ 				{
+ 					_inlinesText = run.Text;
+ 				}
++				else if (!_skipInlinesChangedTextSetter && CanDeferText())
++				{
++					// Building the whole text on each change made adding N inlines cost N copies of it. Nothing can see
++					// the change, so the text is built when anything next looks Text up (GetPendingValue).
++					DeferText();
++					deferText = true;
++				}
+ 				else
+ 				{
+-					_inlinesText = string.Concat(Inlines.Select(InlineExtensions.GetText));
++					_inlinesText = BuildInlinesText();
+ 				}
+ 
+-				if (!_skipInlinesChangedTextSetter)
++				if (!_skipInlinesChangedTextSetter && !deferText)
+ 				{
++					// An observer that came without looking Text up (an automation client) gets the change from the last
++					// value anything read, as no one saw the deferred ones.
++					ClearPendingValue(TextProperty);
+ 					// CTextBlock::OnContentChanged: inlines of the app's own make the content complex; setting Text makes it
+ 					// plain again (below, in OnTextChanged).
+ 					_settingTextFromInlines = true;
+@@ -220,7 +237,11 @@ namespace Microsoft.UI.Xaml.Controls
+ 					{
+ 						_settingTextFromInlines = false;
+ 					}
++				}
+ 
++				if (!_skipInlinesChangedTextSetter)
++				{
++					// Deferred or not: the deferred Text is written without a set (ApplyPendingValue), so it never makes it plain.
+ 					_hasComplexContent |= Inlines.Count > 0;
+ 				}
+ 

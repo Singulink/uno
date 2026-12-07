@@ -1,0 +1,392 @@
+diff --git a/src/Uno.UI/Microsoft/UI/Text/RichEditTextDocument.cs b/src/Uno.UI/Microsoft/UI/Text/RichEditTextDocument.cs
+index ca1fdcf0890e5e921286d36035a55369565e8397..41c0664bc7147cde069d759727353c9f158585c4 100644
+--- a/src/Uno.UI/Microsoft/UI/Text/RichEditTextDocument.cs
++++ b/src/Uno.UI/Microsoft/UI/Text/RichEditTextDocument.cs
+@@ -1838,6 +1838,7 @@ namespace Microsoft.UI.Text
+ 		public void SetText(global::Microsoft.UI.Text.TextSetOptions options, string value)
+ 		{
+ 			ThrowIfNotEditable(0, _textBuffer.Length);
++			_owner.LandNextScrollAtOnce();
+ 
+ 			if (options.HasFlag(global::Microsoft.UI.Text.TextSetOptions.FormatRtf)
+ 				&& (string.IsNullOrEmpty(value) || RichTextRtfCodec.HasRtfSignature(value)))
+diff --git a/src/Uno.UI/UI/Xaml/Controls/PasswordBox/PasswordBox.cs b/src/Uno.UI/UI/Xaml/Controls/PasswordBox/PasswordBox.cs
+index ed343925d64c26087e81b23f78d6ed850fef1916..53920639aa7745bfa2d2ec55d7e850b5d943cc57 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/PasswordBox/PasswordBox.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/PasswordBox/PasswordBox.cs
+@@ -80,6 +80,9 @@ namespace Microsoft.UI.Xaml.Controls
+ 			base.OnApplyTemplate();
+ 
+ 			_core.ApplyTemplate();
++
++			// The template's text view is new: give it the reveal state now, so the box is first laid out with the text it shows.
++			CheckRevealModeForScope();
+ 		}
+ 
+ 		private void RegisterSetPasswordScope()
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.IME.cs b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.IME.cs
+index ab7c7945a8aa57495370e5de0509bd1019c3a402..6df3249ce7526b2c18bed9b5e61808604014abd0 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.IME.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.IME.cs
+@@ -198,6 +198,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 
+ 		void IImeSessionHost.OnImeCompositionStarted()
+ 		{
++			ClearLandAtOnce();
+ 			if (IsReadOnly)
+ 			{
+ 				return;
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.editing.cs b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.editing.cs
+index f2b7599f7100110c32751b3a97a98ca56868d75b..adf0f20cad05c56e6a011f8bfa723cd241256fae 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.editing.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.editing.cs
+@@ -228,6 +228,13 @@ namespace Microsoft.UI.Xaml.Controls
+ 				return;
+ 			}
+ 
++			// The key handlers read lines and words from the display block's layout, which still has the previous text
++			// right after a text set from code: lay it out first, as TextBox does when its text is set.
++			if (_textBoxView.DisplayBlock.IsMeasureDirty)
++			{
++				UpdateLayout();
++			}
++
+ 			var pendingLineFeedPosition = _pendingInteractiveLineFeedPosition;
+ 			var pendingLineFeedTextVersion = _pendingInteractiveLineFeedTextVersion;
+ 			var pendingLineFeedSelectionVersion = _pendingInteractiveLineFeedSelectionVersion;
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.partial.mux.cs b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.partial.mux.cs
+index 92a4f2b04b77e3273b991b7a2cbd3b66d22fe8b3..6bcf2a75fb5ad0cfa9f444348cdb3c59be3b9461 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.partial.mux.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.partial.mux.cs
+@@ -85,6 +85,7 @@ partial class RichEditBox
+ 	/// <inheritdoc />
+ 	protected override void OnPointerPressed(PointerRoutedEventArgs pArgs)
+ 	{
++		ClearLandAtOnce();
+ 		base.OnPointerPressed(pArgs);
+ 		OnPointerPressedCore(pArgs);
+ 	}
+@@ -253,6 +254,7 @@ partial class RichEditBox
+ 	/// <inheritdoc />
+ 	protected override void OnKeyDown(KeyRoutedEventArgs pArgs)
+ 	{
++		ClearLandAtOnce();
+ 		base.OnKeyDown(pArgs);
+ 		OnKeyDownCore(pArgs);
+ 		TrackDirectionGestureKeyDown(pArgs);
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.uno.cs b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.uno.cs
+index 2a00c2ffd4ee8ab28fdb1aacd44218929ed5b351..ec317ba5b405dcb1c70a23853ea771c46b07a94a 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.uno.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.uno.cs
+@@ -36,6 +36,8 @@ namespace Microsoft.UI.Xaml.Controls
+ 		private bool _pendingUpdateScrolling;
+ 		private bool _pendingCharacterSpacing;
+ 		private int? _pendingScrollingTargetIndex;
++		private bool _scrollLandsAtOnce;
++		private bool _scrollWaitsForLayout;
+ 		private int? _bringIntoViewTargetIndex;
+ 		private ScrollViewer? _imeScrollViewer;
+ 		private bool _isImeLayoutTrackingAttached;
+@@ -249,11 +251,61 @@ namespace Microsoft.UI.Xaml.Controls
+ 			OnManagedPlaceholderPresenterChanged(m_tpPlaceholderTextPresenter);
+ 			ShowPlaceholderTextHandler(IsEmpty());
+ 			AttachImeGeometryTracking();
+-			DispatchUpdateScrolling();
++			LandNextScrollAtOnce();
++			if (_scrollWaitsForLayout)
++			{
++				LayoutUpdated += OnLayoutUpdatedForScroll;
++			}
++
++			// Now rather than dispatched: Loaded follows the layout, and the frame drawn next then already shows the caret.
++			UpdateScrolling();
++		}
++
++		// A scroll to the caret caused by a load or a text set from code lands at once, as WinUI's view does; every other one
++		// animates. The flag is set by those two and cleared by user input, and the first scroll evaluated with a viewport
++		// laid out with the text consumes it, whether it moves the view or not.
++		internal void LandNextScrollAtOnce() => _scrollLandsAtOnce = true;
++
++		private void ClearLandAtOnce() => _scrollLandsAtOnce = false;
++
++		private void ScrollAfterLayout(int index)
++		{
++			_pendingScrollingTargetIndex = index;
++			if (!_scrollWaitsForLayout)
++			{
++				_scrollWaitsForLayout = true;
++				LayoutUpdated += OnLayoutUpdatedForScroll;
++			}
++		}
++
++		private void OnLayoutUpdatedForScroll(object? sender, object e)
++		{
++			if (_contentElement is ScrollViewer scrollViewer && _textBoxView?.DisplayBlock is { } displayBlock && !displayBlock.IsLaidOutIn(scrollViewer))
++			{
++				return;
++			}
++
++			// Now, in this layout pass, so the frame it draws already shows the target.
++			var index = _pendingScrollingTargetIndex ?? GetActiveSelectionIndex();
++			CancelScrollAfterLayout();
++			UpdateScrollingToIndex(index);
++		}
++
++		// A scroll evaluated on a laid-out box replaces the one that waits: the latest request wins.
++		private void CancelScrollAfterLayout()
++		{
++			if (_scrollWaitsForLayout)
++			{
++				_scrollWaitsForLayout = false;
++				_pendingScrollingTargetIndex = null;
++				LayoutUpdated -= OnLayoutUpdatedForScroll;
++			}
+ 		}
+ 
+ 		private protected override void OnUnloaded()
+ 		{
++			// A scroll still waiting for its layout waits again once the box is back in the tree.
++			LayoutUpdated -= OnLayoutUpdatedForScroll;
+ 			_placeholderTextChangedSubscription.Disposable = null;
+ 			StopHeightAnimation();
+ 			EndImeSession();
+@@ -454,6 +506,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 
+ 		string ITextBoxViewHost.ProcessTextInput(string newText, int selectionStart, int selectionLength, out bool applied)
+ 		{
++			ClearLandAtOnce();
+ 			applied = TryUpdateTextFromNative(newText, selectionStart, selectionLength);
+ 			return GetPlainTextContent();
+ 		}
+@@ -574,6 +627,18 @@ namespace Microsoft.UI.Xaml.Controls
+ 				return;
+ 			}
+ 
++			if (!displayBlock.IsLaidOutIn(scrollViewer))
++			{
++				// Measured on a layout without the text (collapsed, not arranged yet, before the text set's layout pass, or
++				// before a direction change is arranged), the target would be wrong: scroll after the layout that has it,
++				// landing at once or animating as this request would have.
++				ScrollAfterLayout(index);
++				return;
++			}
++
++			CancelScrollAfterLayout();
++			var landAtOnce = _scrollLandsAtOnce;
++			_scrollLandsAtOnce = false;
+ 			var selectionEnd = _selection.start + _selection.length;
+ 			var otherEnd = index == selectionEnd ? _selection.start : index == _selection.start ? selectionEnd : index;
+ 			var caretRect = displayBlock.ToScrollOffsetSpace(scrollViewer, displayBlock.GetActiveEndRect(index, otherEnd, GetPlainTextLength(), scrollViewer.ViewportWidth));
+@@ -581,7 +646,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 			horizontalOffset = Math.Max(horizontalOffset, Math.Ceiling(caretRect.Right - scrollViewer.ViewportWidth + TextBlock.CaretThickness));
+ 			var verticalOffset = Math.Min(scrollViewer.VerticalOffset, caretRect.Top);
+ 			verticalOffset = Math.Max(verticalOffset, caretRect.Bottom - scrollViewer.ViewportHeight);
+-			scrollViewer.ChangeView(horizontalOffset, verticalOffset, null);
++			scrollViewer.ChangeView(horizontalOffset, verticalOffset, null, landAtOnce);
+ 
+ 			if (FocusState != FocusState.Unfocused && scrollViewer.VerticalScrollMode == ScrollMode.Disabled)
+ 			{
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs b/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
+index 5c9ca24431e17b2bf24fee9bd9b53816b5418004..79fcbd34d8076aa9a92a43b5eb7bbb1889918711 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
+@@ -1789,6 +1789,32 @@ namespace Microsoft.UI.Xaml.Controls
+ 			return rect;
+ 		}
+ 
++		// Whether an editor's ScrollViewer has a viewport laid out with this block's current text, so that a scroll to one
++		// of its rects lands where the rect will be drawn. Not while the box is collapsed, out of the tree or not arranged yet.
++		internal bool IsLaidOutIn(ScrollViewer scrollViewer)
++		{
++			if (!IsActiveInVisualTree
++				|| scrollViewer.ViewportWidth <= 0
++				|| IsMeasureDirty
++				|| IsArrangeDirty
++				|| scrollViewer.IsMeasureDirty
++				|| scrollViewer.IsArrangeDirty)
++			{
++				return false;
++			}
++
++			// A collapsed box keeps its last viewport and isn't laid out again until it shows.
++			for (var element = (DependencyObject)this; element is not null; element = VisualTreeHelper.GetParent(element))
++			{
++				if (element is UIElement { Visibility: not Visibility.Visible })
++				{
++					return false;
++				}
++			}
++
++			return true;
++		}
++
+ 		// The rect to scroll into view for the caret at index, the active end of a selection whose other end is otherEnd: the
+ 		// caret where it is drawn, and also the selected character beside it on the same line, so that the end of the
+ 		// highlight comes into view with the caret. Where the line runs one way that character is already on the side the view
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs
+index 65a518a2dea97aada96e8a6eeb3e78630edfe264..4c0d25dc06421ed589a121877729343d03cefcea 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs
+@@ -463,6 +463,8 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 
+ 	partial void OnUnloadedPartial()
+ 	{
++		// A scroll still waiting for its layout waits again once the box is back in the tree.
++		_host.Owner.LayoutUpdated -= OnLayoutUpdatedForScroll;
+ 		_textBoxNotificationsSingleton?.OnLeaveVisualTree(this);
+ 		EndImeSession();
+ 		DetachImeGeometryTracking();
+@@ -479,8 +481,46 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 		_clipboardChangeSubscription.Disposable = null;
+ 	}
+ 
++	private void ScrollAfterLayout()
++	{
++		if (!_scrollWaitsForLayout)
++		{
++			_scrollWaitsForLayout = true;
++			_host.Owner.LayoutUpdated += OnLayoutUpdatedForScroll;
++		}
++	}
++
++	private void OnLayoutUpdatedForScroll(object sender, object e)
++	{
++		if (_contentElement is ScrollViewer sv && TextBoxView is { } view && !view.DisplayBlock.IsLaidOutIn(sv))
++		{
++			return;
++		}
++
++		CancelScrollAfterLayout();
++		UpdateScrolling();
++	}
++
++	// A scroll evaluated on a laid-out box replaces the one that waits: the latest request wins.
++	private void CancelScrollAfterLayout()
++	{
++		if (_scrollWaitsForLayout)
++		{
++			_scrollWaitsForLayout = false;
++			_host.Owner.LayoutUpdated -= OnLayoutUpdatedForScroll;
++		}
++	}
++
+ 	partial void OnLoadedPartial()
+ 	{
++		_scrollLandsAtOnce = true;
++		if (_scrollWaitsForLayout)
++		{
++			_host.Owner.LayoutUpdated += OnLayoutUpdatedForScroll;
++		}
++
++		// Now rather than dispatched: Loaded follows the layout, and the frame drawn next then already shows the caret.
++		UpdateScrolling();
+ 		_textBoxNotificationsSingleton?.OnEnteredVisualTree(this);
+ 		if (_imeGeometryTrackingRequested)
+ 		{
+@@ -1198,6 +1238,18 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 			}
+ 
+ 			var displayBlock = TextBoxView.DisplayBlock;
++			if (!displayBlock.IsLaidOutIn(sv))
++			{
++				// Measured on a layout without the text (collapsed, not arranged yet, before the text set's layout pass, or
++				// before a direction change is arranged), the target would be wrong: scroll after the layout that has it,
++				// landing at once or animating as this request would have.
++				ScrollAfterLayout();
++				return;
++			}
++
++			CancelScrollAfterLayout();
++			var landAtOnce = _scrollLandsAtOnce;
++			_scrollLandsAtOnce = false;
+ 			var caretRect = displayBlock.ToScrollOffsetSpace(sv, displayBlock.GetActiveEndRect(index, putSelectionEndInVisibleViewport && _caretDragPreviewIndex is null ? selectionStart : index, Text.Length, sv.ViewportWidth));
+ 
+ 			// Because the caret is only a single-pixel wide, and because screens can't draw in fractions of a pixel,
+@@ -1207,7 +1259,7 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 
+ 			var newVerticalOffset = verticalOffset.AtMost(caretRect.Top).AtLeast(caretRect.Bottom - sv.ViewportHeight);
+ 
+-			sv.ChangeView(newHorizontalOffset, newVerticalOffset, null);
++			sv.ChangeView(newHorizontalOffset, newVerticalOffset, null, disableAnimation: landAtOnce);
+ 		}
+ 
+ 		// When the TextBox's internal scrolling is disabled, an outer ScrollViewer
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.cs b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.cs
+index 8055bcd99975d831b7b6bb2c5b1cedd1359b861a..b40812db37b12a036c77ed09c89061814057646a 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.cs
+@@ -180,6 +180,14 @@ internal sealed partial class TextBoxCore
+ 
+ #if __SKIA__
+ 	private bool _pendingUpdateScrolling;
++
++	// A scroll to the caret caused by a load or a text set from code lands at once, as WinUI's view does; every other one
++	// animates. The flag is set by those two and cleared by user input, and the first scroll evaluated with a viewport
++	// laid out with the text consumes it, whether it moves the view or not.
++	private bool _scrollLandsAtOnce;
++
++	// A scroll to the caret waits for the layout that gives the box a viewport with its current text and direction.
++	private bool _scrollWaitsForLayout;
+ #endif
+ 	/// <summary>
+ 	/// This is a workaround for the template pooling issue where we change IsChecked when the template is recycled.
+@@ -305,6 +313,9 @@ internal sealed partial class TextBoxCore
+ 
+ 	internal void OnPointerPressed(PointerRoutedEventArgs args)
+ 	{
++#if __SKIA__
++		_scrollLandsAtOnce = false;
++#endif
+ 		bool isPointerCaptureRequired =
+ 			true;
+ 
+@@ -370,7 +381,13 @@ internal sealed partial class TextBoxCore
+ 
+ 	internal void OnFlowDirectionChanged() => OnFlowDirectionChangedPartial();
+ 
+-	internal void OnKeyDown(KeyRoutedEventArgs args) => OnKeyDownPartial(args);
++	internal void OnKeyDown(KeyRoutedEventArgs args)
++	{
++#if __SKIA__
++		_scrollLandsAtOnce = false;
++#endif
++		OnKeyDownPartial(args);
++	}
+ 
+ 	internal void OnCharacterReceived(CharacterReceivedRoutedEventArgs e) => OnCharacterReceivedPartial(e);
+ 
+@@ -516,6 +533,14 @@ internal sealed partial class TextBoxCore
+ 
+ 		UpdatePlaceholderVisibility();
+ 
++#if __SKIA__
++		// Before OnTextChangedPartial, whose caret move scrolls at once when it can.
++		if (!(_isInputModifyingText || _isInputClearingText || _suppressCurrentlyTyping))
++		{
++			_scrollLandsAtOnce = true;
++		}
++#endif
++
+ 		OnTextChangedPartial();
+ 
+ 		_host.RaiseValueAutomationEvents(oldValue, newValue);
+@@ -989,6 +1014,9 @@ internal sealed partial class TextBoxCore
+ 			_isInputModifyingText = true;
+ 			_wasInputCancelled = false;
+ 			_isCoercingInput = true;
++#if __SKIA__
++			_scrollLandsAtOnce = false;
++#endif
+ 			var oldText = Text;
+ 			Text = newText;
+ 			_isCoercingInput = false;
+@@ -1114,6 +1142,9 @@ internal sealed partial class TextBoxCore
+ 		try
+ 		{
+ 			_isInputClearingText = true;
++#if __SKIA__
++			_scrollLandsAtOnce = false;
++#endif
+ 
+ 			Text = string.Empty;
+ 			OnDeleteButtonClickPartial();

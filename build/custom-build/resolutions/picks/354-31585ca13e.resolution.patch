@@ -1,0 +1,1373 @@
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.Behavior.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.Behavior.cs
+index f212426ca495a2c5f8709600a4c6ac139631fee0..5c3f587b1126ce17df4aadc29ac85916796b630f 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.Behavior.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.Behavior.cs
+@@ -5078,7 +5078,8 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			for (var i = 0; i < count; i++)
+ 			{
+ 				var child = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(root, i);
+-				if (child is TextBlock { Text: "hi" } tb)
++				// The display block, the editor's content element's content: it holds no text of its own.
++				if (child is ScrollViewer { Name: "ContentElement", Content: TextBlock tb })
+ 				{
+ 					return tb;
+ 				}
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.CharacterRendering.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.CharacterRendering.skia.cs
+index df1d1a50127dce385882b3b65e1a97a5eed1116b..7c8a34a1e4a26b0fbc1369ca5bcbae2fbcc98e73 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.CharacterRendering.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.CharacterRendering.skia.cs
+@@ -36,7 +36,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 				await WindowHelper.WaitForIdle();
+ 
+ 				var block = GetDisplayBlock(editor);
+-				var run = block.Inlines.OfType<Run>().Single();
++				var run = editor.GetRenderedRunsForTesting().Single();
+ 				Assert.AreEqual("İMİX", run.Text);
+ 				Assert.AreEqual("tr-TR", run.RichEditLanguageTag);
+ 				Assert.AreEqual(TextScript.Turkish, run.RichEditTextScript);
+@@ -72,7 +72,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 				format.Position = 3;
+ 				await WindowHelper.WaitForIdle();
+ 
+-				var run = GetDisplayBlock(editor).Inlines.OfType<Run>().Single();
++				var run = editor.GetRenderedRunsForTesting().Single();
+ 				Assert.AreEqual("Mixed", run.Text);
+ 				Assert.IsTrue(run.RichEditSmallCaps);
+ 				Assert.IsTrue(run.RichEditOutline);
+@@ -83,7 +83,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 				format.Position = -2;
+ 				await WindowHelper.WaitForIdle();
+ 
+-				run = GetDisplayBlock(editor).Inlines.OfType<Run>().Single();
++				run = editor.GetRenderedRunsForTesting().Single();
+ 				Assert.IsFalse(run.RichEditSmallCaps);
+ 				Assert.IsFalse(run.RichEditOutline);
+ 				Assert.AreEqual(-8f / 3f, run.RichEditBaselineOffset, 0.01f);
+@@ -108,7 +108,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 				editor.Document.GetRange(7, 10).CharacterFormat.Subscript = FormatEffect.On;
+ 				await WindowHelper.WaitForIdle();
+ 
+-				var runs = GetDisplayBlock(editor).Inlines.OfType<Run>().ToArray();
++				var runs = editor.GetRenderedRunsForTesting().ToArray();
+ 				Assert.HasCount(3, runs);
+ 				Assert.AreEqual("base", runs[0].Text);
+ 				Assert.AreEqual("SUP", runs[1].Text);
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.ParagraphRendering.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.ParagraphRendering.skia.cs
+index 38b4531514ebffe1f9578dcb2c1ebfff6f88e0f6..95aa881163981a69d3f5d04d2bf3c62e35e74b1a 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.ParagraphRendering.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.ParagraphRendering.skia.cs
+@@ -138,7 +138,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 				await WindowHelper.WaitForIdle();
+ 
+ 				var block = GetDisplayBlock(editor);
+-				var run = block.Inlines.OfType<Run>().First();
++				var run = editor.GetRenderedRunsForTesting().First();
+ 				Assert.IsNotNull(run.ParagraphLayout);
+ 				Assert.HasCount(1, run.ParagraphLayout.Tabs);
+ 				var tab = run.ParagraphLayout.Tabs[0];
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.PerformanceReview.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.PerformanceReview.skia.cs
+index ac64540cf3076de5156f9e702dd19f82ad70f8ff..ef1f9179b998913ec8e897f518eecb76287d453d 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.PerformanceReview.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.PerformanceReview.skia.cs
+@@ -45,15 +45,13 @@ public partial class Given_RichEditBox
+ 			editor.Document.Selection.SetRange(length / 2, length / 2);
+ 			await WindowHelper.WaitForIdle();
+ 
+-			var block = GetDisplayBlock(editor);
+-			var first = block.Inlines[0];
+-			var last = block.Inlines[^1];
+-			var fragmentCreations = editor.RenderFragmentCreationCount;
+-			var fullDiffs = editor.RenderFullDiffCount;
+ 			editor.Document.ResetTextBufferDiagnosticsForTesting();
+ 
+-			RaiseKey(editor, VirtualKey.None, unicodeKey: 'Z');
+-			await WindowHelper.WaitForIdle();
++			var laidOut = await BlocksLaidOut(async () =>
++			{
++				RaiseKey(editor, VirtualKey.None, unicodeKey: 'Z');
++				await WindowHelper.WaitForIdle();
++			});
+ 
+ 			Assert.AreEqual(length + 1, editor.Document.TextLength);
+ 			Assert.AreEqual("aZa", editor.Document.GetTextInRange(length / 2 - 1, length / 2 + 2));
+@@ -65,11 +63,7 @@ public partial class Given_RichEditBox
+ 			{
+ 				Assert.AreEqual(0, editor.Document.TextBufferFullMaterializationCount);
+ 			}
+-			Assert.AreEqual(fullDiffs, editor.RenderFullDiffCount);
+-			Assert.IsTrue(editor.RenderFragmentCreationCount - fragmentCreations <= 4);
+-			Assert.AreSame(first, block.Inlines[0]);
+-			Assert.AreSame(last, block.Inlines[^1]);
+-			Assert.IsTrue(editor.AreRenderedFragmentsValid());
++			Assert.AreEqual(1, laidOut, "the keystroke's block, once");
+ 		}
+ 		finally
+ 		{
+@@ -154,22 +148,20 @@ public partial class Given_RichEditBox
+ 			await WindowHelper.WaitForLoaded(editor);
+ 			await WindowHelper.WaitForIdle();
+ 
+-			Assert.IsTrue(editor.UsesBoundedRichLayout);
+ 			Assert.AreEqual(paragraphCount, editor.BoundedRichLayoutCachedParagraphCount);
+-			var fullDiffs = editor.RenderFullDiffCount;
+-			var paragraphRebuilds = editor.BoundedRichLayoutParagraphRebuildCount;
+-			var runVisits = editor.BoundedRichLayoutRunVisitCount;
+ 			var editPosition = (runsPerParagraph + 1) * (paragraphCount / 2) + runsPerParagraph / 2;
++			var runVisits = editor.BoundedRichLayoutRunVisitCount;
+ 
+-			editor.Document.GetRange(editPosition, editPosition + 1).Text = "X";
+-			await WindowHelper.WaitForIdle();
++			var laidOut = await BlocksLaidOut(async () =>
++			{
++				editor.Document.GetRange(editPosition, editPosition + 1).Text = "X";
++				await WindowHelper.WaitForIdle();
++			});
+ 
+-			Assert.AreEqual(fullDiffs, editor.RenderFullDiffCount);
+ 			Assert.AreEqual(paragraphCount, editor.BoundedRichLayoutCachedParagraphCount);
+-			Assert.IsLessThanOrEqualTo(
+-				2,
+-				editor.BoundedRichLayoutParagraphRebuildCount - paragraphRebuilds);
+-			Assert.IsLessThanOrEqualTo(20, editor.BoundedRichLayoutRunVisitCount - runVisits);
++			Assert.AreEqual(1, laidOut, $"blocks laid out of {editor.BlockStackForTesting!.Table.Count}");
++			// One block's runs (a block holds about 1,024 characters: some 90 of these paragraphs), not the document's 10,000.
++			Assert.IsLessThanOrEqualTo(2_000, editor.BoundedRichLayoutRunVisitCount - runVisits, "runs visited for the edit");
+ 			Assert.AreEqual(MarkerType.Arabic, editor.Document.GetRange(0, 0).ParagraphFormat.ListType);
+ 			Assert.AreEqual("xXx", editor.Document.GetTextInRange(editPosition - 1, editPosition + 2));
+ 		}
+@@ -181,44 +173,7 @@ public partial class Given_RichEditBox
+ 
+ 	[TestMethod]
+ 	[RunsOnUIThread]
+-	// Crossing the character threshold requires shaping a single 2 MiB paragraph, whose cluster graph
+-	// exceeds the 32-bit browser heap. When_Bounded_Layout_Ends_Fragment_Heavy_Story_Is_Released covers
+-	// the same release contract on WebAssembly through the fragment threshold.
+-	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.SkiaWasm)]
+-	// The 2 MiB line is one glyph run whose vertices exceed WebGPU's 256 MB buffer limit, which aborts the process.
+-	[BackendCondition(ConditionMode.Exclude, RuntimeTestBackends.WebGpu)]
+-	public async Task When_Bounded_Layout_Ends_Large_Story_Is_Released()
+-	{
+-		var editor = new RichEditBox
+-		{
+-			Width = 480,
+-			Height = 120,
+-			TextWrapping = TextWrapping.NoWrap,
+-		};
+-		try
+-		{
+-			editor.Document.SetText(TextSetOptions.None, new string('x', 2 * 1024 * 1024 + 1));
+-			WindowHelper.WindowContent = editor;
+-			await WindowHelper.WaitForLoaded(editor);
+-			await WindowHelper.WaitForIdle();
+-			Assert.IsTrue(editor.UsesBoundedRichLayout);
+-			Assert.AreNotEqual(0, editor.BoundedRichLayoutCachedParagraphCount);
+-
+-			editor.Document.SetText(TextSetOptions.None, "small");
+-			await WindowHelper.WaitForIdle();
+-
+-			Assert.IsFalse(editor.UsesBoundedRichLayout);
+-			Assert.AreEqual(0, editor.BoundedRichLayoutCachedParagraphCount);
+-		}
+-		finally
+-		{
+-			WindowHelper.WindowContent = null;
+-		}
+-	}
+-
+-	[TestMethod]
+-	[RunsOnUIThread]
+-	public async Task When_Bounded_Layout_Ends_Fragment_Heavy_Story_Is_Released()
++	public async Task When_Fragment_Heavy_Story_Is_Replaced_By_A_Short_One_Then_Its_Stack_Is_Released()
+ 	{
+ 		const int paragraphCount = 2_000;
+ 		const int runsPerParagraph = 6;
+@@ -245,15 +200,15 @@ public partial class Given_RichEditBox
+ 			await WindowHelper.WaitForLoaded(editor);
+ 			await WindowHelper.WaitForIdle();
+ 
+-			Assert.IsTrue(editor.UsesBoundedRichLayout);
+ 			Assert.AreEqual(paragraphCount, editor.BoundedRichLayoutCachedParagraphCount);
++			Assert.IsGreaterThan(1, editor.BlockStackForTesting!.Table.Count);
+ 
+ 			editor.Document.SetText(TextSetOptions.None, "small");
+ 			await WindowHelper.WaitForIdle();
+ 
+-			Assert.IsFalse(editor.UsesBoundedRichLayout);
+-			Assert.AreEqual(0, editor.BoundedRichLayoutCachedParagraphCount);
+-			Assert.AreEqual("small", editor.Document.GetTextInRange(0, editor.Document.TextLength));
++			Assert.AreEqual(1, editor.BoundedRichLayoutCachedParagraphCount);
++			Assert.IsNull(editor.BlockStackForTesting, "a document shorter than a block is laid out whole");
++			Assert.AreEqual("small", editor.GetRenderedTextForTesting());
+ 		}
+ 		finally
+ 		{
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.RenderingResiduals.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.RenderingResiduals.skia.cs
+index b863e9320e373d21efff51c400ce05e93f9f01d6..3485eb8a92820b2309b8a0710b27d606f05932cf 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.RenderingResiduals.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.RenderingResiduals.skia.cs
+@@ -75,14 +75,15 @@ public partial class Given_RichEditBox
+ 		}
+ 	}
+ 
++	// A rewrap lays out every block again, and the blocks reuse their shaped runs: the shaping cache is what keeps a resize
++	// of a large document from reshaping it.
+ 	[TestMethod]
+ 	[RunsOnUIThread]
+ 	[PlatformSensitive]
+-	public async Task When_Local_Edit_Rebuilds_Only_Affected_Bounded_Paragraph()
++	public async Task When_Fragment_Heavy_Story_Is_Rewrapped_Then_Every_Block_Reuses_Its_Shaping()
+ 	{
+ 		const int paragraphCount = 200;
+ 		const int runsPerParagraph = 100;
+-		const int runCount = paragraphCount * runsPerParagraph;
+ 		var editor = new RichEditBox
+ 		{
+ 			Width = 360,
+@@ -98,9 +99,53 @@ public partial class Given_RichEditBox
+ 			await WindowHelper.WaitForLoaded(editor);
+ 			await WindowHelper.WaitForIdle();
+ 
++			var blocks = editor.BlockStackForTesting!.Table.Count;
++			Assert.IsGreaterThan(4, blocks);
++			// The load shaped through the cache: a layout that skipped the cache would count none, and the bound below would
++			// pass whatever the rewrap reshaped.
++			Assert.IsGreaterThan(0, editor.BoundedRichLayoutShapingOperationCount, "the blocks shape through the cache");
++			var shapes = editor.BoundedRichLayoutShapingOperationCount;
++			var laidOut = await BlocksLaidOut(async () =>
++			{
++				editor.Width = 280;
++				await WindowHelper.WaitForIdle();
++			});
++
++			Assert.IsGreaterThanOrEqualTo(blocks, laidOut, "a rewrap lays out every block");
++			Assert.IsLessThanOrEqualTo(2 * blocks, laidOut, "at most twice (measure, then arrange) per block");
++			Assert.IsLessThanOrEqualTo(1, editor.BoundedRichLayoutShapingOperationCount - shapes, "the blocks reuse their shaped runs");
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[RunsOnUIThread]
++	public async Task When_Local_Edit_In_Fragment_Heavy_Story_Then_Only_Its_Block_Is_Laid_Out()
++	{
++		const int paragraphCount = 200;
++		const int runsPerParagraph = 100;
++		var editor = new RichEditBox
++		{
++			Width = 360,
++			Height = 120,
++			TextWrapping = TextWrapping.NoWrap,
++		};
++		try
++		{
++			editor.Document.SetText(
++				TextSetOptions.FormatRtf,
++				BuildAlternatingParagraphRunRtf(paragraphCount, runsPerParagraph));
++			WindowHelper.WindowContent = editor;
++			await WindowHelper.WaitForLoaded(editor);
++			await WindowHelper.WaitForIdle();
++
+ 			var block = GetDisplayBlock(editor);
+-			Assert.IsTrue(editor.UsesBoundedRichLayout);
+ 			Assert.AreEqual(paragraphCount, editor.BoundedRichLayoutCachedParagraphCount);
++			var blocks = editor.BlockStackForTesting!.Table.Count;
++			Assert.IsGreaterThan(4, blocks);
+ 			Assert.HasCount(0, block.Inlines);
+ 			Assert.AreEqual(1, editor.BoundedRichLayoutRetainedInlineCount);
+ 			Assert.IsLessThanOrEqualTo(128, editor.BoundedRichLayoutRetainedResourceCount);
+@@ -113,37 +158,27 @@ public partial class Given_RichEditBox
+ 			Assert.IsTrue(leftWord.start < secondParagraphStart);
+ 			Assert.IsTrue(rightWord.start >= secondParagraphStart);
+ 			var editPosition = paragraphs[paragraphCount / 2].Start + runsPerParagraph / 2;
+-			var visits = editor.BoundedRichLayoutRunVisitCount;
+-			var paragraphRebuilds = editor.BoundedRichLayoutParagraphRebuildCount;
+ 			var shapes = editor.BoundedRichLayoutShapingOperationCount;
++			var laidOut = await BlocksLaidOut(async () =>
++			{
++				editor.Document.GetRange(editPosition, editPosition + 1).Text = "Z";
++				await WindowHelper.WaitForIdle();
++			});
+ 
+-			editor.Document.GetRange(editPosition, editPosition + 1).Text = "Z";
+-			await WindowHelper.WaitForIdle();
+-
+-			Assert.IsLessThanOrEqualTo(
+-				runsPerParagraph * 2L + 8,
+-				editor.BoundedRichLayoutRunVisitCount - visits);
+-			Assert.IsTrue(
+-				editor.BoundedRichLayoutParagraphRebuildCount - paragraphRebuilds is >= 1 and <= 2);
++			Assert.AreEqual(1, laidOut, $"blocks laid out of {blocks}");
+ 			Assert.IsLessThanOrEqualTo(1, editor.BoundedRichLayoutShapingOperationCount - shapes);
+ 			Assert.AreEqual("Z", editor.Document.GetTextInRange(editPosition, editPosition + 1));
+ 
+-			visits = editor.BoundedRichLayoutRunVisitCount;
+-			paragraphRebuilds = editor.BoundedRichLayoutParagraphRebuildCount;
++			// Unwrapped left-aligned text doesn't depend on the width: a width change keeps every block's layout.
+ 			shapes = editor.BoundedRichLayoutShapingOperationCount;
+-			editor.Width = 280;
+-			await WindowHelper.WaitForIdle();
++			laidOut = await BlocksLaidOut(async () =>
++			{
++				editor.Width = 280;
++				await WindowHelper.WaitForIdle();
++			});
+ 
+-			Assert.IsGreaterThanOrEqualTo(
+-				paragraphCount,
+-				editor.BoundedRichLayoutParagraphRebuildCount - paragraphRebuilds);
+-			Assert.IsLessThanOrEqualTo(
+-				paragraphCount * 2,
+-				editor.BoundedRichLayoutParagraphRebuildCount - paragraphRebuilds);
++			Assert.AreEqual(0, laidOut);
+ 			Assert.IsLessThanOrEqualTo(1, editor.BoundedRichLayoutShapingOperationCount - shapes);
+-			Assert.IsLessThanOrEqualTo(
+-				runCount * 2L,
+-				editor.BoundedRichLayoutRunVisitCount - visits);
+ 
+ 			var lastIndex = editor.Document.TextLength - 2;
+ 			var rect = block.ParsedText.GetRectForIndex(lastIndex);
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.ScalingLayer.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.ScalingLayer.skia.cs
+index 1c7810ab070b93320fbabab8f3a85cf97a66cd9e..ab7b2bababb6a0592cd6d4c3ea7868170cdc7381 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.ScalingLayer.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.ScalingLayer.skia.cs
+@@ -21,9 +21,23 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls;
+ 
+ public partial class Given_RichEditBox
+ {
++	// The blocks the stack lays the document out in while a change is made and the UI settles.
++	private static async Task<int> BlocksLaidOut(Func<Task> change)
++	{
++		var laidOut = 0;
++		using (BlockStack.ObserveLayoutsForTesting((_, report) => laidOut += report.BlocksLaidOut))
++		{
++			await change();
++		}
++
++		return laidOut;
++	}
++
++	// One paragraph of thousands of runs is one block: edits anywhere in it lay out that block once, together, and keep
++	// the link's formatting.
+ 	[TestMethod]
+ 	[RunsOnUIThread]
+-	public async Task When_Thousands_Of_Runs_Are_Edited_Only_Local_Inlines_Are_Replaced()
++	public async Task When_Thousands_Of_Runs_Are_Edited_Then_Their_Block_Is_Laid_Out_Once()
+ 	{
+ 		const int runCount = 2048;
+ 		const int runLength = 4;
+@@ -40,45 +54,33 @@ public partial class Given_RichEditBox
+ 			await WindowHelper.WaitForLoaded(editor);
+ 			await WindowHelper.WaitForIdle();
+ 
+-			var block = GetDisplayBlock(editor);
+-			Assert.IsGreaterThanOrEqualTo(runCount, block.Inlines.Count);
+-			var first = block.Inlines[0];
+-			var link = block.Inlines.OfType<Hyperlink>().Single();
+-			var last = block.Inlines[^1];
+-			var createdBefore = editor.RenderFragmentCreationCount;
+-			var specifiedBefore = editor.RenderFragmentSpecificationCount;
+-			var splicesBefore = editor.RenderSpliceCount;
+-
+-			for (var i = 0; i < 64; i++)
++			Assert.IsGreaterThanOrEqualTo(runCount, editor.GetRenderedRunsForTesting().Count);
++			Assert.AreEqual(1, editor.BlockStackForTesting!.Table.Count, "one paragraph, one block");
++			var laidOut = await BlocksLaidOut(async () =>
+ 			{
+-				var run = 256 + i * 17;
+-				var position = run * runLength + 1;
+-				editor.Document.GetRange(position, position + 1).Text = ((char)('A' + i % 26)).ToString();
+-			}
+-			await WindowHelper.WaitForIdle();
++				for (var i = 0; i < 64; i++)
++				{
++					var run = 256 + i * 17;
++					var position = run * runLength + 1;
++					editor.Document.GetRange(position, position + 1).Text = ((char)('A' + i % 26)).ToString();
++				}
++				await WindowHelper.WaitForIdle();
++			});
+ 
+-			Assert.AreSame(first, block.Inlines[0]);
+-			Assert.AreSame(last, block.Inlines[^1]);
+-			Assert.AreSame(link, block.Inlines.OfType<Hyperlink>().Single());
+-			Assert.AreEqual(1, block.Inlines.Count(inline => ReferenceEquals(inline, link)));
+-			Assert.IsTrue(
+-				editor.RenderFragmentCreationCount - createdBefore <= 128,
+-				$"Created {editor.RenderFragmentCreationCount - createdBefore} fragments for 64 local edits.");
+-			Assert.IsTrue(
+-				editor.RenderFragmentSpecificationCount - specifiedBefore <= 256,
+-				$"Specified {editor.RenderFragmentSpecificationCount - specifiedBefore} fragments for 64 local edits.");
+-			Assert.AreEqual(64, editor.RenderSpliceCount - splicesBefore);
+-			Assert.IsTrue(editor.AreRenderedFragmentsValid());
++			Assert.AreEqual(64, laidOut, "each edit lays out the paragraph's one block, once");
++			Assert.AreEqual(1, editor.GetRenderedRunsForTesting().Count(run => run.TextDecorations.HasFlag(global::Windows.UI.Text.TextDecorations.Underline)), "the link keeps its underline");
+ 
+ 			var insertionPoint = editor.Document.TextLength / 2;
+-			editor.Document.GetRange(insertionPoint, insertionPoint).Text = "ZZ";
+-			editor.Document.GetRange(insertionPoint + 2, insertionPoint + 6).CharacterFormat.Italic = FormatEffect.On;
+-			await WindowHelper.WaitForIdle();
++			laidOut = await BlocksLaidOut(async () =>
++			{
++				editor.Document.GetRange(insertionPoint, insertionPoint).Text = "ZZ";
++				editor.Document.GetRange(insertionPoint + 2, insertionPoint + 6).CharacterFormat.Italic = FormatEffect.On;
++				await WindowHelper.WaitForIdle();
++			});
+ 
+-			Assert.AreSame(first, block.Inlines[0]);
+-			Assert.AreSame(last, block.Inlines[^1]);
+-			Assert.AreSame(link, block.Inlines.OfType<Hyperlink>().Single());
+-			Assert.IsTrue(editor.AreRenderedFragmentsValid());
++			Assert.IsLessThanOrEqualTo(2, laidOut, "two edits, the one block each");
++			Assert.IsTrue(editor.GetRenderedRunsForTesting().Any(run => run.FontStyle == global::Windows.UI.Text.FontStyle.Italic), "the italic range is drawn italic");
++			Assert.AreEqual(1, editor.GetRenderedRunsForTesting().Count(run => run.TextDecorations.HasFlag(global::Windows.UI.Text.TextDecorations.Underline)));
+ 			Assert.IsTrue(editor.Document.AreRenderProfilesValid());
+ 		}
+ 		finally
+@@ -634,23 +636,20 @@ public partial class Given_RichEditBox
+ 			await WindowHelper.WaitForLoaded(editor);
+ 			await WindowHelper.WaitForIdle();
+ 
+-			var block = GetDisplayBlock(editor);
+-			var first = block.Inlines[0];
+-			var last = block.Inlines[^1];
+-			var createdBefore = editor.RenderFragmentCreationCount;
+-			var specifiedBefore = editor.RenderFragmentSpecificationCount;
++			var blocks = editor.BlockStackForTesting!.Table.Count;
++			Assert.IsGreaterThan(4, blocks, "the document spans several blocks");
+ 			var paragraphStart = paragraphCount / 2 * paragraphLength;
+ 
+-			var format = editor.Document.GetRange(paragraphStart, paragraphStart + 1).ParagraphFormat;
+-			format.Alignment = ParagraphAlignment.Center;
+-			format.SetIndents(0, 24, 0);
+-			await WindowHelper.WaitForIdle();
++			var laidOut = await BlocksLaidOut(async () =>
++			{
++				var format = editor.Document.GetRange(paragraphStart, paragraphStart + 1).ParagraphFormat;
++				format.Alignment = ParagraphAlignment.Center;
++				format.SetIndents(0, 24, 0);
++				await WindowHelper.WaitForIdle();
++			});
+ 
+-			Assert.AreSame(first, block.Inlines[0]);
+-			Assert.AreSame(last, block.Inlines[^1]);
+-			Assert.IsTrue(editor.RenderFragmentCreationCount - createdBefore <= 4);
+-			Assert.IsTrue(editor.RenderFragmentSpecificationCount - specifiedBefore <= 12);
+-			Assert.IsTrue(editor.AreRenderedFragmentsValid());
++			// The changed paragraph's neighbours are rebuilt with it (list and alignment state), and one may be in the next block.
++			Assert.IsLessThanOrEqualTo(2, laidOut, $"blocks laid out of {blocks}");
+ 			Assert.IsTrue(editor.Document.AreRenderProfilesValid());
+ 		}
+ 		finally
+@@ -782,7 +781,7 @@ public partial class Given_RichEditBox
+ 			var paragraphRuns = editor.Document.ParagraphRuns;
+ 			Assert.AreEqual(TabAlignment.Right, paragraphRuns[0].Format.Tabs[0].Alignment);
+ 			Assert.AreEqual(TabAlignment.Decimal, paragraphRuns[^1].Format.Tabs[0].Alignment);
+-			var runs = GetDisplayBlock(editor).Inlines.OfType<Run>().ToArray();
++			var runs = editor.GetRenderedRunsForTesting().ToArray();
+ 			Assert.AreEqual(TabAlignment.Right, runs[0].ParagraphLayout!.Tabs[0].Alignment);
+ 			Assert.AreEqual(TabAlignment.Decimal, runs[^1].ParagraphLayout!.Tabs[0].Alignment);
+ 		}
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.SourceFidelity.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.SourceFidelity.skia.cs
+index e2ec9841f43b78a233863e48eaa4323f1b21ee46..46cba13e0f31e3625a0cf48e8d274aff665bbc61 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.SourceFidelity.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.SourceFidelity.skia.cs
+@@ -179,7 +179,7 @@ public partial class Given_RichEditBox
+ 	[TestMethod]
+ 	[DataRow(false)]
+ 	[DataRow(true)]
+-	public async Task When_ExplicitFontResets_RenderInBothEditorPaths(bool bounded)
++	public async Task When_ExplicitFontResets_Render(bool large)
+ 	{
+ 		var editor = new RichEditBox
+ 		{
+@@ -190,12 +190,13 @@ public partial class Given_RichEditBox
+ 		};
+ 		try
+ 		{
+-			editor.Document.SetText(TextSetOptions.FormatRtf, BuildAlternatingRunRtf(bounded ? 8200 : 2, 1));
++			editor.Document.SetText(TextSetOptions.FormatRtf, BuildAlternatingRunRtf(large ? 8200 : 2, 1));
+ 			WindowHelper.WindowContent = editor;
+ 			await WindowHelper.WaitForLoaded(editor);
+ 			await WindowHelper.WaitForIdle();
+-			Assert.AreEqual(bounded, editor.UsesBoundedRichLayout);
+-			var before = GetProjectedFormattingRun(editor, bounded);
++			// Both layout paths: a short document whole, a long one in blocks.
++			Assert.AreEqual(editor.Document.TextLength > Microsoft.UI.Xaml.Documents.BlockStack.MinBlockLength, editor.BlockStackForTesting is not null, "laid out in blocks once longer than a block");
++			var before = editor.GetRenderedRunsForTesting().First();
+ 			Assert.AreEqual(FontStyle.Italic, before.FontStyle);
+ 			Assert.AreEqual(FontStretch.Expanded, before.FontStretch);
+ 
+@@ -203,10 +204,10 @@ public partial class Given_RichEditBox
+ 			range.CharacterFormat.Italic = FormatEffect.Off;
+ 			range.CharacterFormat.FontStretch = FontStretch.Normal;
+ 			await WindowHelper.WaitForIdle();
+-			var after = GetProjectedFormattingRun(editor, bounded);
++			Assert.AreEqual(editor.Document.TextLength > Microsoft.UI.Xaml.Documents.BlockStack.MinBlockLength, editor.BlockStackForTesting is not null, "laid out in blocks once longer than a block");
++			var after = editor.GetRenderedRunsForTesting().First();
+ 			Assert.AreEqual(FontStyle.Normal, after.FontStyle);
+ 			Assert.AreEqual(FontStretch.Normal, after.FontStretch);
+-			Assert.AreEqual(bounded, editor.UsesBoundedRichLayout);
+ 		}
+ 		finally
+ 		{
+@@ -214,20 +215,6 @@ public partial class Given_RichEditBox
+ 		}
+ 	}
+ 
+-	private static Run GetProjectedFormattingRun(RichEditBox editor, bool bounded)
+-	{
+-		if (!bounded)
+-		{
+-			return GetDisplayBlock(editor).Inlines.OfType<Run>().First();
+-		}
+-
+-		var source = GetDisplayBlock(editor).CustomTextLayout;
+-		Assert.IsNotNull(source);
+-		var run = source.GetType().GetField("_run", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(source) as Run;
+-		Assert.IsNotNull(run);
+-		return run;
+-	}
+-
+ 	[TestMethod]
+ 	public void When_Rtf_ExplicitFontResets_OverrideInheritedFormatting()
+ 	{
+@@ -276,7 +263,7 @@ public partial class Given_RichEditBox
+ 			Assert.AreSame(failure, Assert.ThrowsExactly<InvalidOperationException>(() => host.OnImeCompositionCompleted("final", false)));
+ 			editor.TextChanging -= handler;
+ 			Assert.IsFalse(editor.IsComposing);
+-			Assert.AreEqual("final", GetDisplayBlock(editor).Text);
++			Assert.AreEqual("final", editor.GetRenderedTextForTesting());
+ 			Assert.AreEqual(5, editor.SelectionStartForTesting);
+ 
+ 			editor.Document.Undo();
+@@ -344,7 +331,7 @@ public partial class Given_RichEditBox
+ 				host.OnImeCompositionCompleted("x", false);
+ 			}
+ 			Assert.IsFalse(editor.IsComposing);
+-			Assert.AreEqual("x", GetDisplayBlock(editor).Text);
++			Assert.AreEqual("x", editor.GetRenderedTextForTesting());
+ 			editor.Document.Undo();
+ 			GetTextWithoutFinalEop(editor.Document, out var undone);
+ 			Assert.AreEqual(string.Empty, undone);
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.cs
+index cd3569450d3b3535239f6ace5c838225731d736c..ef7c32f4667716b165e70b5761b27104cb68ddc1 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.cs
+@@ -204,7 +204,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 
+ 			var displayBlock = contentElement.Content as TextBlock;
+ 			Assert.IsNotNull(displayBlock);
+-			Assert.AreEqual("Rendered content", displayBlock.Text);
++			Assert.AreEqual("Rendered content", SUT.GetRenderedTextForTesting());
+ 		}
+ 
+ 		[TestMethod]
+@@ -469,7 +469,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			var contentElement = SUT.FindFirstDescendant<ScrollViewer>(sv => sv.Name == "ContentElement");
+ 			var displayBlock = contentElement?.Content as TextBlock;
+ 			Assert.IsNotNull(displayBlock);
+-			Assert.AreEqual("Howdy World", displayBlock.Text);
++			Assert.AreEqual("Howdy World", SUT.GetRenderedTextForTesting());
+ 		}
+ #endif
+ 
+@@ -1128,7 +1128,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			var contentElement = SUT.FindFirstDescendant<ScrollViewer>(sv => sv.Name == "ContentElement");
+ 			var displayBlock = contentElement?.Content as TextBlock;
+ 			Assert.IsNotNull(displayBlock);
+-			Assert.AreEqual("Hi there", displayBlock.Text);
++			Assert.AreEqual("Hi there", SUT.GetRenderedTextForTesting());
+ 		}
+ #endif
+ 
+@@ -1346,7 +1346,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			var contentElement = SUT.FindFirstDescendant<ScrollViewer>(sv => sv.Name == "ContentElement");
+ 			var displayBlock = contentElement?.Content as TextBlock;
+ 			Assert.IsNotNull(displayBlock);
+-			Assert.AreEqual("Hello", displayBlock.Text);
++			Assert.AreEqual("Hello", SUT.GetRenderedTextForTesting());
+ 		}
+ #endif
+ 
+@@ -1593,12 +1593,13 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			var contentElement = SUT.FindFirstDescendant<ScrollViewer>(sv => sv.Name == "ContentElement");
+ 			var displayBlock = contentElement?.Content as TextBlock;
+ 			Assert.IsNotNull(displayBlock);
+-			Assert.AreEqual("Hello World", displayBlock.Text);
++			Assert.AreEqual("Hello World", SUT.GetRenderedTextForTesting());
+ 
+ 			// The bold prefix and the plain remainder become two distinct inline runs.
+-			Assert.AreEqual(2, displayBlock.Inlines.Count);
+-			var first = displayBlock.Inlines[0] as Run;
+-			var second = displayBlock.Inlines[1] as Run;
++			var runs = SUT.GetRenderedRunsForTesting();
++			Assert.HasCount(2, runs);
++			var first = runs[0];
++			var second = runs[1];
+ 			Assert.IsNotNull(first);
+ 			Assert.IsNotNull(second);
+ 			Assert.AreEqual("Hello", first.Text);
+@@ -1627,10 +1628,10 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			var contentElement = SUT.FindFirstDescendant<ScrollViewer>(sv => sv.Name == "ContentElement");
+ 			var displayBlock = contentElement?.Content as TextBlock;
+ 			Assert.IsNotNull(displayBlock);
+-			Assert.AreEqual("Hello", displayBlock.Text);
++			Assert.AreEqual("Hello", SUT.GetRenderedTextForTesting());
+ 
+ 			// No inline should carry bold once the formatting is removed.
+-			foreach (var inline in displayBlock.Inlines)
++			foreach (var inline in SUT.GetRenderedRunsForTesting())
+ 			{
+ 				if (inline is Run run)
+ 				{
+@@ -1661,7 +1662,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			var displayBlock = contentElement?.Content as TextBlock;
+ 			Assert.IsNotNull(displayBlock);
+ 
+-			var run = displayBlock.Inlines[0] as Run;
++			var run = SUT.GetRenderedRunsForTesting()[0];
+ 			Assert.IsNotNull(run);
+ 			Assert.AreEqual("Hello", run.Text);
+ 			Assert.IsTrue(run.TextDecorations.HasFlag(global::Windows.UI.Text.TextDecorations.Underline));
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.skia.cs
+index a5576bb4647ef62d61b043adb7a3b69d885e444f..5f1d45986f524de1121478e7ea914c0c3e9c358a 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.skia.cs
+@@ -47,7 +47,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 
+ 				var displayBlock = GetDisplayBlock(editor);
+ 				Assert.AreEqual(1, displayBlock.Opacity);
+-				Assert.AreEqual("managed", displayBlock.Text);
++				Assert.AreEqual("managed", editor.GetRenderedTextForTesting());
+ 			}
+ 			finally
+ 			{
+@@ -621,13 +621,13 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 				SUT.TextChanging += (_, _) =>
+ 				{
+ 					textChangingRaised = true;
+-					Assert.AreEqual(string.Empty, displayBlock.Text);
++					Assert.AreEqual(string.Empty, SUT.GetRenderedTextForTesting());
+ 				};
+ 				SUT.TextChanged += (_, _) =>
+ 				{
+ 					textChangedRaised = true;
+ 					Assert.IsTrue(setTextReturned);
+-					Assert.AreEqual("updated", displayBlock.Text);
++					Assert.AreEqual("updated", SUT.GetRenderedTextForTesting());
+ 				};
+ 
+ 				SUT.Document.SetText(TextSetOptions.None, "updated");
+@@ -1553,8 +1553,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 				await WindowHelper.WaitForIdle();
+ 
+ 				var block = GetDisplayBlock(SUT);
+-				var markers = block.Inlines
+-					.OfType<Run>()
++				var markers = SUT.GetRenderedRunsForTesting()
+ 					.Select(run => run.ParagraphLayout?.MarkerText)
+ 					.Where(marker => marker is not null)
+ 					.ToArray();
+@@ -1619,7 +1618,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 				await WindowHelper.WaitForIdle();
+ 
+ 				var block = GetDisplayBlock(SUT);
+-				var rtlRun = block.Inlines.OfType<Run>().First(run => run.Text.Contains("אבג", StringComparison.Ordinal));
++				var rtlRun = SUT.GetRenderedRunsForTesting().First(run => run.Text.Contains("אבג", StringComparison.Ordinal));
+ 				Assert.AreEqual(FlowDirection.RightToLeft, rtlRun.FlowDirection);
+ 				Assert.IsTrue(rtlRun.ParagraphLayout?.RightToLeft);
+ 				Assert.AreEqual("1.", rtlRun.ParagraphLayout?.MarkerText);
+@@ -1688,7 +1687,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 				ConfigureMarker(SUT.Document.GetRange(12, 12).ParagraphFormat, MarkerType.JapanSimplifiedChinese);
+ 				await WindowHelper.WaitForIdle();
+ 
+-				var markers = GetDisplayBlock(SUT).Inlines.OfType<Run>()
++				var markers = SUT.GetRenderedRunsForTesting()
+ 					.Select(run => run.ParagraphLayout?.MarkerText)
+ 					.Where(marker => marker is not null)
+ 					.ToArray();
+@@ -2204,7 +2203,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 				var contentElement = SUT.FindFirstDescendant<ScrollViewer>(viewer => viewer.Name == "ContentElement");
+ 				var block = contentElement?.Content as TextBlock;
+ 				Assert.IsNotNull(block);
+-				var run = block.Inlines.OfType<Run>().Single();
++				var run = SUT.GetRenderedRunsForTesting().Single();
+ 				Assert.AreEqual(global::Windows.UI.Text.FontStretch.Expanded, run.FontStretch);
+ 				Assert.AreEqual(Microsoft.UI.Colors.Gold, run.CharacterBackground);
+ 
+@@ -2246,7 +2245,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			var contentElement = source.FindFirstDescendant<ScrollViewer>(viewer => viewer.Name == "ContentElement");
+ 			var block = contentElement?.Content as TextBlock;
+ 			Assert.IsNotNull(block);
+-			var runs = block.Inlines.OfType<Run>().ToArray();
++			var runs = source.GetRenderedRunsForTesting().ToArray();
+ 			Assert.AreEqual((ushort)350, runs[0].FontWeight.Weight);
+ 			Assert.AreEqual((ushort)900, runs[1].FontWeight.Weight);
+ 
+@@ -2297,7 +2296,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 
+ 				var block = SUT.FindFirstDescendant<ScrollViewer>(viewer => viewer.Name == "ContentElement")?.Content as TextBlock;
+ 				Assert.IsNotNull(block);
+-				Assert.AreEqual((ushort)400, block.Inlines.OfType<Run>().Single().FontWeight.Weight);
++				Assert.AreEqual((ushort)400, SUT.GetRenderedRunsForTesting().Single().FontWeight.Weight);
+ 			}
+ 			finally
+ 			{
+@@ -2600,14 +2599,14 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 				Assert.AreSame(failure, Assert.ThrowsExactly<InvalidOperationException>(() => SUT.Document.SetText(TextSetOptions.None, "abc")));
+ 				GetTextWithoutFinalEop(SUT.Document, out var nested);
+ 				Assert.AreEqual("nested", nested);
+-				Assert.AreEqual("nested", GetDisplayBlock(SUT).Text);
++				Assert.AreEqual("nested", SUT.GetRenderedTextForTesting());
+ 				Assert.AreEqual(1, changingCount);
+ 
+ 				SUT.Document.SetText(TextSetOptions.None, "next");
+ 				await WindowHelper.WaitForIdle();
+ 				GetTextWithoutFinalEop(SUT.Document, out var text);
+ 				Assert.AreEqual("next", text);
+-				Assert.AreEqual("next", GetDisplayBlock(SUT).Text);
++				Assert.AreEqual("next", SUT.GetRenderedTextForTesting());
+ 				Assert.AreEqual(2, changingCount);
+ 			}
+ 			finally
+@@ -2701,7 +2700,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 				var contentElement = SUT.FindFirstDescendant<ScrollViewer>(viewer => viewer.Name == "ContentElement");
+ 				var block = contentElement?.Content as TextBlock;
+ 				Assert.IsNotNull(block);
+-				Assert.IsTrue(block.Inlines.OfType<Run>().Single().CharacterSpacing > 0);
++				Assert.IsTrue(SUT.GetRenderedRunsForTesting().Single().CharacterSpacing > 0);
+ 
+ 				SUT.Document.GetRange(3, 3).GetPoint(HorizontalCharacterAlignment.Left, VerticalCharacterAlignment.Top, PointOptions.ClientCoordinates, out var point);
+ 				var recovered = SUT.Document.GetRangeFromPoint(point, PointOptions.ClientCoordinates);
+@@ -3312,8 +3311,9 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			}
+ 		}
+ 
++		// A link is drawn in the theme's hyperlink colour and underlined, unlike the text after it.
+ 		[TestMethod]
+-		public async Task When_Link_Renders_As_Hyperlink_Inline()
++		public async Task When_Link_Renders_Coloured_And_Underlined()
+ 		{
+ 			var SUT = new RichEditBox();
+ 			WindowHelper.WindowContent = SUT;
+@@ -3326,9 +3326,12 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			var contentElement = SUT.FindFirstDescendant<ScrollViewer>(sv => sv.Name == "ContentElement");
+ 			var displayBlock = contentElement?.Content as TextBlock;
+ 			Assert.IsNotNull(displayBlock);
+-			Assert.IsInstanceOfType<Hyperlink>(displayBlock.Inlines[0]);
+-			var hyperlink = (Hyperlink)displayBlock.Inlines[0];
+-			Assert.AreEqual("link", ((Run)hyperlink.Inlines[0]).Text);
++			var runs = SUT.GetRenderedRunsForTesting();
++			var link = runs.Single(run => run.Text == "link");
++			var plain = runs.Single(run => run.Text.Contains("plain", StringComparison.Ordinal));
++			Assert.IsTrue(link.TextDecorations.HasFlag(global::Windows.UI.Text.TextDecorations.Underline), "the link is underlined");
++			Assert.IsFalse(plain.TextDecorations.HasFlag(global::Windows.UI.Text.TextDecorations.Underline), "the text after it isn't");
++			Assert.AreNotEqual(((Microsoft.UI.Xaml.Media.SolidColorBrush)plain.Foreground).Color, ((Microsoft.UI.Xaml.Media.SolidColorBrush)link.Foreground).Color, "the link has its own colour");
+ 		}
+ 
+ 		[TestMethod]
+@@ -3343,7 +3346,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 				await WindowHelper.WaitForIdle();
+ 
+ 				var block = SUT.FindFirstDescendant<ScrollViewer>(viewer => viewer.Name == "ContentElement")?.Content as TextBlock;
+-				var run = block?.Inlines.OfType<Run>().Single();
++				var run = SUT.GetRenderedRunsForTesting().Single();
+ 				Assert.IsNotNull(run);
+ 				Assert.AreEqual(12f, SUT.Document.GetRange(0, 4).CharacterFormat.Size);
+ 				Assert.AreEqual(16d, run.FontSize, 0.01);
+@@ -3425,7 +3428,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 				var block = contentElement?.Content as TextBlock;
+ 				Assert.IsNotNull(block);
+ 				Assert.AreEqual(RichEditTextDocument.MathRenderingFontFamilyName, block.FontFamily.Source);
+-				Assert.IsTrue(block.Inlines.OfType<Run>().All(run =>
++				Assert.IsTrue(SUT.GetRenderedRunsForTesting().All(run =>
+ 					run.FontFamily.Source == RichEditTextDocument.MathRenderingFontFamilyName));
+ 			}
+ 			finally
+@@ -3598,7 +3601,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 				await WindowHelper.WaitForIdle();
+ 
+ 				Assert.AreEqual(2, SUT.Document.CharacterRunCount);
+-				Assert.AreEqual(2, GetDisplayBlock(SUT).Inlines.Count);
++				Assert.HasCount(2, SUT.GetRenderedRunsForTesting());
+ 				SUT.Document.GetRange(0, 1).GetRect(PointOptions.ClientCoordinates, out var first, out _);
+ 				SUT.Document.GetRange(1, 2).GetRect(PointOptions.ClientCoordinates, out var second, out _);
+ 				Assert.AreEqual(20, first.Width, 1);
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock_ShapingCache.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock_ShapingCache.skia.cs
+index 5487bf02289492cb0eb0231fb685a3d3f647d8a0..f0dd5b8c7b73c97c7500e1e986ba6f2bc7dc0412 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock_ShapingCache.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBlock_ShapingCache.skia.cs
+@@ -310,8 +310,7 @@ public class Given_TextBlock_ShapingCache
+ 	[TestMethod]
+ 	public async Task When_RichEditBox_Format_Changes_Layout_Matches_A_Fresh_Editor()
+ 	{
+-		// A small RichEditBox document is laid out by its display block's own TextBlock path: after a format change, its
+-		// layout must match a fresh editor's.
++		// A RichEditBox document is laid out per block: after a format change, its layout must match a fresh editor's.
+ 		const string text = "Mixed formatting in a paragraph long enough to wrap onto a few lines.";
+ 		var SUT = new RichEditBox { Width = 300 };
+ 		var fresh = new RichEditBox { Width = 300 };
+@@ -330,8 +329,8 @@ public class Given_TextBlock_ShapingCache
+ 			SUT.Document.SetText(Microsoft.UI.Text.TextSetOptions.None, text);
+ 			await WindowHelper.WaitForIdle();
+ 			var displayBlock = GetDisplayBlock(SUT);
+-			Assert.IsNull(displayBlock.CustomTextLayout, "The document should be laid out by the TextBlock itself.");
+-			Assert.IsFalse(Layout(displayBlock).KeepsShaping, "An editor's display block shapes its text for each layout.");
++			Assert.IsNotNull(displayBlock.CustomTextLayout, "The document should be laid out by the editor.");
++			AssertKeepsNoShaping(SUT, displayBlock);
+ 			var rectBefore = displayBlock.ParsedText.GetRectForIndex(text.Length);
+ 
+ 			ApplyFormat(SUT);
+@@ -798,8 +797,8 @@ public class Given_TextBlock_ShapingCache
+ 	[TestMethod]
+ 	public async Task When_RichEditBox_Width_Changes_Layout_Matches_A_Fresh_Editor()
+ 	{
+-		// A small document goes through the display block's own TextBlock path, whose paragraph formats (justification,
+-		// indents, list markers) pin the arrange reuse to each width.
++		// Paragraph formats (justification, indents, list markers) read the width: at each width, the per-block layout must
++		// match a fresh editor's.
+ 		RichEditBox Create(double width) => new() { Width = width };
+ 		void Populate(RichEditBox editor)
+ 		{
+@@ -819,8 +818,8 @@ public class Given_TextBlock_ShapingCache
+ 			Populate(SUT);
+ 			await WindowHelper.WaitForIdle();
+ 			var displayBlock = GetDisplayBlock(SUT);
+-			Assert.IsNull(displayBlock.CustomTextLayout, "The document should be laid out by the TextBlock itself.");
+-			Assert.IsFalse(Layout(displayBlock).KeepsShaping, "An editor's display block shapes its text for each layout.");
++			Assert.IsNotNull(displayBlock.CustomTextLayout, "The document should be laid out by the editor.");
++			AssertKeepsNoShaping(SUT, displayBlock);
+ 
+ 			foreach (var width in new double[] { 280, 360, 300 })
+ 			{
+@@ -1074,6 +1073,23 @@ public class Given_TextBlock_ShapingCache
+ 
+ 	private static UnicodeText Layout(TextBlock textBlock) => (UnicodeText)textBlock.ParsedText;
+ 
++	// An editor's display block shapes its text for each layout: a short document laid out whole, or each block of a
++	// longer one, keeps no shaping for the next layout.
++	private static void AssertKeepsNoShaping(RichEditBox editor, TextBlock displayBlock)
++	{
++		if (editor.BlockStackForTesting is { } stack)
++		{
++			for (var i = 0; i < stack.Table.Count; i++)
++			{
++				Assert.IsFalse(((UnicodeText)stack.Table.Entries[i].Block!.Layout).KeepsShaping, $"Block {i} of an editor shapes its text for each layout.");
++			}
++		}
++		else
++		{
++			Assert.IsFalse(Layout(displayBlock).KeepsShaping, "An editor's display block shapes its text for each layout.");
++		}
++	}
++
+ 	// The block's layout, which must keep its shaping for the next one.
+ 	private static UnicodeText KeptShaping(TextBlock textBlock)
+ 	{
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.RichTextLayout.cs b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.RichTextLayout.cs
+index 25e9e7b24e3b4310a1127e3d04830b3dd52247cb..e66ef3213ff3bba6cc6de742f060a13da5acef5b 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.RichTextLayout.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.RichTextLayout.cs
+@@ -2,6 +2,7 @@
+ 
+ using System;
+ using System.Collections.Generic;
++using System.Globalization;
+ using Microsoft.UI.Text;
+ using Microsoft.UI.Xaml.Documents;
+ using Microsoft.UI.Xaml.Documents.TextFormatting;
+@@ -21,12 +22,12 @@ partial class RichEditBox
+ 		private const int MaxCachedResources = 64;
+ 		private readonly RichEditBox _owner;
+ 		private readonly ReusableRichLayoutRun _run = new();
+-		private readonly Dictionary<global::Windows.UI.Color, SolidColorBrush> _brushes = new();
+-		private readonly Dictionary<string, FontFamily> _fontFamilies = new(StringComparer.Ordinal);
++		// Created when first needed: a short plain document needs none of them, and costs what it did on inlines.
++		private Dictionary<global::Windows.UI.Color, SolidColorBrush>? _brushes;
++		private Dictionary<string, FontFamily>? _fontFamilies;
+ 		private readonly List<RichParagraphLayoutCacheEntry> _paragraphs = new();
+-		private readonly UnicodeText.ShapingCache _shapingCache = new();
++		private UnicodeText.ShapingCache? _shapingCache;
+ 		private readonly RichTextFontCacheListener _fontCacheListener;
+-		private RichTextParsedText? _parsedText;
+ 		private ParagraphListMarkerState _finalListState = new();
+ 		private bool _hadListFormatting;
+ 		private long _textVersion = -1;
+@@ -34,6 +35,17 @@ partial class RichEditBox
+ 		private long _paragraphFormatVersion = -1;
+ 		private int _fragmentCount;
+ 		private int _paragraphLayoutRebuildCount;
++		// The document's layout: blocks of whole paragraphs, laid out from the paragraph cache's fragment specs, of which only
++		// the ones an edit touched are laid out again. Created at the first layout of a non-empty cache.
++		private BlockStack? _stack;
++		private StackKey? _stackKey;
++		private (double FontScale, bool IgnoreTextScaleFactor)? _runTextScale;
++		// The key as the stack takes it (an object), boxed once per change rather than once per layout.
++		private object? _boxedStackKey;
++		// The inputs of the layout running now, which the feed's block layouts read.
++		private TextBlock? _layoutBlock;
++		private FontDetails? _layoutFontDetails;
++		private Brush? _layoutForeground;
+ 
+ 		internal RichTextLayoutSource(RichEditBox owner)
+ 		{
+@@ -43,7 +55,7 @@ partial class RichEditBox
+ 
+ 		internal int RetainedInlineCount => 1;
+ 
+-		internal int RetainedResourceCount => _brushes.Count + _fontFamilies.Count;
++		internal int RetainedResourceCount => (_brushes?.Count ?? 0) + (_fontFamilies?.Count ?? 0);
+ 
+ 		internal int CachedParagraphCount => _paragraphs.Count;
+ 
+@@ -51,7 +63,14 @@ partial class RichEditBox
+ 
+ 		internal int ParagraphLayoutRebuildCount => _paragraphLayoutRebuildCount;
+ 
+-		internal long ShapingOperationCount => _shapingCache.ShapeOperationCount;
++		internal BlockStack? Stack => _stack;
++
++		internal long ShapingOperationCount => _shapingCache?.ShapeOperationCount ?? 0;
++
++		// Shaped runs kept for laying a block out again (a key change lays out every block): only for a document longer than
++		// one block. A shorter one is a single block, which an edit lays out whole anyway.
++		private UnicodeText.ShapingCache? BlockShapingCache
++			=> _paragraphs.Count > 0 && _paragraphs[^1].End > BlockStack.MinBlockLength ? _shapingCache ??= new() : null;
+ 
+ 		internal ParagraphListMarkerState GetFinalListState() => _finalListState.Clone();
+ 
+@@ -117,6 +136,15 @@ partial class RichEditBox
+ 			_owner._boundedRichLayoutCreateCount++;
+ 			_fontCacheListener.Inner = fontListener;
+ 			_run.FontListener = _fontCacheListener;
++
++			// The reusable run sits in no TextBlock.Inlines, so a system text-scale change, which resets the font of every
++			// inline in the tree, never reaches it: it resets here, for every path, whole or in blocks.
++			var textScale = (CoreServices.Instance.FontScale, Uno.UI.FeatureConfiguration.Font.IgnoreTextScaleFactor);
++			if (_runTextScale != textScale)
++			{
++				_run.InvalidateTextScaleFontInfo();
++				_runTextScale = textScale;
++			}
+ 			if (_paragraphs.Count == 0)
+ 			{
+ 				return new UnicodeText(
+@@ -141,10 +169,9 @@ partial class RichEditBox
+ 					block.AlignmentIncludesTrailingWhitespace,
+ 					block.IgnoreTrailingCharacterSpacing,
+ 					out size,
+-					_shapingCache);
++					shapingCache: _shapingCache ??= new());
+ 			}
+ 
+-			var paragraphAvailableSize = new Size(availableSize.Width, double.PositiveInfinity);
+ 			var layoutKey = new RichParagraphLayoutKey(
+ 				availableSize.Width,
+ 				block.FontFamily.Source,
+@@ -170,52 +197,153 @@ partial class RichEditBox
+ 				defaultForeground,
+ 				block.AlignmentIncludesTrailingWhitespace,
+ 				block.IgnoreTrailingCharacterSpacing);
+-			var layoutChanged = false;
+-			for (var paragraphIndex = 0; paragraphIndex < _paragraphs.Count; paragraphIndex++)
++			if (_paragraphs[^1].End <= BlockStack.MinBlockLength)
++			{
++				// A document no longer than one block is laid out whole, without a stack, as a TextBox's one line is: the
++				// common short document costs what it did. The stack takes over once the document outgrows a block.
++				(_stack, _stackKey, _boxedStackKey) = (null, null, null);
++				return new UnicodeText(
++					availableSize,
++					EnumerateBlockRuns(block, 0, _paragraphs[^1].End, defaultForeground),
++					defaultFontDetails,
++					block.MaxLines,
++					(float)block.LineHeight,
++					block.LineStackingStrategy,
++					block.TextLineBounds,
++					block.FlowDirection,
++					textAlignment,
++					block.TextWrapping,
++					block.TextTrimming,
++					block.IsSpellCheckEnabled,
++					fontListener,
++					includeTrailingWhitespaceInMeasurement: true,
++					block.DefaultTabStop,
++					block.EndingParagraphLayout,
++					block.EndingParagraphAlignment,
++					defaultForeground,
++					block.AlignmentIncludesTrailingWhitespace,
++					block.IgnoreTrailingCharacterSpacing,
++					out size);
++			}
++
++			if (_stack is null)
++			{
++				_stack = new BlockStack(new RichEditBlockFeed(this));
++				_stack.Reset(_paragraphs[^1].End);
++			}
++
++			var key = new StackKey(
++				layoutKey,
++				_stack.FontGeneration,
++				UnicodeText.CurrentSpellCheckingService,
++				CoreServices.Instance.FontScale,
++				Uno.UI.FeatureConfiguration.Font.IgnoreTextScaleFactor,
++				CultureInfo.CurrentUICulture.Name);
++			if (_stackKey != key)
++			{
++				_stackKey = key;
++				_boxedStackKey = key;
++			}
++
++			(_layoutBlock, _layoutFontDetails, _layoutForeground) = (block, defaultFontDetails, defaultForeground);
++			try
++			{
++				return _stack.Layout(availableSize.Width, _boxedStackKey!, textAlignment, fontListener, out size);
++			}
++			finally
+ 			{
+-				var paragraph = _paragraphs[paragraphIndex];
+-				if (paragraph.TrySelectLayout(layoutKey, out var selectionChanged))
++				(_layoutBlock, _layoutFontDetails, _layoutForeground) = (null, null, null);
++			}
++		}
++
++		// Every input of a block's layout: the display block's (as before), the font generation (a fallback font that loaded),
++		// and the ambient inputs a Run and UnicodeText read from statics: the spell-checking service, the system text scale, its
++		// opt-out, and the UI language (the ICU line-break locale).
++		private readonly record struct StackKey(
++			RichParagraphLayoutKey Layout,
++			int FontGeneration,
++			object? SpellCheckingService,
++			double TextScale,
++			bool IgnoreTextScaleFactor,
++			string UICulture);
++
++		/// <summary>
++		/// The paragraph cache as the stack's feed: a block's text is the fragment specs of its paragraphs, projected through
++		/// <see cref="ConfigureRun"/>.
++		/// </summary>
++		/// <remarks>
++		/// The feed contract (<see cref="IBlockFeed"/>) holds because the cache reports a change to the stack only after it has
++		/// shifted (<see cref="RebuildAffectedParagraphs"/>), and the stack reads the feed only from its layout.
++		/// </remarks>
++		private sealed class RichEditBlockFeed : IBlockFeed
++		{
++			private readonly RichTextLayoutSource _source;
++
++			internal RichEditBlockFeed(RichTextLayoutSource source) => _source = source;
++
++			public int NextParagraphEnd(int index)
++			{
++				var paragraphs = _source._paragraphs;
++				var end = paragraphs[^1].End;
++				if (index >= end)
+ 				{
+-					layoutChanged |= selectionChanged;
+-					continue;
++					return end;
+ 				}
+ 
+-				var suppressEndingNewLineLine = paragraphIndex < _paragraphs.Count - 1;
+-				var parsedText = new UnicodeText(
+-					paragraphAvailableSize,
+-					EnumerateRuns(block, paragraph.Specs, defaultForeground),
+-					defaultFontDetails,
++				var i = _source.FindParagraphIndex(Math.Max(0, index));
++				while (i < paragraphs.Count && paragraphs[i].End <= index)
++				{
++					i++;
++				}
++
++				return i < paragraphs.Count ? paragraphs[i].End : end;
++			}
++
++			public IParsedText LayOutBlock(int start, int length, in BlockLayoutRequest request, out Size size)
++			{
++				var source = _source;
++				var block = source._layoutBlock!;
++				source._paragraphLayoutRebuildCount++;
++				return new UnicodeText(
++					new Size(request.Width, double.PositiveInfinity),
++					source.EnumerateBlockRuns(block, start, start + length, source._layoutForeground),
++					source._layoutFontDetails!,
+ 					maxLines: 0,
+ 					(float)block.LineHeight,
+ 					block.LineStackingStrategy,
+ 					block.TextLineBounds,
+ 					block.FlowDirection,
+-					textAlignment,
++					request.Alignment,
+ 					block.TextWrapping,
+ 					block.TextTrimming,
+ 					block.IsSpellCheckEnabled,
+-					_fontCacheListener,
++					request.FontListener,
+ 					includeTrailingWhitespaceInMeasurement: true,
+ 					block.DefaultTabStop,
+ 					block.EndingParagraphLayout,
+ 					block.EndingParagraphAlignment,
+-					defaultForeground,
++					source._layoutForeground,
+ 					block.AlignmentIncludesTrailingWhitespace,
+ 					block.IgnoreTrailingCharacterSpacing,
+-					out var paragraphSize,
+-					_shapingCache,
+-					suppressEndingNewLineLine);
+-				paragraph.StoreLayout(layoutKey, parsedText, paragraphSize);
+-				_paragraphLayoutRebuildCount++;
+-				layoutChanged = true;
++					out size,
++					shapingCache: source.BlockShapingCache,
++					suppressEndingNewLineLine: !request.IsLast,
++					options: new UnicodeTextOptions { BaseRightToLeft = request.BaseRightToLeft });
+ 			}
++		}
+ 
+-			if (layoutChanged || _parsedText is null)
++		// The runs of the paragraphs in [start, end), which a block holds whole.
++		private IEnumerable<Inline> EnumerateBlockRuns(TextBlock block, int start, int end, Brush? defaultForeground)
++		{
++			for (var i = FindParagraphIndex(start); i < _paragraphs.Count && _paragraphs[i].Start < end; i++)
+ 			{
+-				_parsedText = new RichTextParsedText(_paragraphs);
++				foreach (var spec in _paragraphs[i].Specs)
++				{
++					ConfigureRun(block, spec, defaultForeground);
++					_owner._boundedRichLayoutRunVisitCount++;
++					yield return _run;
++				}
+ 			}
+-			size = _parsedText.Size;
+-			return _parsedText;
+ 		}
+ 
+ 		private IEnumerable<Inline> EnumerateRuns(TextBlock block, Brush? defaultForeground)
+@@ -272,7 +400,7 @@ partial class RichEditBox
+ 			{
+ 				_fragmentCount += paragraph.Specs.Count;
+ 			}
+-			_parsedText = null;
++			_stack?.Reset(_paragraphs[^1].End);
+ 		}
+ 
+ 		private void RebuildAffectedParagraphs(
+@@ -335,13 +463,16 @@ partial class RichEditBox
+ 				_paragraphs[i].Start += textLengthDelta;
+ 			}
+ 
++			// The cache now holds the new text: the paragraphs from the first rebuilt one to the last are the edit's range,
++			// which the stack applies at its next layout (an edit queued before the shift would read stale paragraphs).
++			_stack?.Replace(Math.Min(oldReplaceStart, newReplaceStart), oldReplaceEnd, oldReplaceEnd + textLengthDelta);
++
+ 			var addedFragmentCount = 0;
+ 			foreach (var paragraph in replacement)
+ 			{
+ 				addedFragmentCount += paragraph.Specs.Count;
+ 			}
+ 			_fragmentCount += addedFragmentCount - removedFragmentCount;
+-			_parsedText = null;
+ 
+ 			if (!AreParagraphsContiguous(document.TextLength))
+ 			{
+@@ -462,7 +593,48 @@ partial class RichEditBox
+ 			{
+ 				paragraph.InvalidateLayouts();
+ 			}
+-			_parsedText = null;
++		}
++
++		// Test hook: the runs the stack lays the document out with, one per fragment in text order, each a copy of what
++		// ConfigureRun projects (the reusable run itself changes with every fragment).
++		internal List<Run> GetRenderedRunsForTesting(TextBlock block)
++		{
++			var runs = new List<Run>();
++			foreach (var paragraph in _paragraphs)
++			{
++				foreach (var spec in paragraph.Specs)
++				{
++					ConfigureRun(block, spec, block.Foreground);
++					runs.Add(new Run
++					{
++						Text = _run.Text,
++						IsTextScaleFactorEnabled = _run.IsTextScaleFactorEnabled,
++						CharacterBackground = _run.CharacterBackground,
++						IsHidden = _run.IsHidden,
++						RichEditKerningThreshold = _run.RichEditKerningThreshold,
++						RichEditLanguageTag = _run.RichEditLanguageTag,
++						RichEditTextScript = _run.RichEditTextScript,
++						RichEditSmallCaps = _run.RichEditSmallCaps,
++						RichEditOutline = _run.RichEditOutline,
++						InlineObject = _run.InlineObject,
++						FontWeight = _run.FontWeight,
++						FontStyle = _run.FontStyle,
++						FontStretch = _run.FontStretch,
++						RichEditUnderlineType = _run.RichEditUnderlineType,
++						TextDecorations = _run.TextDecorations,
++						Foreground = _run.Foreground,
++						FontSize = _run.FontSize,
++						RichEditBaselineOffset = _run.RichEditBaselineOffset,
++						CharacterSpacing = _run.CharacterSpacing,
++						FontFamily = _run.FontFamily,
++						ParagraphAlignment = _run.ParagraphAlignment,
++						ParagraphLayout = _run.ParagraphLayout,
++						FlowDirection = _run.FlowDirection,
++					});
++				}
++			}
++
++			return runs;
+ 		}
+ 
+ 		private void ConfigureRun(TextBlock block, RenderFragmentSpec spec, Brush? defaultForeground)
+@@ -559,6 +731,7 @@ partial class RichEditBox
+ 
+ 		private SolidColorBrush GetBrush(global::Windows.UI.Color color)
+ 		{
++			_brushes ??= new();
+ 			if (!_brushes.TryGetValue(color, out var brush))
+ 			{
+ 				brush = new SolidColorBrush(color);
+@@ -572,6 +745,7 @@ partial class RichEditBox
+ 
+ 		private FontFamily GetFontFamily(string name)
+ 		{
++			_fontFamilies ??= new(StringComparer.Ordinal);
+ 			if (!_fontFamilies.TryGetValue(name, out var family))
+ 			{
+ 				family = new FontFamily(name);
+@@ -604,6 +778,14 @@ partial class RichEditBox
+ 
+ 			public void Invalidate()
+ 			{
++				if (_owner._stack is { } stack)
++				{
++					// The next layout lays every block out again (the font generation is in the key); the stack tells the
++					// display block.
++					stack.Invalidate();
++					return;
++				}
++
+ 				_owner.InvalidateFontLayouts();
+ 				Inner?.Invalidate();
+ 			}
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.editing.cs b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.editing.cs
+index 66ad33436b37a829bb411138ba7ed99d6dd5ee8e..485fe05854dd817ebfd4e42b6b30d420c114d8db 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.editing.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.editing.cs
+@@ -1348,9 +1348,10 @@ namespace Microsoft.UI.Xaml.Controls
+ 			}
+ 
+ 			// During BatchDisplayUpdates the logical document/selection may advance while the DisplayBlock
+-			// intentionally still contains the previous text. Clamp only the rendered range until the batch
+-			// is applied; the TOM selection remains unchanged.
+-			var displayedLength = displayBlock.Text?.Length ?? 0;
++			// intentionally still shows the previous text. Clamp only the rendered range until the batch
++			// is applied; the TOM selection remains unchanged. The display block holds no text of its own
++			// (its layout reads the document), so the clamp is the length last rendered.
++			var displayedLength = _renderedTextLength;
+ 			var renderedStart = Math.Clamp(_selection.start, 0, displayedLength);
+ 			var renderedEnd = Math.Clamp(_selection.start + _selection.length, renderedStart, displayedLength);
+ 			displayBlock.Selection = new TextBlock.Range(renderedStart, renderedEnd);
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.rendering.cs b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.rendering.cs
+index a1f20e813da042b06f8d30c2951569c9cc267229..c14b468c9965ffce86c85c6e827542f7597efc43 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.rendering.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.rendering.cs
+@@ -86,6 +86,27 @@ namespace Microsoft.UI.Xaml.Controls
+ 
+ 		internal bool UsesBoundedRichLayout => _usesBoundedRichLayout;
+ 
++		// Test hooks: what the display block shows, as runs (copies of the projection, with every property it sets) and as
++		// text. The display block holds no inlines and no text of its own: its layout reads the document.
++		internal IReadOnlyList<Run> GetRenderedRunsForTesting()
++			=> _textBoxView?.DisplayBlock is { CustomTextLayout: RichTextLayoutSource source } block
++				? source.GetRenderedRunsForTesting(block)
++				: Array.Empty<Run>();
++
++		internal string GetRenderedTextForTesting()
++		{
++			var text = new StringBuilder();
++			foreach (var run in GetRenderedRunsForTesting())
++			{
++				text.Append(run.Text);
++			}
++
++			return text.ToString();
++		}
++
++		// Test hook: the block stack that lays the document out (null for math, or before the first layout).
++		internal Documents.BlockStack? BlockStackForTesting => _richTextLayoutSource?.Stack;
++
+ 		internal int BoundedRichLayoutCreateCount => _boundedRichLayoutCreateCount;
+ 
+ 		internal long BoundedRichLayoutRunVisitCount => _boundedRichLayoutRunVisitCount;
+@@ -136,17 +157,9 @@ namespace Microsoft.UI.Xaml.Controls
+ 				_usesBoundedRichLayout = false;
+ 			}
+ 			var mathLayout = GetMathLayout(document.StructuredMath);
+-			var useBoundedRichLayout = mathLayout is null
+-				&& (_usesBoundedRichLayout && renderInvalidation is not { Full: true }
+-					|| textLength > MaxRetainedInlineTextLength
+-					|| CountRenderFragments(
+-						document,
+-						runs,
+-						paragraphRuns,
+-						0,
+-						textLength,
+-						renderParagraphLayouts,
+-						MaxRetainedInlineFragments) > MaxRetainedInlineFragments);
++			// Every document but math is laid out per block, whatever its size: the stack lays out only the blocks an edit
++			// touched, so a small document costs what a large one's edit does.
++			var useBoundedRichLayout = mathLayout is null;
+ 			RichTextLayoutSource? richTextLayoutSource = null;
+ 			if (useBoundedRichLayout)
+ 			{
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.uno.cs b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.uno.cs
+index 1d3f153c9b2571dbb75cfbf95dfa4503a87fdbd3..69b71cf867c04c73456bf635c8f13c37b9b180bd 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.uno.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.uno.cs
+@@ -394,6 +394,9 @@ namespace Microsoft.UI.Xaml.Controls
+ 
+ 		ContentControl? ITextBoxViewHost.ContentElement => _contentElement;
+ 
++		// The display block's layout reads the document, and the editor's selection is the document's.
++		bool ITextBoxViewHost.DisplayBlockHoldsNoText => true;
++
+ 		void ITextBoxViewHost.OnDisplayBlockParsedTextChanged() => _textBoxView?.OnDisplayBlockParsedTextChanged();
+ 
+ 		void ITextBoxViewHost.OnDisplayBlockScrolled() => _textBoxView?.OnDisplayBlockScrolled();
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs b/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
+index 6e7cdfe8d61f527bb46ec38789465a7de12a7f7e..20f7489efbc86a7bb214f117cde9a25470c5b6d0 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
+@@ -2329,6 +2329,11 @@ namespace Microsoft.UI.Xaml.Controls
+ 
+ 		string ISelectedTextSource.BuildSelectedText()
+ 		{
++			if (OwningTextBox is { DisplayBlockHoldsNoText: true })
++			{
++				return string.Empty;
++			}
++
+ 			var text = Text ?? string.Empty;
+ 			var start = Math.Min(Math.Min(Selection.start, Selection.end), text.Length);
+ 			var end = Math.Min(Math.Max(Selection.start, Selection.end), text.Length);
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBox/ITextBoxViewHost.cs b/src/Uno.UI/UI/Xaml/Controls/TextBox/ITextBoxViewHost.cs
+index 842c6b14ea0d0c713262db8d5031a951135a2221..73c250650b2b9df71dd4ca3932de554ed65e6dba 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBox/ITextBoxViewHost.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBox/ITextBoxViewHost.cs
+@@ -61,6 +61,12 @@ namespace Microsoft.UI.Xaml.Controls
+ 		/// </summary>
+ 		bool IsTextAlignmentSetToDefault { get; }
+ 
++		/// <summary>
++		/// Whether the <see cref="TextBoxView.DisplayBlock"/>'s text is left empty because its layout reads the host's
++		/// content directly, so the block's own selected text has nothing to read.
++		/// </summary>
++		bool DisplayBlockHoldsNoText => false;
++
+ 		/// <summary>
+ 		/// Runs the host's text-input pipeline (BeforeTextChanging, TextChanging, DP coercion, etc.)
+ 		/// on <paramref name="newText"/> and returns the resulting (possibly modified) text.

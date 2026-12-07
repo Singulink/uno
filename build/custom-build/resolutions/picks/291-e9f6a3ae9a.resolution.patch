@@ -1,0 +1,218 @@
+diff --git a/src/Uno.UI.RuntimeTests/Assets/Fonts/colr-mixed-glyphs.ttf b/src/Uno.UI.RuntimeTests/Assets/Fonts/colr-mixed-glyphs.ttf
+new file mode 100644
+index 0000000000000000000000000000000000000000..4c21e966b05d04da5137071155cedd3976300fbd
+GIT binary patch
+literal 1224
+zcma)5&rcIU6#iy+yQKt>Ur{`{5Ta;65r|4+6u|(85=co1Cvat#w$PTkZIhCC@Mz+N
+zc;F8(YK$k39vV$N7!Dk{cx!@*9z5!W2<tbq3p5fE-tNr4?|VPy&CFW}01bEs9V27Y
+z@kDH{^%7vrkX;;`c@T&1w-SFKK0iHsW1zb_^cfJ7#E+J;b{-AYIpUARL&?ng^7GPH
+zm-sL7+mvfN{VzH^>f0Q*QY6e#?Gx<=ad#?PEE{q0h4>wDb7pPH##6i@{v~nNF6R-0
+zN!&wh<?O7R7=GCeXs^lL%dZuRyWe)N0Qz^@(~x`N*zOV&i|6kCfv*1~gCEycR*$|8
+zqbpj4ScfKA3S)H3zawWjaA=j8YDFj}3L~@}Mjrd<x+OLcp~o4dxyI){1*oFR3}Fph
+zHD;+=sxrvh!e@`HtU>2!=Pc`O=h_y(Mo?u{_kEey_pP9MnkbF9h^rXJIA$3YoW{J&
+zGuYDE;%M{Q{5~&3S;TMdh^q{?wK-c`V&fox6j6~8oiUB%j_BpHAQlc@g>mY9&tN}X
+zv9kYAM($x#yUcE2<ZafnCwezU@4=3$x(>_qkRs5cW~pn45(T`$eRYJoi3_+XPsNCl
+z>B3~FYiPnss2dnSIn+&D$9viR)>OLeI@UyHJ)bHh++-<Zdnb6S#-RKI_r8$E7^V?N
+zf_E{+o-D)VDO;F82J6Tpg#v9Zk|>d};hn+XIwj&be{J@@|Ga}vk>_=qM0u>5(1jr)
+z!W2=n@T6pWZe7t!+qq=MjXbuUq}!PEY$xsJilY+66gO%wt=21T+*`{PW&WVox~TQ2
+z4(&g&DDRh+2xn8>mr(yqeZ9mH{yxoNS60-YsFGlW4+IBAW0b~klLWqOa=!lnG_}Pl
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/Uno.UI.RuntimeTests/Helpers/AppPackageAssetHelper.cs b/src/Uno.UI.RuntimeTests/Helpers/AppPackageAssetHelper.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..a9d25de65717a6a20ddfb4c2e785ed0dd3d736b2
+--- /dev/null
++++ b/src/Uno.UI.RuntimeTests/Helpers/AppPackageAssetHelper.cs
+@@ -0,0 +1,19 @@
++﻿using System;
++using System.IO;
++using System.Threading.Tasks;
++using Windows.Storage;
++
++namespace Uno.UI.RuntimeTests.Helpers;
++
++internal static class AppPackageAssetHelper
++{
++	/// <summary>Reads a file of the app package, such as a test font, by its <c>ms-appx:///</c> URI.</summary>
++	public static async Task<byte[]> ReadAllBytesAsync(string uri)
++	{
++		var file = await StorageFile.GetFileFromApplicationUriAsync(new Uri(uri));
++		using var stream = await file.OpenStreamForReadAsync();
++		using MemoryStream buffer = new();
++		await stream.CopyToAsync(buffer);
++		return buffer.ToArray();
++	}
++}
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Documents/Given_GlyphRunRenderer.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Documents/Given_GlyphRunRenderer.cs
+index af92490d385669c0501a6306a8324a2bb07f8821..2d1392761664e3c11f22c2080db54c3984cb26ce 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Documents/Given_GlyphRunRenderer.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Documents/Given_GlyphRunRenderer.cs
+@@ -2,7 +2,6 @@
+ 
+ using System;
+ using System.Collections.Generic;
+-using System.IO;
+ using System.Numerics;
+ using System.Threading.Tasks;
+ using Microsoft.VisualStudio.TestTools.UnitTesting;
+@@ -10,6 +9,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
+ #if __SKIA__
+ using SkiaSharp;
+ using Uno.UI.Composition.Drawing;
++using Uno.UI.RuntimeTests.Helpers;
+ using Windows.UI.Text;
+ #endif
+ 
+@@ -235,14 +235,8 @@ public class Given_GlyphRunRenderer
+ 		Assert.AreEqual(SKColors.Red, pixmap.GetPixelColor(2, 2));
+ 	}
+ 
+-	private static async Task<byte[]> LoadFontData()
+-	{
+-		var file = await Windows.Storage.StorageFile.GetFileFromApplicationUriAsync(new Uri("ms-appx:///Uno.UI.RuntimeTests/Assets/Fonts/Roboto-Regular.ttf"));
+-		using var stream = await file.OpenStreamForReadAsync();
+-		using MemoryStream buffer = new();
+-		await stream.CopyToAsync(buffer);
+-		return buffer.ToArray();
+-	}
++	private static Task<byte[]> LoadFontData()
++		=> AppPackageAssetHelper.ReadAllBytesAsync("ms-appx:///Uno.UI.RuntimeTests/Assets/Fonts/Roboto-Regular.ttf");
+ 
+ 	// Built with the Skia provider directly: the registered one is not Skia's when the app runs another drawing backend.
+ 	private static IFont CreateSkiaFont(byte[] data, float fontSize)
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Media/Given_Geometry.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Media/Given_Geometry.cs
+index c213e8f55d11df2b42cd7d92e0c440b4dcf8bc3b..33fbf50a7267b85fc3027220cfec1622942bac28 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Media/Given_Geometry.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Media/Given_Geometry.cs
+@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Media;
+ #if __SKIA__
+ using SkiaSharp;
+ using Uno.Media;
++using Uno.UI.RuntimeTests.Helpers;
+ #endif
+ 
+ using static Private.Infrastructure.TestServices;
+@@ -322,6 +323,28 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Media
+ 
+ 			Assert.IsTrue(imageCount > 0, "expected the color emoji glyph to rasterize to at least one image");
+ 		}
++
++		[TestMethod]
++		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/26670")]
++		public async System.Threading.Tasks.Task ColrFont_PlainGlyph_Outlines_And_ColorGlyph_Rasterizes_To_Image()
++		{
++			// Skia's CoreText scaler gives no outline for any glyph of a font with COLR, plain ones included; those must still
++			// come out as outlines (filled with the text's brush), not as colour-glyph images.
++			using var data = SKData.CreateCopy(await AppPackageAssetHelper.ReadAllBytesAsync(Given_SkiaColrOutlineSource.ColrFontUri));
++			using var typeface = SKTypeface.FromData(data, 0);
++			using var skFont = new SKFont(typeface, 32);
++			var font = new Uno.UI.Composition.Drawing.SkiaFont(skFont, new Uno.UI.Composition.Drawing.SkiaFontFace(typeface));
++
++			// Glyph 1 is a plain square, glyph 3 a COLR colour glyph (see Given_SkiaColrOutlineSource).
++			ushort[] glyphs = [1, 3];
++			System.Numerics.Vector2[] positions = [new(0, 0), new(32, 0)];
++			var elements = new System.Collections.Generic.List<Uno.UI.Composition.Drawing.GlyphRunElement>();
++			font.BuildGlyphRun(new global::Uno.UI.Composition.Drawing.ManagedGeometryFactory(), glyphs, positions, 0f, elements);
++
++			Assert.HasCount(2, elements);
++			Assert.IsInstanceOfType<Uno.UI.Composition.Drawing.GlyphOutlineRef>(elements[0], "expected the plain glyph to give an outline");
++			Assert.IsInstanceOfType<Uno.UI.Composition.Drawing.GlyphImage>(elements[1], "expected the colour glyph to rasterize to an image");
++		}
+ #endif
+ 	}
+ }
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Media/Given_SkiaColrOutlineSource.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Media/Given_SkiaColrOutlineSource.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..5b6d190188d1418ba2b52bd25ef10c1bbd48f48e
+--- /dev/null
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Media/Given_SkiaColrOutlineSource.cs
+@@ -0,0 +1,75 @@
++﻿#nullable enable
++
++using System.Collections.Generic;
++using System.Threading.Tasks;
++
++#if __SKIA__
++using SkiaSharp;
++using Uno.UI.Composition.Drawing;
++using Uno.UI.RuntimeTests.Helpers;
++#endif
++
++namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Media
++{
++	[TestClass]
++	[RunsOnUIThread]
++	public class Given_SkiaColrOutlineSource
++	{
++#if __SKIA__
++		// A COLR v1 table with a v0 base glyph record and a v1 base glyph paint record; unitsPerEm 1000. Glyph ids:
++		// 1 a plain square (100,0)-(700,600), 2 a plain triangle in (100,0)-(500,400), 3 the v0 colour glyph and 4 the v1 colour glyph,
++		// both with a monochrome fallback diamond in (100,0)-(700,700), 5 and 6 the colour layers.
++		internal const string ColrFontUri = "ms-appx:///Uno.UI.RuntimeTests/Assets/Fonts/colr-mixed-glyphs.ttf";
++
++		[TestMethod]
++		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/26670")]
++		public async Task When_Colr_Font_Then_Color_Glyphs_Are_Its_Base_Glyphs()
++		{
++			using var data = SKData.CreateCopy(await AppPackageAssetHelper.ReadAllBytesAsync(ColrFontUri));
++			using var typeface = SKTypeface.FromData(data, 0);
++			var source = SkiaColrOutlineSource.Create(typeface);
++			Assert.IsNotNull(source);
++			using var copy = source.Typeface;
++
++			var colorGlyphs = new List<int>();
++			for (var glyph = 0; glyph <= ushort.MaxValue; glyph++)
++			{
++				if (source.IsColorGlyph((ushort)glyph))
++				{
++					colorGlyphs.Add(glyph);
++				}
++			}
++
++			CollectionAssert.AreEqual(new[] { 3, 4 }, colorGlyphs);
++		}
++
++		// The copy is a plain font: it outlines the plain glyphs, and the colour glyphs as their monochrome fallbacks.
++		[TestMethod]
++		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/26670")]
++		[DataRow((ushort)1, 100f, 0f, 700f, 600f)]
++		[DataRow((ushort)2, 100f, 0f, 500f, 400f)]
++		[DataRow((ushort)3, 100f, 0f, 700f, 700f)]
++		[DataRow((ushort)4, 100f, 0f, 700f, 700f)]
++		public async Task When_Colr_Font_Then_Copy_Outlines_Glyph(ushort glyph, float left, float bottom, float right, float top)
++		{
++			using var data = SKData.CreateCopy(await AppPackageAssetHelper.ReadAllBytesAsync(ColrFontUri));
++			using var typeface = SKTypeface.FromData(data, 0);
++			var source = SkiaColrOutlineSource.Create(typeface);
++			Assert.IsNotNull(source);
++			using var copy = source.Typeface;
++
++			// At unitsPerEm with no hinting, the outline is in font units (y down).
++			using var font = new SKFont(copy, 1000) { Hinting = SKFontHinting.None };
++			using var path = font.GetGlyphPath(glyph);
++			Assert.IsNotNull(path, "expected the copy to outline the glyph");
++
++			const float tolerance = 0.5f;
++			var bounds = path.Bounds;
++			Assert.AreEqual(left, bounds.Left, tolerance);
++			Assert.AreEqual(-top, bounds.Top, tolerance);
++			Assert.AreEqual(right, bounds.Right, tolerance);
++			Assert.AreEqual(-bottom, bounds.Bottom, tolerance);
++		}
++#endif
++	}
++}
+diff --git a/src/Uno.UI.RuntimeTests/Uno.UI.RuntimeTests.Generic.csproj b/src/Uno.UI.RuntimeTests/Uno.UI.RuntimeTests.Generic.csproj
+index c7e9d19cbf09a654b08a15f2ff339ed443000d71..8b5e11a7a1b4183119880f4ef3ebcf555b763af9 100644
+--- a/src/Uno.UI.RuntimeTests/Uno.UI.RuntimeTests.Generic.csproj
++++ b/src/Uno.UI.RuntimeTests/Uno.UI.RuntimeTests.Generic.csproj
+@@ -115,6 +115,7 @@
+ 		<Compile Remove="Microsoft\UI\Xaml\Media\Given_AcrylicBrush.cs" />
+ 		<Compile Remove="Microsoft\UI\Xaml\Media\Given_Geometry.cs" />
+ 		<Compile Remove="Microsoft\UI\Xaml\Media\Given_IFont_AlternativeBackend.cs" />
++		<Compile Remove="Microsoft\UI\Xaml\Media\Given_SkiaColrOutlineSource.cs" />
+ 		<Compile Remove="Microsoft\UI\Xaml\Shapes\Given_Basic_Shapes_Parity.cs" />
+ 	</ItemGroup>
+ 

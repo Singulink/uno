@@ -1,0 +1,15 @@
+chore: Merge upstream master into custom/7
+
+Merges unoplatform/uno master at a74db9743f (Dec 7, 2026), after the
+stale pull request copies came out in the previous commit.
+
+Conflicts:
+- src/Uno.UI.Runtime.Win32.Support/NativeMethods.txt: master's list, which
+  already holds every name the custom side added.
+- src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Input/Given_ContextRequested.Injection.cs:
+  both sides' tests kept (#25126's hold tests and master's).
+- src/Uno.UI.RuntimeTests/Windows/UI/Input/Given_BrowserPointerInputSource.cs:
+  both sides kept (#24709's wheel tests and master's pointer tests).
+- src/Uno.UI.Runtime.Win32/ApplicationMode/DataTransfer/DragDrop/Win32DragDropExtension.cs:
+  no conflict, but both sides' copies of the drop target helper fields came
+  through, so one copy is kept.

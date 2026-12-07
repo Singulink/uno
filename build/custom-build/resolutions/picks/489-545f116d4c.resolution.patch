@@ -1,0 +1,266 @@
+diff --git a/src/Uno.UI/UI/Xaml/Controls/Primitives/TextBoxTouchLoupe.cs b/src/Uno.UI/UI/Xaml/Controls/Primitives/TextBoxTouchLoupe.cs
+index 6eebca51e3c10024d9080bdf595a8aa1f53bdcae..a392338df3e600364b06a36837f2059f85849557 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/Primitives/TextBoxTouchLoupe.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/Primitives/TextBoxTouchLoupe.cs
+@@ -36,7 +36,8 @@ internal sealed class TextBoxTouchLoupe
+ 
+ 	public TextBoxTouchLoupe()
+ 	{
+-		_text = new TextBlock { RenderTransform = _textTransform };
++		// A copy of the TextBox's text, so it is laid out the TextBox's way.
++		_text = new TextBlock { RenderTransform = _textTransform, ExcludeLineGap = true };
+ 		_caret = new Rectangle { Width = 1.5 };
+ 		_content = new Canvas
+ 		{
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.RichTextLayout.cs b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.RichTextLayout.cs
+index 2442ba18e7a676c0d9df146ae4af9b680e6458d6..dffb64ba44e39a34d68b70b74a10f34d7b0d1a67 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.RichTextLayout.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.RichTextLayout.cs
+@@ -174,8 +174,8 @@ partial class RichEditBox
+ 					block.AlignmentIncludesTrailingWhitespace,
+ 					block.IgnoreTrailingCharacterSpacing,
+ 					out size,
+-					shapingCache: _shapingCache ??= new(),
+-					options: new UnicodeTextOptions { ParagraphDirectionFromRuns = true });
++					_shapingCache,
++					includeLineGap: false);
+ 			}
+ 
+ 			var layoutKey = new RichParagraphLayoutKey(
+@@ -352,10 +352,13 @@ partial class RichEditBox
+ 					source._layoutForeground,
+ 					block.AlignmentIncludesTrailingWhitespace,
+ 					block.IgnoreTrailingCharacterSpacing,
+-					out size,
+-					shapingCache: source.BlockShapingCache,
+-					suppressEndingNewLineLine: !request.IsLast,
+-					options: new UnicodeTextOptions { BaseRightToLeft = request.BaseRightToLeft, ParagraphDirectionFromRuns = true });
++					out var paragraphSize,
++					_shapingCache,
++					suppressEndingNewLineLine,
++					includeLineGap: false);
++				paragraph.StoreLayout(layoutKey, parsedText, paragraphSize);
++				_paragraphLayoutRebuildCount++;
++				layoutChanged = true;
+ 			}
+ 		}
+ 
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs b/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
+index 263aeff3aad1b86de7f42aad819427608ba40d9e..18280bd5611237e4fc436a5c5ae1e48acc107bb4 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
+@@ -1750,6 +1750,9 @@ namespace Microsoft.UI.Xaml.Controls
+ 			set => SetValue(SelectionFlyoutProperty, value);
+ 		}
+ 
++		// Lays text out as a TextBox does (without the font's line gap), for a copy of a TextBox's text.
++		internal bool ExcludeLineGap { get; init; }
++
+ 		/// <summary>
+ 		/// The text-input engine this block renders for, when it is a control's display block rather than a
+ 		/// standalone <see cref="TextBlock"/>. Typed as the engine, not the control, so it is set for a
+@@ -1913,6 +1916,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 					AlignmentIncludesTrailingWhitespace,
+ 					IgnoreTrailingCharacterSpacing,
+ 					out size,
++					includeLineGap: !isTextBoxOwned && !ExcludeLineGap,
+ 					// The text of a TextBox or RichEditBox changes with each edit, so its display block shapes it for each layout.
+ 					previousLayout: isTextBoxOwned ? null : ParsedText,
+ 					options: new UnicodeTextOptions { IgnoreCharacterSpacing = IgnoresInheritedCharacterSpacing() });
+diff --git a/src/Uno.UI/UI/Xaml/Documents/MathTextLayout.cs b/src/Uno.UI/UI/Xaml/Documents/MathTextLayout.cs
+index a549cc6d9fa35acde7dc097f6ab9896b02321229..e43bf8ddb117bf0f0ed428ed0aabd3d01f4ae81d 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/MathTextLayout.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/MathTextLayout.cs
+@@ -84,7 +84,8 @@ internal sealed class MathParsedText : IParsedText
+ 		VerticalGlyphFallbackCount = builder.VerticalGlyphFallbackCount;
+ 		_width = Math.Max(0, root.Width);
+ 		_baseline = Math.Max(root.Ascent, -defaultFontDetails.FontHandle.Ascent);
+-		_height = Math.Max(defaultFontDetails.LineHeight, _baseline + root.Descent);
++		// Equations are RichEditBox content, which WinUI lays out without the font's line gap.
++		_height = Math.Max(defaultFontDetails.GetLineHeight(includeLineGap: false), _baseline + root.Descent);
+ 		_xOffset = GetAlignmentOffset(availableSize.Width, _width, textAlignment);
+ 		_indexLayout = new MathIndexLayout[document.Projection.Length + 1];
+ 		var context = new ArrangeContext(
+@@ -980,7 +981,8 @@ internal sealed class MathParsedText : IParsedText
+ 				_defaultForeground,
+ 				alignmentIncludesTrailingWhitespace: false,
+ 				ignoreTrailingCharacterSpacing: false,
+-				out var size);
++				out var size,
++				includeLineGap: false);
+ 			var baseline = (float)layout.GetBaselineForIndex(0);
+ 			return new GlyphBox(
+ 				owner,
+diff --git a/src/Uno.UI/UI/Xaml/Documents/TextFormatting/FontDetails.cs b/src/Uno.UI/UI/Xaml/Documents/TextFormatting/FontDetails.cs
+index 75f3a7ca7445303c7d7d5e56201713d6fba47cd7..ffeff57b882e372db76bac76945e9e97f2ab6c29 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/TextFormatting/FontDetails.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/TextFormatting/FontDetails.cs
+@@ -10,14 +10,24 @@ namespace Microsoft.UI.Xaml.Documents.TextFormatting;
+ // backend's <see cref="IFontProvider"/>.
+ internal record FontDetails(IFont FontHandle, float FontSize, float FontScaleX)
+ {
+-	internal float LineHeight => FontHandle.Descent - FontHandle.Ascent;
++	// CCompositeFontFamily::DetermineDefaultLineMetrics: lineSpacing = LineGap + Ascent + Descent, baseline = Ascent,
++	// so the line gap sits below the descent.
++	internal float LineHeight => GetLineHeight(includeLineGap: true);
++
++	// A font picked by font fallback. WinUI takes a line's metrics from the declared family only; Uno still lets a
++	// fallback font's ascent and descent enter the line, but not its line gap.
++	internal bool IsFallback { get; init; }
++
++	// WinUI's TextBox, PasswordBox and RichEditBox lay text out with RichEdit, which leaves the line gap out.
++	internal float GetLineHeight(bool includeLineGap)
++		=> FontHandle.Descent - FontHandle.Ascent + (includeLineGap && !IsFallback ? FontHandle.LineGap : 0);
+ 
+ 	// CCompositeFontFamily::GetTextLineBoundsMetrics — returns the baseline and line spacing for this
+ 	// font constrained by TextLineBounds. Full yields the unconstrained metrics.
+-	internal (float baseline, float lineSpacing) GetTextLineBoundsMetrics(TextLineBounds textLineBounds)
++	internal (float baseline, float lineSpacing) GetTextLineBoundsMetrics(TextLineBounds textLineBounds, bool includeLineGap = true)
+ 	{
+ 		var baseline = -FontHandle.Ascent;
+-		var lineSpacing = LineHeight;
++		var lineSpacing = GetLineHeight(includeLineGap);
+ 		var capHeight = FontHandle.CapHeight;
+ 
+ 		return textLineBounds switch
+@@ -30,4 +40,6 @@ internal record FontDetails(IFont FontHandle, float FontSize, float FontScaleX)
+ 	}
+ 
+ 	internal static FontDetails Create(IFont fontHandle, float fontSize) => new(fontHandle, fontSize, 1.0f);
++
++	internal static FontDetails CreateFallback(IFont fontHandle, float fontSize) => new(fontHandle, fontSize, 1.0f) { IsFallback = true };
+ }
+diff --git a/src/Uno.UI/UI/Xaml/Documents/TextFormatting/FontDetailsCache.cs b/src/Uno.UI/UI/Xaml/Documents/TextFormatting/FontDetailsCache.cs
+index 4b6a341d47767da5cd3ea81643c76a62af8effce..a649493d292752a28b935c0bbcde2de40793c87f 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/TextFormatting/FontDetailsCache.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/TextFormatting/FontDetailsCache.cs
+@@ -548,7 +548,7 @@ internal static class FontDetailsCache
+ 		if (match.IsCompletedSuccessfully)
+ 		{
+ 			var font = match.Result;
+-			return Task.FromResult(font is null ? null : FontDetails.Create(font, fontSize));
++			return Task.FromResult(font is null ? null : FontDetails.CreateFallback(font, fontSize));
+ 		}
+ 
+ 		return Awaited(match, fontSize);
+@@ -566,7 +566,7 @@ internal static class FontDetailsCache
+ 				return null;
+ 			}
+ 
+-			return font is null ? null : FontDetails.Create(font, fontSize);
++			return font is null ? null : FontDetails.CreateFallback(font, fontSize);
+ 		}
+ 	}
+ }
+diff --git a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
+index 94983900171c4761f7a4bbbec4cf4a8edb7c38d0..8cbdff345d61b9280b1f65fc645644e2b4cb5ced 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
+@@ -315,8 +315,9 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 
+ 	private static readonly Brush _blackBrush = new SolidColorBrush(Colors.Black);
+ 	private static readonly Dictionary<int, HashSet<IFontCacheUpdateListener>> _codepointToListeners = new();
+-	// Texts waiting for a family to load, held weakly: a text that goes away while it waits can be collected.
+-	private static readonly Dictionary<string, ConditionalWeakTable<IFontCacheUpdateListener, object?>> _fontFamilyToListeners = new();
++	private static readonly Dictionary<string, HashSet<IFontCacheUpdateListener>> _fontFamilyToListeners = new();
++	// The symbols font is a cached FontDetails shared with the text that declares it; as a fallback it is a flagged copy.
++	private static readonly global::System.Runtime.CompilerServices.ConditionalWeakTable<FontDetails, FontDetails> _symbolsFallbacks = new();
+ 	private readonly string _text;
+ 	private readonly List<(float prefixSummedHeight, List<(float sumUntilAfterCluster, LinkedListNode<Cluster> cluster)> prefixSummedWidths, Line line)> _xyTable;
+ 	private readonly List<(int start, int end, LinkedListNode<Cluster> cluster)> _indexToCluster;
+@@ -325,6 +326,7 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 	private readonly List<Line> _lines;
+ 	private readonly int _firstResumedLine;
+ 	private readonly float? _endingNewLineLineHeight;
++	private readonly bool _includeLineGap;
+ 	private readonly float _endingLineContentTop;
+ 	private readonly float _endingLineBaselineOffset;
+ 	private readonly ParagraphLayoutInfo? _endingParagraphLayout;
+@@ -412,14 +414,11 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 		out Size calculatedSize,
+ 		ShapingCache? shapingCache = null,
+ 		bool suppressEndingNewLineLine = false,
+-		in UnicodeTextOptions options = default,
++		bool includeLineGap = true,
+ 		IParsedText? previousLayout = null) // the layout this one replaces, whose shaping is reused if made from the same inputs; null not to keep this one's
+ 	{
+ 		CI.Assert(maxLines >= 0);
+-		var resumeIndex = options.ResumeIndex;
+-		var forcedEllipsisLine = options.ForcedEllipsisLine ?? -1;
+-		var trimmingWidth = options.TrimmingWidth ?? (float)availableSize.Width;
+-		var inlineContainers = options.InlineContainers;
++		_includeLineGap = includeLineGap;
+ 		_endingParagraphLayout = endingParagraphLayout;
+ 		_endingParagraphAlignment = endingParagraphAlignment;
+ 		_defaultForeground = defaultForeground;
+@@ -657,7 +656,7 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 
+ 					chunkUnderTestContainsOnlyWhitespace &= currentClusterBreak.Value is { containsOnlyWhitespace: true, containsTab: false };
+ 
+-					if (maxHeightFontDetailsInChunkUnderTest is null || maxHeightFontDetailsInChunkUnderTest.LineHeight < currentClusterBreak.Value.fontDetails.LineHeight)
++					if (maxHeightFontDetailsInChunkUnderTest is null || maxHeightFontDetailsInChunkUnderTest.GetLineHeight(includeLineGap) < currentClusterBreak.Value.fontDetails.GetLineHeight(includeLineGap))
+ 					{
+ 						maxHeightFontDetailsInChunkUnderTest = currentClusterBreak.Value.fontDetails;
+ 					}
+@@ -766,7 +765,7 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 						{
+ 							lineWidthWithoutTrailingSpaces = lineWidth - chunkUnderTestTrailingSpaceWidth;
+ 						}
+-						if (maxHeightFontDetailsInCurrentLine is null || maxHeightFontDetailsInCurrentLine.LineHeight < maxHeightFontDetailsInChunkUnderTest.LineHeight)
++						if (maxHeightFontDetailsInCurrentLine is null || maxHeightFontDetailsInCurrentLine.GetLineHeight(includeLineGap) < maxHeightFontDetailsInChunkUnderTest.GetLineHeight(includeLineGap))
+ 						{
+ 							maxHeightFontDetailsInCurrentLine = maxHeightFontDetailsInChunkUnderTest;
+ 						}
+@@ -2898,9 +2897,9 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 
+ 		if (caretRect is null && caret?.index == _text.Length && (lines is null || endingLineDraw is not null)) // ending new line or empty text
+ 		{
+-			var (alignmentOffset, top, height) = endingLineDraw is { } ending
+-				? (GetAlignmentOffsetForLine(null) + ending.Translation.X, ending.BandTop, ending.BandHeight)
+-				: (GetAlignmentOffsetForLine(null), _endingLineContentTop, _endingNewLineLineHeight ?? _defaultFontDetails.LineHeight);
++			var alignmentOffset = GetAlignmentOffsetForLine(null);
++			var top = _endingLineContentTop;
++			var height = _endingNewLineLineHeight ?? _defaultFontDetails.GetLineHeight(_includeLineGap);
+ 			caretRect = IsLineRightToLeft(null)
+ 				? new Rect(new Point(alignmentOffset - caret.Value.thickness, top), new Point(alignmentOffset, top + height))
+ 				: new Rect(new Point(alignmentOffset, top), new Point(alignmentOffset + caret.Value.thickness, top + height));
+@@ -3481,7 +3480,7 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 				alignmentOffset,
+ 				string.IsNullOrEmpty(_text) ? _endingLineContentTop : GetLineContentTop(0),
+ 				0,
+-				string.IsNullOrEmpty(_text) ? _endingNewLineLineHeight ?? _defaultFontDetails.LineHeight : _lines[0].lineHeight);
++				string.IsNullOrEmpty(_text) ? _endingNewLineLineHeight ?? _defaultFontDetails.GetLineHeight(_includeLineGap) : _lines[0].lineHeight);
+ 		}
+ 
+ 		if (index == _text.Length)
+@@ -3634,7 +3633,7 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 		}
+ 
+ 		var start = _lines.Count == 0 ? 0 : _lines[^1].end;
+-		var height = _endingNewLineLineHeight ?? _defaultFontDetails.LineHeight;
++		var height = _endingNewLineLineHeight ?? _defaultFontDetails.GetLineHeight(_includeLineGap);
+ 		return new TextVisualLineInfo(
+ 			start,
+ 			_text.Length - start,
+@@ -4201,7 +4200,7 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 				&& symbolsFontTask.loadedTask.Result is { } symbolsFont
+ 				&& symbolsFont.FontHandle.ContainsGlyph(codepoint))
+ 			{
+-				return symbolsFont;
++				return _symbolsFallbacks.GetValue(symbolsFont, static font => font with { IsFallback = true });
+ 			}
+ 		}
+ 		else
+@@ -4751,10 +4750,10 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 
+ 	// This method assumes that the FontDetails with the biggest LineHeight is also the one with the biggest ascent.
+ 	// If that assumption is wrong, we will need an additional lazy parameter for the latter.
+-	private static (float lineHeight, float baselineOffset) GetLineHeightAndBaselineOffset(TextLineBounds textLineBounds, LineStackingStrategy lineStackingStrategy, float lineHeight, FontDetails fontDetailsWithMaxHeightInLine, bool isFirstLine, bool isLastLine)
++	private (float lineHeight, float baselineOffset) GetLineHeightAndBaselineOffset(TextLineBounds textLineBounds, LineStackingStrategy lineStackingStrategy, float lineHeight, FontDetails fontDetailsWithMaxHeightInLine, bool isFirstLine, bool isLastLine)
+ 	{
+ 		// The font's baseline/descent are constrained by TextLineBounds before they drive line stacking.
+-		var (fontBaseline, fontLineSpacing) = fontDetailsWithMaxHeightInLine.GetTextLineBoundsMetrics(textLineBounds);
++		var (fontBaseline, fontLineSpacing) = fontDetailsWithMaxHeightInLine.GetTextLineBoundsMetrics(textLineBounds, _includeLineGap);
+ 		var fontDescent = fontLineSpacing - fontBaseline;
+ 
+ 		if (lineStackingStrategy is LineStackingStrategy.MaxHeight || !(lineHeight > 0))

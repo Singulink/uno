@@ -1,0 +1,192 @@
+diff --git a/src/Uno.UI/UI/Xaml/Documents/RichTextServices/Skia/SkiaTextFormatter.cs b/src/Uno.UI/UI/Xaml/Documents/RichTextServices/Skia/SkiaTextFormatter.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..33663337e0318d4689ac84a29fc98918a40478e7
+--- /dev/null
++++ b/src/Uno.UI/UI/Xaml/Documents/RichTextServices/Skia/SkiaTextFormatter.cs
+@@ -0,0 +1,77 @@
++﻿// Copyright (c) Microsoft Corporation. All rights reserved.
++// Licensed under the MIT License. See LICENSE in the project root for license information.
++// MUX Reference TextFormatter.h (FormatLine), tag winui3/release/2.4.0, commit e8442d07a
++
++#nullable enable
++
++using Windows.Foundation;
++
++namespace Microsoft.UI.Xaml.Documents.RichTextServices;
++
++/// <summary>
++/// Skia implementation of <see cref="TextFormatter"/> over the Uno ParsedText
++/// engine.
++///
++/// WinUI's FormatLine produces one line at a time and threads an opaque
++/// TextLineBreak continuation token between calls. ParsedText instead lays out
++/// the whole paragraph in a single pass into a list of RenderLines. This adapter
++/// reconciles the two (plan "Strategy B"): a FormatLine without a previous break
++/// runs ParseText from the current inputs, then each call vends the next
++/// RenderLine as a <see cref="SkiaTextLine"/> and mints a
++/// <see cref="SkiaTextLineBreak"/> carrying that layout and the following line
++/// index (null on the last line, which terminates the caller's loop).
++/// </summary>
++internal sealed class SkiaTextFormatter : TextFormatter
++{
++	// Stateless: like Line Services, formatted lines never outlive the break chain that produced them.
++	public static SkiaTextFormatter Instance { get; } = new();
++
++	public override TextLine FormatLine(
++		TextSource textSource,
++		uint firstCharIndex,
++		double wrappingWidth,
++		TextParagraphProperties textParagraphProperties,
++		TextLineBreak? previousLineBreak,
++		TextRunCache? textRunCache)
++	{
++		var previousBreak = previousLineBreak as SkiaTextLineBreak;
++
++		ParsedText parsed;
++		int index;
++		if (previousBreak is not null && ReferenceEquals(previousBreak.TextSource, textSource) && previousBreak.WrappingWidth == wrappingWidth)
++		{
++			// A continuation resumes its own pass.
++			parsed = previousBreak.ParsedText;
++			index = previousBreak.NextLineIndex;
++		}
++		else
++		{
++			// Another source (an overflow's paragraph, which also hosts its inline objects) or width re-formats.
++			// Line ordinals don't carry across layouts, so resume at the character break as LsCreateLine does.
++			parsed = Parse((ISkiaParagraphSource)textSource, wrappingWidth, textParagraphProperties, (int)firstCharIndex, out index);
++		}
++
++		var lines = parsed.RenderLines;
++		var renderLine = lines[index];
++		var nextBreak = index + 1 < lines.Count ? new SkiaTextLineBreak(textSource, parsed, wrappingWidth, index + 1) : null;
++
++		return new SkiaTextLine(parsed, renderLine, index, nextBreak, textParagraphProperties);
++	}
++
++	private static ParsedText Parse(ISkiaParagraphSource source, double wrappingWidth, TextParagraphProperties textParagraphProperties, int resumeCharIndex, out int resumeLineIndex)
++		=> ParsedText.ParseText(
++			new Size(wrappingWidth, double.PositiveInfinity),
++			source.GetLeafInlines(),
++			source.DefaultLineHeight,
++			maxLines: 0, // Format every line; paging / MaxLines is applied by the layout tree.
++			lineHeight: 0, // Natural lines, as Line Services formats them: ParagraphNode applies LineHeight and the strategy.
++			LineStackingStrategy.MaxHeight,
++			textParagraphProperties.TextLineBounds,
++			textParagraphProperties.TextAlignment,
++			textParagraphProperties.TextWrapping,
++			textParagraphProperties.FlowDirection,
++			out _,
++			resumeCharIndex,
++			out resumeLineIndex,
++			container => source.FormatInlineObject(container, (float)wrappingWidth));
++}
+diff --git a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
+index 8cbdff345d61b9280b1f65fc645644e2b4cb5ced..e2db8d43f7bb783ec068719330561f80f365c357 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
+@@ -464,7 +464,7 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 			_defaultFontDetails = defaultFontDetails;
+ 			_rtl = (options.ParagraphDirection ?? flowDirection) is FlowDirection.RightToLeft && !options.ParagraphDirectionFromRuns;
+ 			_textAlignment = textAlignment ?? TextAlignment.Left;
+-			var (naturalHeight, naturalBaseline) = GetLineHeightAndBaselineOffset(textLineBounds, lineStackingStrategy, lineHeight, defaultFontDetails, false, true);
++			var (naturalHeight, naturalBaseline) = GetLineHeightAndBaselineOffset(textLineBounds, lineStackingStrategy, lineHeight, defaultFontDetails, true, true);
+ 			_endingNewLineLineHeight = endingParagraphLayout is null
+ 				? naturalHeight
+ 				: ApplyLineSpacingRule(naturalHeight, endingParagraphLayout);
+@@ -801,7 +801,8 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 
+ 						if (currentClusterBreak.Value.end == _text.Length && currentLineEnd != -1)
+ 						{
+-							var (h, b) = GetLineHeightAndBaselineOffset(textLineBounds, lineStackingStrategy, lineHeight, maxHeightFontDetailsInCurrentLine ?? defaultFontDetails, lines.Count == 0, true);
++							// A text that ends in a line break is followed by the empty line laid out below, which is the last.
++							var (h, b) = GetLineHeightAndBaselineOffset(textLineBounds, lineStackingStrategy, lineHeight, maxHeightFontDetailsInCurrentLine ?? defaultFontDetails, lines.Count == 0, suppressEndingNewLineLine || !IsLineBreak(_text, _text.Length));
+ 							lines.Add(new Line(lines.Count == 0 ? 0 : lines[^1].end, currentLineEnd, lines.Count == 0 ? clusterBreaks.First! : lines[^1].clusterLast.Next!, currentLineClusterLast!, lineWidth, lineWidthWithoutTrailingSpaces, h, b));
+ 						}
+ 					}
+@@ -966,6 +967,10 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 			if (isEarlyLastLine)
+ 			{
+ 				lines = lines[..(lineIndex + 1)];
++				if (lineStackingStrategy is LineStackingStrategy.BaselineToBaseline && lineHeight > 0)
++				{
++					lines[^1] = TrimLastShownBaselineToBaselineLine(lines[^1], textLineBounds, lineHeight);
++				}
+ 				endedEarly = true;
+ 				break;
+ 			}
+@@ -4748,39 +4753,56 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 			_ => baselineOffset - (inlineObject.Ascent > 0 ? inlineObject.Ascent : inlineObject.Height),
+ 		};
+ 
++	// CTextBlock::GetLineStackingOffset counts every line of the text, so when MaxLines or the height cuts it, the last
++	// line shown loses BaselineToBaseline's bottom trim too, even when it is also the first.
++	private Line TrimLastShownBaselineToBaselineLine(Line line, TextLineBounds textLineBounds, float lineHeight)
++	{
++		FontDetails? font = null;
++		for (var node = line.clusterStart; ; node = node.Next!)
++		{
++			if (font is null || font.GetLineHeight(_includeLineGap) < node.Value.fontDetails.GetLineHeight(_includeLineGap))
++			{
++				font = node.Value.fontDetails;
++			}
++
++			if (node == line.clusterLast)
++			{
++				break;
++			}
++		}
++
++		var (fontBaseline, fontLineSpacing) = font.GetTextLineBoundsMetrics(textLineBounds, _includeLineGap);
++		var topTrim = fontLineSpacing > 0 ? lineHeight * fontBaseline / fontLineSpacing - fontBaseline : 0;
++		var bottomTrim = lineHeight - fontLineSpacing - topTrim;
++		return line with { lineHeight = line.lineHeight - bottomTrim };
++	}
++
+ 	// This method assumes that the FontDetails with the biggest LineHeight is also the one with the biggest ascent.
+ 	// If that assumption is wrong, we will need an additional lazy parameter for the latter.
+ 	private (float lineHeight, float baselineOffset) GetLineHeightAndBaselineOffset(TextLineBounds textLineBounds, LineStackingStrategy lineStackingStrategy, float lineHeight, FontDetails fontDetailsWithMaxHeightInLine, bool isFirstLine, bool isLastLine)
+ 	{
+ 		// The font's baseline/descent are constrained by TextLineBounds before they drive line stacking.
+ 		var (fontBaseline, fontLineSpacing) = fontDetailsWithMaxHeightInLine.GetTextLineBoundsMetrics(textLineBounds, _includeLineGap);
+-		var fontDescent = fontLineSpacing - fontBaseline;
+ 
+ 		if (lineStackingStrategy is LineStackingStrategy.MaxHeight || !(lineHeight > 0))
+ 		{
+ 			return (Math.Max(lineHeight, fontLineSpacing), fontBaseline);
+ 		}
+-		else if (lineStackingStrategy is LineStackingStrategy.BaselineToBaseline)
++
++		// CTextBlock::GetLineHeight: a LineHeight line keeps the font's baseline-to-line-spacing ratio.
++		var blockBaseline = fontLineSpacing > 0 ? lineHeight * fontBaseline / fontLineSpacing : 0;
++		if (lineStackingStrategy is LineStackingStrategy.BaselineToBaseline)
+ 		{
+-			if (isFirstLine)
+-			{
+-				return (Math.Min(fontLineSpacing, Math.Max(fontBaseline, lineHeight)), fontBaseline);
+-			}
+-			else
+-			{
+-				if (isLastLine)
+-				{
+-					return (lineHeight + fontDescent, lineHeight);
+-				}
+-				else
+-				{
+-					return (lineHeight, lineHeight);
+-				}
+-			}
++			// CTextBlock::GetLineStackingOffset: lines are LineHeight apart, but the first line's top is trimmed so its
++			// baseline sits at the font's own, and the last line's bottom by the rest of the difference.
++			var topTrim = blockBaseline - fontBaseline;
++			var bottomTrim = lineHeight - fontLineSpacing - topTrim;
++			var height = lineHeight - (isFirstLine ? topTrim : 0) - (isLastLine && !isFirstLine ? bottomTrim : 0);
++			return (height, isFirstLine ? fontBaseline : blockBaseline);
+ 		}
+ 		else if (lineStackingStrategy is LineStackingStrategy.BlockLineHeight)
+ 		{
+-			return (lineHeight, lineHeight - fontDescent);
++			return (lineHeight, blockBaseline);
+ 		}
+ 		else
+ 		{

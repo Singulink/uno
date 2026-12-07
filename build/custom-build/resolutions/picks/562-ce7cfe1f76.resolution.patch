@@ -1,0 +1,341 @@
+diff --git a/THIRD-PARTY-NOTICES.md b/THIRD-PARTY-NOTICES.md
+index 18efae136e5cab45d3b9c7ea733e67b1ed872f9a..9c18f8f99dd2958b6c47de7aba192424ce752dc8 100644
+--- a/THIRD-PARTY-NOTICES.md
++++ b/THIRD-PARTY-NOTICES.md
+@@ -463,9 +463,12 @@ Copyright © 2023-2024 Matthias Klumpp
+     FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+     DEALINGS IN THE SOFTWARE.
+ 
+-Roboto (runtime test font)
+---------------------------
++Roboto (runtime test fonts)
++---------------------------
+ 
++`src/Uno.UI.RuntimeTests/Assets/Fonts/Roboto-Regular.ttf` is Roboto Regular, version 2.137.
++`src/Uno.UI.RuntimeTests/Assets/Fonts/UnoNoSpace-Regular.ttf` is a subset of it (glyphs a, b and c), with its character
++map changed and no space glyph, for the runtime tests.
+ `src/Uno.UI.RuntimeTests/Assets/Fonts/UnoLineGapTest.ttf` is a subset of Roboto Regular, version 2.137, with its
+ vertical metrics changed for the runtime tests.
+ 
+diff --git a/src/Uno.UI.RuntimeTests/Assets/Fonts/UnoNoSpace-Regular.ttf b/src/Uno.UI.RuntimeTests/Assets/Fonts/UnoNoSpace-Regular.ttf
+new file mode 100644
+index 0000000000000000000000000000000000000000..b224a3b54ff6029b14c418d66b888b9d965d9884
+GIT binary patch
+literal 2204
+zcmZ`)eQXnD7=PZo>(+hHt+)-pkQ=StFk_5%>yk+f$e@@^Ha7-@Anw*~>!4q@Wo$;o
+zPecKAf{~yxX!t`H5E4<t79)uejRgE6MorY1kQm8gF!6(kz509JJ8&a-m*?*Hd%oZ2
+zeS0NAL@s)iRO$(}E?Z7+(ukaO&{l;y+PhkZ+BSo?g6pBK?z{I?K3)YL0S~r!E%2vL
+z8)HNw3f>cr8>#W8**AcH1F0G?GAVKrxKoF{bRag;zmG=u5h?$`{z$aXh?JeHdkD5k
+zNH7XT$pz(0*u3E0XgoVyzDFDf{{*}|mJA!Pj3fRccyZhqPEj%40s9JYJz>QAx<4EK
+zok)9_NPRMu%w+R%La$DkNhe;b;+Z+`>AyaIpls0}bc@u}$&2oKcKEsZa0ji=PilGr
+z(;`y%g$r?oF|!nTx6*oQ)vQdG&3bAww?^~GAr)L{`lV{y#S3h8>~{o^a*p*@zo33D
+zbET9Fnid^uZx7L8GV=KXGKu;N_e)>tqqR7Wl8#$dcTq%JM{#txOKU)voKlrtRp4C=
+zz7adS8gCcIp-=&Z>9Ag=_n2gs<@3-R;3bl~^7;IM{3@a!Ust$}tR-`BH1nx9=7Q^x
+zd=kyT+kk{29Cz3jV7<f=*6WC3kr**L$FUyyStKq4hDh843}K8ZNRb%6rtNRSmj!wk
+z4M?%@HsEbmES~eIk4EW3AP1ifwH7l}F^?iDB}7+OyQ@{V5N@GXizZR6*5(!|Cxhm%
+z=C~+5uc)Relw8hn^zVa?!rWG6%VoDRoZFym*r9CTnaA^!>IH2j-A1*@<*O<1%=I-j
+zdIN!`MxSSHL8YfL7!3HUX1Ob7Ro?CoHaB_n%8Dwrw!HYUcMhBp;+JFD2gBRPGpB|o
+z&S^fgWX-FdQS(q%@7(_G&bKDIjZ7qT-^*(!4w|l))|T&Hx8jG7*YtATUG}+k(M?!%
+zh2oi8Q|NIA+(CV&yM{{_x~l^Ipr)TcaVAwXc047X{pt9N&%EE!ee9{diu;oJ)#%m&
+z%6+uc{MyVpJ~%sO){ULTB=LJtC$XN{MBHw`h0Nq`vRC2p$wgrW%3a~T&LfVYQ;F}*
+z%h_-DzW1B+i1Ycu-LLF_VtC#CZ$?CopgFJox#PRH2cJHD!ZYzH=Fg|)4L+q>5%&yk
+zVL>;7Sy&;LsI#$3wW7tw+7#>{pXjyq1>_YwY+Oi-#UUGGcg3WQOQ=FzvT-T-lu{ed
+zp!JI1#x7c=JV#3@NhunkG!5cJMJY=<`Kf^x;?^kyYZCexPLxjfPy(mE9%u<PF}ypk
+zMr9=HqYOOLG=yhFdftop2)z0stZRW^hBi~L^vqHnc$nh&MWrN)0wqw9eRYZXoq^SW
+zA9umsjDSah)6m3G!K$aDN)kF9tB6Y9ZsbaWcOb@q*0RTC<Yw5i=qfHfvv_8}GwAwC
+z)JhrKb+vXUd<M`v=Su&t7f)rX-)gWl@(v<f0+s!!u#f`OOm|Agvu?JtamD}Y&A%p7
+zC#=1YEJQ~>p1A?ZBENxo@hrHrP0%H=*6I6KKW#Us?rc3Kn?&qVOpVV0&tVXmxLd0x
+zuYhO6D`<m_cOn69?GjItt52Q$5_@XaK1`3{J-^;m8sz!QBC>@R;NBwddURs#KIf`O
+z4{7Ye0_?)nJ~Gg>;e;-wWwa7ATt@Tdq#JPB<(1!v9<O%^d|U8;fq#fH{@&snX<Z7K
+z;NJ=;OEKMwZ=Psf-nI(<8av5<6$X~wPmQEW`_18zbd0<M>Ap?mjTzYld9R7!DEb!<
+CONWX8
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_Text_EmptyShapingRun.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_Text_EmptyShapingRun.skia.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..184dbdb83c4a7bc5b29ba25715d58dad8b06b959
+--- /dev/null
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_Text_EmptyShapingRun.skia.cs
+@@ -0,0 +1,221 @@
++﻿#if __SKIA__
++using System;
++using System.Globalization;
++using System.Threading.Tasks;
++using Microsoft.UI.Text;
++using Microsoft.UI.Xaml;
++using Microsoft.UI.Xaml.Controls;
++using Microsoft.UI.Xaml.Documents;
++using Microsoft.UI.Xaml.Media;
++using Microsoft.UI.Xaml.Media.Imaging;
++using Uno.UI.RuntimeTests.Helpers;
++using Windows.Foundation;
++using static Private.Infrastructure.TestServices;
++
++namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls;
++
++/// <summary>
++/// A text with characters that shape to no glyph (a joiner or variation selector cut from its sequence, which the font
++/// deletes) must lay out, and those characters take no space and draw nothing. UnoNoSpace-Regular.ttf, a modified subset of
++/// Roboto (see THIRD-PARTY-NOTICES.md), maps these characters but has no space glyph, so HarfBuzz deletes them on every
++/// platform, as Apple Color Emoji does on macOS.
++/// </summary>
++[TestClass]
++[RunsOnUIThread]
++public class Given_Text_EmptyShapingRun
++{
++	private const string NoSpaceFont = "ms-appx:///Uno.UI.RuntimeTests/Assets/Fonts/UnoNoSpace-Regular.ttf#Uno No Space";
++
++	[TestMethod]
++	[DataRow("200D", DisplayName = "Zero width joiner")]
++	[DataRow("200C", DisplayName = "Zero width non-joiner")]
++	[DataRow("FE0F", DisplayName = "Emoji variation selector")]
++	[DataRow("FE0E", DisplayName = "Text variation selector")]
++	[DataRow("2060", DisplayName = "Word joiner")]
++	[DataRow("00AD", DisplayName = "Soft hyphen")]
++	[DataRow("200F", DisplayName = "Right-to-left mark")]
++	[DataRow("E007F", DisplayName = "Cancel tag")]
++	public async Task When_Text_Ends_In_A_Character_Shaped_To_Nothing(string codepoint)
++	{
++		var ignorable = FromHex(codepoint);
++		await LoadNoSpaceFont();
++
++		foreach (var text in new[] { "ab" + ignorable, ignorable, "a" + ignorable + "\nb", "ab " + ignorable + ignorable })
++		{
++			foreach (var wrapping in new[] { TextWrapping.NoWrap, TextWrapping.Wrap })
++			{
++				var context = $"{Describe(text)} {wrapping}";
++
++				var textBlock = new TextBlock { FontFamily = new FontFamily(NoSpaceFont), TextWrapping = wrapping, Text = text };
++				await LayOut(textBlock, context);
++				var width = textBlock.ActualWidth;
++
++				if (text == "ab" + ignorable && wrapping is TextWrapping.NoWrap)
++				{
++					// The deleted character takes no width.
++					var reference = new TextBlock { FontFamily = new FontFamily(NoSpaceFont), Text = "ab" };
++					await LayOut(reference, "reference");
++					Assert.IsTrue(reference.ActualWidth > 0, "reference");
++					Assert.AreEqual(reference.ActualWidth, width, 0.01, context);
++				}
++
++				await LayOut(new TextBox { FontFamily = new FontFamily(NoSpaceFont), TextWrapping = wrapping, Text = text }, "TextBox " + context);
++
++				var richEditBox = new RichEditBox { FontFamily = new FontFamily(NoSpaceFont), TextWrapping = wrapping };
++				richEditBox.Document.SetText(TextSetOptions.None, text);
++				await LayOut(richEditBox, "RichEditBox " + context);
++
++				var richTextBlock = new RichTextBlock { FontFamily = new FontFamily(NoSpaceFont), TextWrapping = wrapping };
++				var paragraph = new Paragraph();
++				paragraph.Inlines.Add(new Run { Text = text });
++				richTextBlock.Blocks.Add(paragraph);
++				await LayOut(richTextBlock, "RichTextBlock " + context);
++			}
++		}
++	}
++
++	[TestMethod]
++	[DataRow("200D", DisplayName = "Zero width joiner")]
++	[DataRow("FE0F", DisplayName = "Emoji variation selector")]
++	[DataRow("00AD", DisplayName = "Soft hyphen")]
++	[DataRow("E007F", DisplayName = "Cancel tag")]
++	public async Task When_A_Character_Is_Shaped_To_Nothing_It_Draws_Nothing(string codepoint)
++	{
++		var ignorable = FromHex(codepoint);
++		await LoadNoSpaceFont();
++
++		// The font has no space glyph, so nothing visible may stand in for the deleted character, at the end or in the middle.
++		var expected = await Render("ab");
++		Assert.IsTrue(await ImageAssert.AreRenderTargetBitmapsEqualAsync(expected, await Render("ab" + ignorable)), "At the end of the text");
++		Assert.IsTrue(await ImageAssert.AreRenderTargetBitmapsEqualAsync(expected, await Render("a" + ignorable + "b")), "In the middle of the text");
++	}
++
++	[TestMethod]
++	[DataRow("200D", DisplayName = "Zero width joiner")]
++	[DataRow("FE0F", DisplayName = "Emoji variation selector")]
++	[DataRow("00AD", DisplayName = "Soft hyphen")]
++	public async Task When_A_Character_Shaped_To_Nothing_Is_In_The_Middle_The_Next_Character_Keeps_Its_Place(string codepoint)
++	{
++		await LoadNoSpaceFont();
++
++		// The character takes no width and stays out of the next character's position: the "b" starts where it does in "ab".
++		var reference = new TextBlock { FontFamily = new FontFamily(NoSpaceFont), Text = "ab" };
++		await LayOut(reference, "reference");
++		var startOfB = reference.ParsedText.GetRectForIndex(1).X;
++		Assert.IsTrue(startOfB > 0, "reference");
++
++		var textBlock = new TextBlock { FontFamily = new FontFamily(NoSpaceFont), Text = "a" + FromHex(codepoint) + "b" };
++		await LayOut(textBlock, "TextBlock");
++
++		var character = textBlock.ParsedText.GetRectForIndex(1);
++		var next = textBlock.ParsedText.GetRectForIndex(2);
++		Assert.AreEqual(startOfB, next.X, 0.01, "The next character starts where it does without the character.");
++		Assert.IsTrue(next.Width > 0, "The next character keeps its width.");
++		Assert.IsTrue(character.Right <= next.X + 0.01, $"The character ({character}) extends into the next one ({next}).");
++	}
++
++	[TestMethod]
++	[DataRow("1F468 200D", DisplayName = "Emoji and a joiner")]
++	[DataRow("1F468 200D 1F469 200D", DisplayName = "Two emoji and a joiner")]
++	[DataRow("31 FE0F", DisplayName = "Keycap without its enclosing mark")]
++	[DataRow("1F1FA", DisplayName = "Half a regional indicator pair")]
++	[DataRow("301", DisplayName = "Combining mark without a base")]
++	[DataRow("D83D", DisplayName = "Unpaired high surrogate")]
++	[DataRow("DC68", DisplayName = "Unpaired low surrogate")]
++	public async Task When_Text_Ends_In_A_Cut_Sequence(string codepoints)
++	{
++		var sequence = FromHex(codepoints);
++
++		foreach (var text in new[] { "0" + sequence, sequence, "0" + sequence + "\n1" })
++		{
++			foreach (var wrapping in new[] { TextWrapping.NoWrap, TextWrapping.Wrap })
++			{
++				var context = $"{Describe(text)} {wrapping}";
++				await LayOut(new TextBlock { TextWrapping = wrapping, Text = text }, "TextBlock " + context);
++				await LayOut(new TextBox { TextWrapping = wrapping, Text = text }, "TextBox " + context);
++			}
++		}
++	}
++
++	[TestMethod]
++	public async Task When_Width_Changes_The_Reused_Shaping_Keeps_The_Empty_Run()
++	{
++		await LoadNoSpaceFont();
++
++		// The second and third layouts reuse the shaping of the first.
++		var textBlock = new TextBlock { FontFamily = new FontFamily(NoSpaceFont), TextWrapping = TextWrapping.Wrap, Text = "ab ab" + FromHex("200D") };
++		await LayOut(textBlock, "first");
++		var height = textBlock.ActualHeight;
++
++		textBlock.Width = 5;
++		await LayOut(textBlock, "narrow");
++		Assert.IsTrue(textBlock.ActualHeight > height, "The narrow layout should wrap.");
++
++		textBlock.Width = double.NaN;
++		await LayOut(textBlock, "wide again");
++		Assert.AreEqual(height, textBlock.ActualHeight, 0.01);
++	}
++
++	private static async Task<RenderTargetBitmap> Render(string text)
++	{
++		var host = new Border
++		{
++			Width = 200,
++			Height = 60,
++			Background = new SolidColorBrush(Microsoft.UI.Colors.White),
++			Child = new TextBlock { FontFamily = new FontFamily(NoSpaceFont), FontSize = 40, Foreground = new SolidColorBrush(Microsoft.UI.Colors.Black), Text = text },
++		};
++		await LayOut(host, Describe(text));
++
++		var bitmap = new RenderTargetBitmap();
++		await bitmap.RenderAsync(host);
++		return bitmap;
++	}
++
++	private static async Task LoadNoSpaceFont()
++		=> Assert.IsTrue(await FontFamilyHelper.PreloadAsync(new FontFamily(NoSpaceFont), FontWeights.Normal, global::Windows.UI.Text.FontStretch.Normal, global::Windows.UI.Text.FontStyle.Normal), "The test font failed to load.");
++
++	private static async Task LayOut(FrameworkElement element, string context)
++	{
++		try
++		{
++			WindowHelper.WindowContent = element;
++			// Measured directly first, so a layout exception surfaces here rather than as an element that never loads.
++			element.Measure(new Size(1000, 1000));
++			await WindowHelper.WaitForLoaded(element, x => x.IsLoaded);
++			element.UpdateLayout();
++			await WindowHelper.WaitForIdle();
++			element.Measure(new Size(5, 1000));
++			element.Measure(new Size(1000, 1000));
++		}
++		catch (Exception e)
++		{
++			throw new AssertFailedException($"{context}: {e}", e);
++		}
++	}
++
++	private static string FromHex(string codepoints)
++	{
++		var result = "";
++		foreach (var part in codepoints.Split(' '))
++		{
++			var value = int.Parse(part, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
++			// A lone surrogate isn't a code point: keep it as the single UTF-16 unit.
++			result += value is >= 0xD800 and <= 0xDFFF ? ((char)value).ToString() : char.ConvertFromUtf32(value);
++		}
++
++		return result;
++	}
++
++	private static string Describe(string text)
++	{
++		var result = "";
++		foreach (var c in text)
++		{
++			result += ((int)c).ToString("X4", CultureInfo.InvariantCulture) + " ";
++		}
++
++		return result.TrimEnd();
++	}
++}
++#endif
+diff --git a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.ShapedText.cs b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.ShapedText.cs
+index b2197e3e2850d77f79971d3bc02f8aa31dc9d923..0e275f25cc7143924ad781280d8539909e161949 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.ShapedText.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.ShapedText.cs
+@@ -577,9 +577,20 @@ internal readonly partial struct UnicodeText
+ 
+ 					if (count == 0)
+ 					{
+-						// Even though textRun is nonempty and fontDetails contains a font that can shape all the characters in it,
+-						// shaping may still decide to yield 0 glyphs.
+-						glyphs.AddLast(new Glyph(0, 0, 0, 0));
++						// Shaping can yield no glyph for a nonempty run, such as a lone joiner or variation selector that the font
++						// deletes. The run still gets a zero-width cluster, holding a placeholder that isn't drawn: every character
++						// must belong to a cluster for the line breaking to reach the end of the text.
++						glyphs.AddLast(new Glyph(NoGlyph, 0, 0, 0));
++						clusterBreaks.AddLast(Cluster.Create(
++							text,
++							clusterBreaks.Last?.Value.end ?? 0,
++							shapingRun.end,
++							glyphs.Last!,
++							glyphs.Last!,
++							shapingRun.fontDetails,
++							shapingRun.runIndex,
++							run.characterSpacing,
++							run.hidden));
+ 					}
+ 					else
+ 					{
+diff --git a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
+index aef35f9a7068f56c7acebe6aa014a55e1f548614..97eb7afb6538fbf05ba416082303bfdd7f40397d 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
+@@ -304,6 +304,10 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 	// Positioned glyph in pixel space (offsets/advance already scaled by IFont.Shape).
+ 	private record struct Glyph(ushort GlyphId, float XAdvance, float XOffset, float YOffset);
+ 
++	// The placeholder of a run shaped to no glyph, never drawn. No font has a glyph with this index: a font has at most
++	// 65,535 glyphs, numbered from 0.
++	private const ushort NoGlyph = ushort.MaxValue;
++
+ 	// Run formatting (spacing, hidden, baseline offset, outline) is reached through runIndex rather than copied into
+ 	// every cluster, mirroring WinUI where an LsRun points at its shared TextRunProperties. -1 means no run (ellipsis).
+ 	private record struct Cluster(
+@@ -2725,9 +2729,12 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 				for (var glyphNode = cv.glyphStart; ; glyphNode = glyphNode.Next!)
+ 				{
+ 					ref readonly var glyph = ref glyphNode.ValueRef;
+-					glyphs.Add(glyph.GlyphId);
+-					// GetLinesContent bounds a band's ink with the same y (+ YOffset): keep both in step.
+-					positions.Add(new Vector2(positionAcc.X + glyph.XOffset, positionAcc.Y + glyph.YOffset - clusterBaselineOffset));
++					if (glyph.GlyphId != NoGlyph)
++					{
++						glyphs.Add(glyph.GlyphId);
++						// GetLinesContent bounds a band's ink with the same y (+ YOffset): keep both in step.
++						positions.Add(new Vector2(positionAcc.X + glyph.XOffset, positionAcc.Y + glyph.YOffset - clusterBaselineOffset));
++					}
+ 					positionAcc.X += glyph.XAdvance;
+ 					if (cv.glyphLast == glyphNode)
+ 					{

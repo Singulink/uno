@@ -1,0 +1,26 @@
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichTextBlock/RichTextBlock.cs b/src/Uno.UI/UI/Xaml/Controls/RichTextBlock/RichTextBlock.cs
+index 991f3040f9..7a60b5b99e 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichTextBlock/RichTextBlock.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichTextBlock/RichTextBlock.cs
+@@ -596,7 +596,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 		}
+ 
+ 		// Most text has no link: skip resolving the text position under the pointer.
+-		private Hyperlink? FindHyperlinkAt(PointerRoutedEventArgs e) => HasHyperlink ? HitTestLink(e.GetCurrentPoint(this).Position) : null;
++		private Hyperlink? FindHyperlinkAt(PointerRoutedEventArgs e) => EnsureHasHyperlinks() ? HitTestLink(e.GetCurrentPoint(this).Position) : null;
+ 
+ 		#endregion
+ 
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs b/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
+index 2ea2ff0b2e..650e126a1e 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
+@@ -1536,7 +1536,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 		{
+ #if __SKIA__
+ 			// Most text has no link: skip resolving the character under the pointer.
+-			return HasHyperlink ? ParsedText.GetHyperlinkAt(ToTextPoint(e.GetCurrentPoint(this).Position)) : null;
++			return EnsureHasHyperlinks() ? ParsedText.GetHyperlinkAt(ToTextPoint(e.GetCurrentPoint(this).Position)) : null;
+ #else
+ 			return null;
+ #endif

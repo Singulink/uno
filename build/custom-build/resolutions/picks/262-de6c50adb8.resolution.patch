@@ -1,0 +1,115 @@
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.skia.cs
+index 839a64b3cf87106851f30f5d71027f3dab5126f0..b35be541cf717bf969ce51395e78c2d2be4c5d6e 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.skia.cs
+@@ -1633,6 +1633,41 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			}
+ 		}
+ 
++		// The TextBox refuses a character typed in the middle of its text, and the keyboard types the next one before the
++		// dispatcher runs: the caret is already back where the refused edit started, so the next one lands there.
++		[TestMethod]
++		[RunsOnUIThread]
++		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
++		public async Task When_Browser_Input_Refused_Then_Next_Key_Follows_At_Once()
++		{
++			var SUT = await LoadFocusedForBrowserIme("abc");
++			SUT.BeforeTextChanging += (_, e) => e.Cancel = e.NewText.Contains('x');
++			try
++			{
++				SUT.Select(1, 0);
++				await UITestHelper.WaitFor(() => GetHiddenInputState() == "abc|1", timeoutMS: 3000, message: "the caret should reach the hidden input");
++
++				InvokeBrowserJs("(function(){const t=document.getElementById('uno-input');" + NativeInput("axbc", 2, "insertText") + "return 'ok';})()");
++
++				Assert.AreEqual("abc", SUT.Text);
++				Assert.AreEqual(1, SUT.SelectionStart);
++				Assert.AreEqual("abc|1", GetHiddenInputState());
++
++				// The keyboard inserts its next character at the input's caret.
++				InvokeBrowserJs("(function(){const t=document.getElementById('uno-input');const c=t.selectionStart;t.value=t.value.substring(0,c)+'y'+t.value.substring(c);t.setSelectionRange(c+1,c+1);t.dispatchEvent(new InputEvent('input',{inputType:'insertText',data:'y'}));return 'ok';})()");
++				await WindowHelper.WaitForIdle();
++
++				Assert.AreEqual("aybc", SUT.Text);
++				Assert.AreEqual(2, SUT.SelectionStart);
++				Assert.AreEqual("aybc|2", GetHiddenInputState());
++			}
++			finally
++			{
++				WindowHelper.WindowContent = null;
++				await WindowHelper.WaitForIdle();
++			}
++		}
++
+ 		// Keeps the browser's own selectionchange events away from the input's handler, so a test can run it itself.
+ 		private static void DetachSelectionChangeHandler()
+ 			=> InvokeBrowserJs("(function(){window.__unoSelectionChange=document.onselectionchange;document.onselectionchange=null;return 'ok';})()");
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBox/TextBoxView.cs b/src/Uno.UI/UI/Xaml/Controls/TextBox/TextBoxView.cs
+index 3747bc3b0e2dd36841d05c57cf511b0aaabe9780..a9f181ea9b0068f96099f807b755605075ab9896 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBox/TextBoxView.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBox/TextBoxView.cs
+@@ -195,7 +195,9 @@ namespace Microsoft.UI.Xaml.Controls
+ 				if (modifiedText != newText)
+ 				{
+ 					SetTextNative(modifiedText);
+-					if (modifiedText == oldText)
++					// The browser host puts the caret back itself, right away (see TextBoxCore.ApplyNativeInput): restoring it
++					// a tick later would move the caret of a key typed in between.
++					if (modifiedText == oldText && Core is not { IsApplyingNativeInput: true })
+ 					{
+ 						// The native textbox received new input -> sent it to uno -> uno changed it back to the original value
+ 						// In that case, SetTextNative will reset the selection and we need to reapply it.
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs
+index 2d0b5c18272264cd4ab2c243bc13b8cef26eb533..72212f7e1deae49ae6f03a55b9d840556d967a01 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.Input.cs
+@@ -69,6 +69,9 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 	private bool _currentlyTyping;
+ 	private bool _suppressCurrentlyTyping;
+ 	private bool _isApplyingNativeInput;
++
++	internal bool IsApplyingNativeInput => _isApplyingNativeInput;
++
+ 	private SelectionDetails _selectionWhenTypingStarted;
+ 	private string _textWhenTypingStarted;
+ 	// Whether the open typing run has changed the text; a run whose keys were all refused or cancelled is no undo step.
+@@ -134,21 +137,25 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 	{
+ 		var textChangesBefore = _textChangeCount;
+ 		var textBefore = Text;
++		var (selectionStartBefore, selectionLengthBefore) = (SelectionStart, SelectionLength);
++		bool refused;
+ 		_isApplyingNativeInput = true;
+ 		try
+ 		{
+ 			// Pending so the text change itself lands the caret here instead of passing through 0.
+ 			SetPendingSelection(selectionStart, selectionLength);
+-
+-			// The native caret belongs to the native text, so a refused edit keeps the TextBox's own selection.
+-			if (TextBoxView.UpdateTextFromNative(text))
++			TextBoxView.UpdateTextFromNative(text);
++			refused = Text == textBefore && text != textBefore;
++			if (refused)
+ 			{
+-				SelectInternal(selectionStart, selectionLength);
++				// Back where the edit started right away: the next key the browser applies lands at the input's caret. The
++				// input got the TextBox's text back, which moved its caret, so it gets the selection even when unchanged.
++				SelectInternal(selectionStartBefore, selectionLengthBefore);
++				TextBoxView.Select(SelectionStart, SelectionLength);
+ 			}
+ 			else
+ 			{
+-				// The next text change mustn't land on the refused edit's caret.
+-				_pendingSelection = null;
++				SelectInternal(selectionStart, selectionLength);
+ 			}
+ 		}
+ 		finally
+@@ -156,7 +163,6 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
+ 			_isApplyingNativeInput = false;
+ 		}
+ 
+-		var refused = Text == textBefore && text != textBefore;
+ 		OnPlatformTextSynced(refused);
+ 		// A TextChanging handler that changed the text and put it back (a filter, a length limit) is no rejection.
+ 		return !refused || _textChangeCount != textChangesBefore;

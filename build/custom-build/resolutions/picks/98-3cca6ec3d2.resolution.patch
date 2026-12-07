@@ -1,0 +1,163 @@
+diff --git a/src/Uno.UI/FeatureConfiguration.cs b/src/Uno.UI/FeatureConfiguration.cs
+index a0894b9dbf1e3fcfe882df914e294bf7eacc4967..2fef717ada06ee3476903e875afc7e1d36866d64 100644
+--- a/src/Uno.UI/FeatureConfiguration.cs
++++ b/src/Uno.UI/FeatureConfiguration.cs
+@@ -252,8 +252,9 @@ namespace Uno.UI
+ 
+ 			/// <summary>
+ 			/// The memory, in bytes, that the bitmap cache may use for the encoded bytes of images downloaded over http or https,
+-			/// so that an image decoded again after its pixels were released is not downloaded again. Past it, the least
+-			/// recently used are dropped first.
++			/// so that other decode sizes and other BitmapImages decode them without downloading them again. Past it, the least
++			/// recently used are dropped first. A BitmapImage keeps the bytes it downloaded itself, outside this bound, for as long
++			/// as its UriSource stays, as on WinUI.
+ 			/// </summary>
+ 			/// <remarks>
+ 			/// Defaults: 64 MB on desktop, 32 MB on Android, iOS, tvOS and WebAssembly. Lowering it drops what no longer fits.
+@@ -277,7 +278,7 @@ namespace Uno.UI
+ 			/// Enables the bitmap cache: BitmapImages that load the same UriSource with the same decode size share one download
+ 			/// and one decode, and the encoded bytes of downloaded images are kept (see <see cref="MaxBitmapImageCacheBytes"/>).
+ 			/// A shared decode is released like any other once nothing displays it (see <see cref="MaxUndisplayedImageBytes"/>).
+-			/// Turning it off drops the encoded bytes kept.
++			/// Turning it off drops the encoded bytes the cache kept, and a BitmapImage that opens while it is off keeps none.
+ 			/// </summary>
+ 			public static bool EnableBitmapImageCache
+ 			{
+diff --git a/src/Uno.UI/UI/Xaml/Media/ImageData.cs b/src/Uno.UI/UI/Xaml/Media/ImageData.cs
+index 4c4a0f8d6d3b0905a162b5495561cd5f85dcb61b..db21ea803c36b326c15670a5eaa749d95f541233 100644
+--- a/src/Uno.UI/UI/Xaml/Media/ImageData.cs
++++ b/src/Uno.UI/UI/Xaml/Media/ImageData.cs
+@@ -59,6 +59,16 @@ internal partial struct ImageData
+ 	/// </summary>
+ 	internal ImageData AsShared(SharedImageDecode share) => this with { Share = share };
+ 
++	/// <summary>
++	/// The encoded bytes of the download this data was decoded from, for its BitmapImage to keep.
++	/// </summary>
++	public byte[]? Encoded { get; private init; }
++
++	/// <summary>
++	/// Returns this data with the encoded bytes it was decoded from (see <see cref="Encoded"/>).
++	/// </summary>
++	internal ImageData WithEncoded(byte[] encoded) => this with { Encoded = encoded };
++
+ 	public ImageDataKind Kind { get; }
+ 
+ 	public Exception? Error { get; } = null;
+diff --git a/src/Uno.UI/UI/Xaml/Media/Imaging/BitmapImage.cs b/src/Uno.UI/UI/Xaml/Media/Imaging/BitmapImage.cs
+index 1c54db176458eb465d1f6ae595b914e4db6b42b4..e0197fed4f32d158318c0cb4177b00584c118572 100644
+--- a/src/Uno.UI/UI/Xaml/Media/Imaging/BitmapImage.cs
++++ b/src/Uno.UI/UI/Xaml/Media/Imaging/BitmapImage.cs
+@@ -211,6 +211,14 @@ namespace Microsoft.UI.Xaml.Media.Imaging
+ 		// TODO: Introduce LRU caching if needed
+ 		private static readonly Dictionary<string, string> _scaledBitmapPathCache = new();
+ 
++		// The encoded bytes of the image this source downloaded, kept while its source stays, as a WinUI BitmapImage keeps its
++		// ImageCache and so its encoded data (MUX Reference: CImageSource::SetImageCache — imagesource.cpp,
++		// ImageCache::m_encodedImageData — ImageCache.h): decoding it again after its pixels were released downloads
++		// nothing, whatever the caching headers said, and works offline.
++		private (Uri Uri, byte[] Bytes)? _downloaded;
++
++		private protected override void UnloadImageSourceData() => _downloaded = null;
++
+ 		private protected override bool TryOpenSourceAsync(CancellationToken ct, int? targetWidth, int? targetHeight, out Task<ImageData> asyncImage)
+ 		{
+ 			asyncImage = TryOpenSourceAsync(ct);
+@@ -256,6 +264,7 @@ namespace Microsoft.UI.Xaml.Media.Imaging
+ 				var uri = UriSource is { } uriSource ? global::Uno.UI.Xaml.XamlFilePathHelper.NormalizeMsResourceFilesUri(uriSource) : null;
+ 				if (uri is null)
+ 				{
++					_downloaded = null;
+ 					if (_stream is null)
+ 					{
+ 						return ImageData.Empty;
+@@ -307,6 +316,10 @@ namespace Microsoft.UI.Xaml.Media.Imaging
+ 					var useCache = FeatureConfiguration.Image.EnableBitmapImageCache
+ 						&& !CreateOptions.HasFlag(BitmapCreateOptions.IgnoreImageCache);
+ 
++					// Kept also with IgnoreImageCache, as the source's own: only turning the cache off stops keeping them.
++					var keepEncoded = FeatureConfiguration.Image.EnableBitmapImageCache;
++					var kept = keepEncoded && _downloaded is { } downloaded && downloaded.Uri == uri ? downloaded.Bytes : null;
++
+ 					// A cached load is shared by every BitmapImage opening the same key, so it never runs on a single
+ 					// requester's token (cancelling one must not fail the others). Only an uncached load is cancelled with its
+ 					// sole requester.
+@@ -317,7 +330,7 @@ namespace Microsoft.UI.Xaml.Media.Imaging
+ 					{
+ 						share = SharedImageDecode.GetOrStart(
+ 							new BitmapImageCacheKey(uri, decodeWidth, decodeHeight),
+-							() => ImageSourceHelpers.GetImageDataFromUriAsCompositionSurface(uri, CancellationToken.None, decodeWidth, decodeHeight, useEncodedCache: true));
++							() => ImageSourceHelpers.GetImageDataFromUriAsCompositionSurface(uri, CancellationToken.None, decodeWidth, decodeHeight, useEncodedCache: true, kept, keepEncoded: true));
+ 
+ 						share.BeginOpen();
+ 						imageDataTask = share.Load;
+@@ -328,7 +341,7 @@ namespace Microsoft.UI.Xaml.Media.Imaging
+ 						{
+ 							try
+ 							{
+-								return await ImageSourceHelpers.GetImageDataFromUriAsCompositionSurface(uri, ct, decodeWidth, decodeHeight);
++								return await ImageSourceHelpers.GetImageDataFromUriAsCompositionSurface(uri, ct, decodeWidth, decodeHeight, encoded: kept, keepEncoded: keepEncoded);
+ 							}
+ 							catch (Exception e)
+ 							{
+@@ -364,6 +377,9 @@ namespace Microsoft.UI.Xaml.Media.Imaging
+ 							throw;
+ 						}
+ 
++						// Before Publish, whose handlers may change the source, which drops them.
++						_downloaded = imageData.Encoded is { } encoded ? (uri, encoded) : null;
++
+ 						var published = Publish(imageData, version, ct);
+ 						handedOver = published.IsShared;
+ 						return published;
+diff --git a/src/Uno.UI/UI/Xaml/Media/Imaging/ImageSourceHelpers.cs b/src/Uno.UI/UI/Xaml/Media/Imaging/ImageSourceHelpers.cs
+index fa4709f45939726a552d6d9fe8c8cd63e36496f3..f6cc33f951662a182e1f381dc2fb33a773a060c9 100644
+--- a/src/Uno.UI/UI/Xaml/Media/Imaging/ImageSourceHelpers.cs
++++ b/src/Uno.UI/UI/Xaml/Media/Imaging/ImageSourceHelpers.cs
+@@ -142,15 +142,26 @@ internal static partial class ImageSourceHelpers
+ 
+ #if __SKIA__
+ 	/// <param name="useEncodedCache">Whether the encoded bytes of a downloaded image are kept and reused (see <see cref="EncodedImageCache"/>).</param>
+-	public static async Task<ImageData> GetImageDataFromUriAsCompositionSurface(Uri uri, CancellationToken ct, int? targetWidth = null, int? targetHeight = null, bool useEncodedCache = false)
++	/// <param name="encoded">The encoded bytes of <paramref name="uri"/> that its source kept, decoded instead of downloading it again.</param>
++	/// <param name="keepEncoded">Whether the result of a download carries its encoded bytes (<see cref="ImageData.Encoded"/>), for its source to keep.</param>
++	public static async Task<ImageData> GetImageDataFromUriAsCompositionSurface(
++		Uri uri,
++		CancellationToken ct,
++		int? targetWidth = null,
++		int? targetHeight = null,
++		bool useEncodedCache = false,
++		byte[]? encoded = null,
++		bool keepEncoded = false)
+ 	{
+ 		try
+ 		{
+-			useEncodedCache &= EncodedImageCache.CanCache(uri);
++			var canCache = EncodedImageCache.CanCache(uri);
++			useEncodedCache &= canCache;
++			keepEncoded &= canCache;
+ 
+-			if (useEncodedCache && EncodedImageCache.TryGet(uri, out var encoded))
++			if (encoded is not null || (useEncodedCache && EncodedImageCache.TryGet(uri, out encoded)))
+ 			{
+-				return await DecodeAsCompositionSurface(encoded, targetWidth, targetHeight);
++				return Keep(await DecodeAsCompositionSurface(encoded, targetWidth, targetHeight), encoded);
+ 			}
+ 
+ 			byte[] buffer;
+@@ -180,12 +191,14 @@ internal static partial class ImageSourceHelpers
+ 				EncodedImageCache.Add(uri, buffer);
+ 			}
+ 
+-			return data;
++			return Keep(data, buffer);
+ 		}
+ 		catch (Exception e)
+ 		{
+ 			return ImageData.FromError(e);
+ 		}
++
++		ImageData Keep(ImageData data, byte[] bytes) => keepEncoded && data.HasData ? data.WithEncoded(bytes) : data;
+ 	}
+ 
+ 	/// <summary>

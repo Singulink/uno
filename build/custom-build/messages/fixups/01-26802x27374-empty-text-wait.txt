@@ -1,0 +1,10 @@
+test(textblock): Wait for the empty text to load, not to size
+
+#27374 reports WinUI's ActualWidth for a TextBlock: the text's own, 0
+for an empty text whatever its Width. The inherited-input test from
+#26802 waited for a non-zero size and timed out; it waits for IsLoaded
+now.
+
+Fix-up between #26802 and #27374. Upstream it belongs in #26802: the
+wait is right with or without #27374.
+

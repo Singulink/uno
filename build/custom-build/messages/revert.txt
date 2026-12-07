@@ -1,0 +1,32 @@
+Revert the pull requests custom/7 holds at older heads
+
+These pull requests were rewritten (rebased or amended) after custom/7 took them,
+so their copies here can't be brought up to date by picking new commits. They come
+out before the master merge and are cherry-picked again at their pushed heads after
+it. #26641 was closed, superseded by #27022. Custom-only commits that sat on these
+copies come out with them; the ones still needed are picked again after their PR.
+
+- unoplatform/uno#23581: 3 commit(s), pushed head now dbd137714c
+- unoplatform/uno#24152: 7 commit(s), pushed head now db2d0aceef
+- unoplatform/uno#24610: 13 commit(s), pushed head now aa32aee64a
+- unoplatform/uno#25102: 6 commit(s), pushed head now 74d571e3e5
+- unoplatform/uno#25174: 6 commit(s), pushed head now d1bb5c8e78
+- unoplatform/uno#25185: 5 commit(s), pushed head now 9b7a256baf
+- unoplatform/uno#25559: 16 commit(s), pushed head now 4bedbe6fa2
+- unoplatform/uno#25564: 5 commit(s), pushed head now 0e899de84b
+- unoplatform/uno#25566: 8 commit(s), pushed head now f41825b53d
+- unoplatform/uno#25569: 15 commit(s), pushed head now 99b144a637
+- unoplatform/uno#25574: 12 commit(s), pushed head now de691a4009
+- unoplatform/uno#25575: 25 commit(s), pushed head now 2fadd62efb
+- unoplatform/uno#25732: 3 commit(s), pushed head now 074382d8dc
+- unoplatform/uno#25740: 3 commit(s), pushed head now 97180c57bf
+- unoplatform/uno#25867: 5 commit(s), pushed head now 56ea95ef55
+- unoplatform/uno#26005: 3 commit(s), pushed head now d90ad5d4a3
+- unoplatform/uno#26006: 7 commit(s), pushed head now a2d46067be
+- unoplatform/uno#26370: 1 commit(s), pushed head now f7c62a600c
+- unoplatform/uno#26434: 13 commit(s), pushed head now 6e82aa81d1
+- unoplatform/uno#26435: 3 commit(s), pushed head now 0b78614b70
+- unoplatform/uno#26641: 2 commit(s), closed
+- unoplatform/uno#26643: 3 commit(s), pushed head now 7f1175d51e
+- unoplatform/uno#26671: 2 commit(s), pushed head now e9f6a3ae9a
+- unoplatform/uno#26819 (the emoji family, with #25086 and #26829): 24 commit(s), pushed head now 4b876b9400

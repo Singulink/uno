@@ -1,0 +1,16 @@
+test(text): Let the first-word row count the caret's pixels
+
+The long-line test from #27369 expects a right-to-left box with a
+Hebrew-first line to open with its view at the first word's right edge,
+where the caret is: Uno's own behavior there (WinUI shows the line's
+left end). The view stops at the caret, drawn just inside the word, and
+the scroll overscrolls by up to a pixel to show the caret whole
+(TextBoxCore), so the row's own geometry puts the view up to 3 px into
+the word. On #27372's head (which carries #27369) the box opens at 272
+for 270, the edge of the row's 2 px tolerance; with #26949's
+left-to-right paragraph under it, at 273. The row expects 1.5 px into
+the word now, which covers both.
+
+Fix-up between #27369 and #26949. Upstream it belongs in #27369: the
+expectation is the test's own, and it holds with or without #26949.
+

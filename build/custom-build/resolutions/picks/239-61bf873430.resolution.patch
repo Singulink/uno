@@ -1,0 +1,651 @@
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.skia.cs
+index c0e7a28f39f9ed882ea8a1702f002e128265a25b..297e911f98d5e2923afe998211cf2c21585c87d5 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.skia.cs
+@@ -783,6 +783,81 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			}
+ 		}
+ 
++		// The browser reports the composition before syncing its text. The refused text leaves no composition range on the
++		// neighbor at the caret, no undo step, and the input goes back to the TextBox's text once the composition ends.
++		[TestMethod]
++		[RunsOnUIThread]
++		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
++		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++		public async Task When_Browser_Ime_Is_Refused_Then_Range_Stays_On_The_Text()
++		{
++			var SUT = await LoadFocusedForBrowserIme("abcd", maxLength: 4);
++			(int start, int length) changed = default;
++			var ended = new List<(int start, int length)>();
++			SUT.TextCompositionChanged += (_, e) => changed = (e.StartIndex, e.Length);
++			SUT.TextCompositionEnded += (_, e) => ended.Add((e.StartIndex, e.Length));
++			try
++			{
++				SUT.Select(2, 0);
++				await UITestHelper.WaitFor(() => GetHiddenInputState() == "abcd|2", timeoutMS: 3000, message: "the caret should reach the hidden input");
++
++				await ReplayOnHiddenInput(ImeStart());
++				await ReplayOnHiddenInput(ImeCompose(2, 2, "x", "abxcd", 3));
++
++				Assert.AreEqual("abcd", SUT.Text);
++				Assert.AreEqual(2, SUT.SelectionStart);
++				Assert.AreEqual((2, 0), changed);
++
++				await ReplayOnHiddenInput(ImeEnd("x"));
++				await WindowHelper.WaitForIdle();
++
++				Assert.AreEqual("abcd", SUT.Text);
++				Assert.AreEqual("abcd|2", GetHiddenInputState());
++				CollectionAssert.AreEqual(new[] { (2, 0) }, ended);
++
++				SUT.Select(0, 0);
++				await WindowHelper.WaitForIdle();
++				Assert.IsFalse(SUT.CanUndo, "the composition changed nothing");
++			}
++			finally
++			{
++				WindowHelper.WindowContent = null;
++				await WindowHelper.WaitForIdle();
++			}
++		}
++
++		[TestMethod]
++		[RunsOnUIThread]
++		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
++		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++		public async Task When_Browser_Ime_Grows_Past_MaxLength_Then_Range_Stays_On_The_Text()
++		{
++			var SUT = await LoadFocusedForBrowserIme("", maxLength: 3);
++			(int start, int length) changed = default;
++			var ended = new List<(int start, int length)>();
++			SUT.TextCompositionChanged += (_, e) => changed = (e.StartIndex, e.Length);
++			SUT.TextCompositionEnded += (_, e) => ended.Add((e.StartIndex, e.Length));
++			try
++			{
++				await ReplayOnHiddenInput(ImeStart());
++				await ReplayOnHiddenInput(ImeCompose(0, 0, "hel", "hel", 3));
++				await ReplayOnHiddenInput(ImeCompose(0, 3, "hell", "hell", 4));
++
++				Assert.AreEqual("hel", SUT.Text);
++				Assert.AreEqual((0, 3), changed);
++
++				await ReplayOnHiddenInput(ImeEnd("hell"));
++
++				Assert.AreEqual("hel", SUT.Text);
++				CollectionAssert.AreEqual(new[] { (0, 3) }, ended);
++			}
++			finally
++			{
++				WindowHelper.WindowContent = null;
++				await WindowHelper.WaitForIdle();
++			}
++		}
++
+ 		// Text the browser applied (a composition, here) is typing: undo takes it back, as it does a key the TextBox
+ 		// handles.
+ 		[TestMethod]
+@@ -10764,6 +10839,328 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			Assert.IsFalse(SUT.IsComposing);
+ 		}
+ 
++		public enum ImeEnding
++		{
++			Cancel,
++			EmptyUpdate,
++			EmptyCommit,
++			End,
++		}
++
++		[TestMethod]
++		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++		[DataRow("0123456789", 0, 3, "k", 5, false, ImeEnding.Cancel, DisplayName = "Text longer than MaxLength, cancelled")]
++		[DataRow("0123456789", 0, 3, "k", 5, false, ImeEnding.EmptyUpdate, DisplayName = "Text longer than MaxLength, emptied")]
++		[DataRow("0123456789", 0, 3, "k", 5, false, ImeEnding.EmptyCommit, DisplayName = "Text longer than MaxLength, committed empty")]
++		[DataRow("0123456789", 0, 3, "k", 5, false, ImeEnding.End, DisplayName = "Text longer than MaxLength, ended")]
++		[DataRow("01234", 1, 2, "kan", 5, false, ImeEnding.Cancel, DisplayName = "Text at MaxLength, cancelled")]
++		[DataRow("01234", 1, 2, "kan", 5, false, ImeEnding.End, DisplayName = "Text at MaxLength, ended")]
++		[DataRow("01234", 1, 2, "k", 0, true, ImeEnding.Cancel, DisplayName = "Refused by BeforeTextChanging, cancelled")]
++		[DataRow("01234", 1, 2, "k", 0, true, ImeEnding.EmptyCommit, DisplayName = "Refused by BeforeTextChanging, committed empty")]
++		public async Task When_IME_Composition_Over_A_Selection_Is_Refused_Then_Ending_It_Keeps_Text(
++			string text,
++			int selectionStart,
++			int selectionLength,
++			string composed,
++			int maxLength,
++			bool refuseInBeforeTextChanging,
++			ImeEnding ending)
++		{
++			using var _ = new TextBoxFeatureConfigDisposable();
++			var fake = new FakeImeTextBoxExtension();
++			using var imeDisposable = TextBox.SetImeExtensionForTesting(fake);
++
++			var SUT = new TextBox { Text = text, MaxLength = maxLength };
++			var ended = new List<(int start, int length)>();
++			SUT.TextCompositionEnded += (_, e) => ended.Add((e.StartIndex, e.Length));
++			SUT.BeforeTextChanging += (_, e) => e.Cancel = refuseInBeforeTextChanging && e.NewText.Contains(composed);
++			try
++			{
++				WindowHelper.WindowContent = SUT;
++				await WindowHelper.WaitForLoaded(SUT);
++				SUT.Focus(FocusState.Programmatic);
++				SUT.Select(selectionStart, selectionLength);
++				await WindowHelper.WaitForIdle();
++
++				fake.SimulateCompositionStart();
++				fake.SimulateCompositionUpdate(composed);
++				await WindowHelper.WaitForIdle();
++				Assert.AreEqual(text, SUT.Text, "the composition is refused");
++				Assert.AreEqual(0, SUT.Core.CompositionLength, "no composition text is in the TextBox");
++
++				switch (ending)
++				{
++					case ImeEnding.Cancel:
++						fake.SimulateCompositionCancel();
++						break;
++					case ImeEnding.EmptyUpdate:
++						// The IME empties its preedit, for example after the user deletes the composed character.
++						fake.SimulateCompositionUpdate("");
++						await WindowHelper.WaitForIdle();
++						Assert.AreEqual(text, SUT.Text, "emptying the refused composition removes nothing");
++						fake.SimulateCompositionCancel();
++						break;
++					case ImeEnding.EmptyCommit:
++						fake.SimulateCompositionComplete("");
++						break;
++					case ImeEnding.End:
++						fake.SimulateCompositionEnd();
++						break;
++				}
++
++				await WindowHelper.WaitForIdle();
++				Assert.AreEqual(text, SUT.Text, "ending the refused composition removes nothing");
++				CollectionAssert.AreEqual(new[] { (selectionStart, 0) }, ended, "the ended composition has no text");
++			}
++			finally
++			{
++				WindowHelper.WindowContent = null;
++			}
++		}
++
++		[TestMethod]
++		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++		public async Task When_IME_Commit_Fits_After_A_Refused_Update()
++		{
++			using var _ = new TextBoxFeatureConfigDisposable();
++			var fake = new FakeImeTextBoxExtension();
++			using var imeDisposable = TextBox.SetImeExtensionForTesting(fake);
++
++			var SUT = new TextBox { Text = "01234", MaxLength = 5 };
++			var changed = new List<(int start, int length)>();
++			var ended = new List<(int start, int length)>();
++			SUT.TextCompositionChanged += (_, e) => changed.Add((e.StartIndex, e.Length));
++			SUT.TextCompositionEnded += (_, e) => ended.Add((e.StartIndex, e.Length));
++			try
++			{
++				WindowHelper.WindowContent = SUT;
++				await WindowHelper.WaitForLoaded(SUT);
++				SUT.Focus(FocusState.Programmatic);
++				SUT.Select(1, 2);
++				await WindowHelper.WaitForIdle();
++
++				fake.SimulateCompositionStart();
++				fake.SimulateCompositionUpdate("k");
++				await WindowHelper.WaitForIdle();
++				Assert.AreEqual("0k34", SUT.Text);
++
++				fake.SimulateCompositionUpdate("kan");
++				await WindowHelper.WaitForIdle();
++				Assert.AreEqual("0k34", SUT.Text, "the longer reading doesn't fit");
++
++				fake.SimulateCompositionComplete("\u304B\u3093");
++				await WindowHelper.WaitForIdle();
++				Assert.AreEqual("0\u304B\u309334", SUT.Text, "the commit replaces the composition range");
++
++				CollectionAssert.AreEqual(new[] { (1, 1) }, changed, "no change is reported for the refused update");
++				CollectionAssert.AreEqual(new[] { (1, 2) }, ended);
++			}
++			finally
++			{
++				WindowHelper.WindowContent = null;
++			}
++		}
++
++		[TestMethod]
++		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++		public async Task When_IME_Commit_Is_Refused_By_MaxLength()
++		{
++			using var _ = new TextBoxFeatureConfigDisposable();
++			var fake = new FakeImeTextBoxExtension();
++			using var imeDisposable = TextBox.SetImeExtensionForTesting(fake);
++
++			var SUT = new TextBox { Text = "012", MaxLength = 4 };
++			var ended = new List<(int start, int length)>();
++			SUT.TextCompositionEnded += (_, e) => ended.Add((e.StartIndex, e.Length));
++			try
++			{
++				WindowHelper.WindowContent = SUT;
++				await WindowHelper.WaitForLoaded(SUT);
++				SUT.Focus(FocusState.Programmatic);
++				SUT.Select(3, 0);
++				await WindowHelper.WaitForIdle();
++
++				fake.SimulateCompositionStart();
++				fake.SimulateCompositionUpdate("k");
++				await WindowHelper.WaitForIdle();
++				Assert.AreEqual("012k", SUT.Text);
++
++				fake.SimulateCompositionComplete("\u304B\u3093");
++				await WindowHelper.WaitForIdle();
++
++				Assert.AreEqual("012k", SUT.Text, "the commit doesn't fit, so the composition text stays");
++				CollectionAssert.AreEqual(new[] { (3, 1) }, ended, "the ended range is the text that is there");
++			}
++			finally
++			{
++				WindowHelper.WindowContent = null;
++			}
++		}
++
++		// A platform that applies the text itself reports each update before syncing its text. When the TextBox refuses that text,
++		// the range goes back to the text that is really there, so it doesn't end up on a neighbor.
++		[TestMethod]
++		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++		public async Task When_IME_Text_Applied_By_The_Platform_Is_Refused_Then_Range_Stays()
++		{
++			using var _ = new TextBoxFeatureConfigDisposable();
++			var fake = new FakeImeTextBoxExtension();
++			using var imeDisposable = TextBox.SetImeExtensionForTesting(fake);
++
++			var SUT = new TextBox { Text = "abcd", MaxLength = 4 };
++			(int start, int length) changed = default;
++			var ended = new List<(int start, int length)>();
++			SUT.TextCompositionChanged += (_, e) => changed = (e.StartIndex, e.Length);
++			SUT.TextCompositionEnded += (_, e) => ended.Add((e.StartIndex, e.Length));
++			try
++			{
++				WindowHelper.WindowContent = SUT;
++				await WindowHelper.WaitForLoaded(SUT);
++				SUT.Focus(FocusState.Programmatic);
++				SUT.Select(2, 0);
++				await WindowHelper.WaitForIdle();
++
++				fake.SimulateCompositionStart();
++				fake.SimulateCompositionUpdate("x", cursorPosition: 1, textAlreadyApplied: true);
++				((IImeSessionHost)SUT.Core).UpdateTextFromNative("abxcd", 3, 0);
++				await WindowHelper.WaitForIdle();
++
++				Assert.AreEqual("abcd", SUT.Text);
++				Assert.AreEqual(2, SUT.SelectionStart);
++				Assert.AreEqual(0, SUT.Core.CompositionLength);
++				Assert.AreEqual((2, 0), changed, "the last report is the range that is really there");
++
++				fake.SimulateCompositionComplete("x", textAlreadyApplied: true);
++				await WindowHelper.WaitForIdle();
++
++				Assert.AreEqual("abcd", SUT.Text);
++				CollectionAssert.AreEqual(new[] { (2, 0) }, ended);
++			}
++			finally
++			{
++				WindowHelper.WindowContent = null;
++			}
++		}
++
++		[TestMethod]
++		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++		public async Task When_IME_Text_Applied_By_The_Platform_Grows_Past_MaxLength_Then_Range_Stays()
++		{
++			using var _ = new TextBoxFeatureConfigDisposable();
++			var fake = new FakeImeTextBoxExtension();
++			using var imeDisposable = TextBox.SetImeExtensionForTesting(fake);
++
++			var SUT = new TextBox { MaxLength = 3 };
++			var ended = new List<(int start, int length)>();
++			SUT.TextCompositionEnded += (_, e) => ended.Add((e.StartIndex, e.Length));
++			try
++			{
++				WindowHelper.WindowContent = SUT;
++				await WindowHelper.WaitForLoaded(SUT);
++				SUT.Focus(FocusState.Programmatic);
++				await WindowHelper.WaitForIdle();
++
++				fake.SimulateCompositionStart();
++				fake.SimulateCompositionUpdate("hel", cursorPosition: 3, textAlreadyApplied: true);
++				((IImeSessionHost)SUT.Core).UpdateTextFromNative("hel", 3, 0);
++				fake.SimulateCompositionUpdate("hell", cursorPosition: 4, textAlreadyApplied: true);
++				((IImeSessionHost)SUT.Core).UpdateTextFromNative("hell", 4, 0);
++				await WindowHelper.WaitForIdle();
++
++				Assert.AreEqual("hel", SUT.Text);
++				Assert.AreEqual(3, SUT.Core.CompositionLength);
++
++				fake.SimulateCompositionComplete("hell", textAlreadyApplied: true);
++				await WindowHelper.WaitForIdle();
++
++				Assert.AreEqual("hel", SUT.Text);
++				CollectionAssert.AreEqual(new[] { (0, 3) }, ended);
++			}
++			finally
++			{
++				WindowHelper.WindowContent = null;
++			}
++		}
++
++		[TestMethod]
++		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++		public async Task When_IME_Partial_Commit_Applied_By_The_Platform_Is_Refused_Then_Range_Stays()
++		{
++			using var _ = new TextBoxFeatureConfigDisposable();
++			var fake = new FakeImeTextBoxExtension();
++			using var imeDisposable = TextBox.SetImeExtensionForTesting(fake);
++
++			var SUT = new TextBox { Text = "ab", MaxLength = 3 };
++			var ended = new List<(int start, int length)>();
++			SUT.TextCompositionEnded += (_, e) => ended.Add((e.StartIndex, e.Length));
++			try
++			{
++				WindowHelper.WindowContent = SUT;
++				await WindowHelper.WaitForLoaded(SUT);
++				SUT.Focus(FocusState.Programmatic);
++				SUT.Select(2, 0);
++				await WindowHelper.WaitForIdle();
++
++				fake.SimulateCompositionStart();
++				fake.SimulateCompositionUpdate("c", cursorPosition: 1, textAlreadyApplied: true);
++				((IImeSessionHost)SUT.Core).UpdateTextFromNative("abc", 3, 0);
++				fake.SimulateCompositionPartialCommit("c", "de", cursorPosition: 2, textAlreadyApplied: true);
++				((IImeSessionHost)SUT.Core).UpdateTextFromNative("abcde", 5, 0);
++				await WindowHelper.WaitForIdle();
++
++				Assert.AreEqual("abc", SUT.Text);
++				Assert.AreEqual(2, SUT.Core.CompositionStartIndex);
++				Assert.AreEqual(1, SUT.Core.CompositionLength);
++
++				fake.SimulateCompositionComplete("cde", textAlreadyApplied: true);
++				await WindowHelper.WaitForIdle();
++
++				Assert.AreEqual("abc", SUT.Text);
++				CollectionAssert.AreEqual(new[] { (2, 1) }, ended);
++			}
++			finally
++			{
++				WindowHelper.WindowContent = null;
++			}
++		}
++
++		[TestMethod]
++		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25997")]
++		public async Task When_IME_Partial_Commit_Is_Refused_By_MaxLength()
++		{
++			using var _ = new TextBoxFeatureConfigDisposable();
++			var fake = new FakeImeTextBoxExtension();
++			using var imeDisposable = TextBox.SetImeExtensionForTesting(fake);
++
++			var SUT = new TextBox { Text = "01", MaxLength = 4 };
++			try
++			{
++				WindowHelper.WindowContent = SUT;
++				await WindowHelper.WaitForLoaded(SUT);
++				SUT.Focus(FocusState.Programmatic);
++				SUT.Select(2, 0);
++				await WindowHelper.WaitForIdle();
++
++				fake.SimulateCompositionStart();
++				fake.SimulateCompositionUpdate("ab");
++				await WindowHelper.WaitForIdle();
++
++				fake.SimulateCompositionPartialCommit("AB", "cd");
++				await WindowHelper.WaitForIdle();
++				Assert.AreEqual("01AB", SUT.Text, "the committed part fits on its own");
++				Assert.AreEqual(4, SUT.Core.CompositionStartIndex);
++				Assert.AreEqual(0, SUT.Core.CompositionLength);
++
++				fake.SimulateCompositionCancel();
++				await WindowHelper.WaitForIdle();
++				Assert.AreEqual("01AB", SUT.Text, "cancelling keeps the committed part");
++			}
++			finally
++			{
++				WindowHelper.WindowContent = null;
++			}
++		}
++
+ 		[TestMethod]
+ 		public async Task When_IME_Direct_Commit_Without_Composition()
+ 		{
+@@ -11937,6 +12334,12 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 				CompositionCanceled?.Invoke(this, new ImeCompositionEventArgs(string.Empty));
+ 				CompositionEnded?.Invoke(this, EventArgs.Empty);
+ 			}
++
++			public void SimulateCompositionEnd()
++			{
++				IsComposing = false;
++				CompositionEnded?.Invoke(this, EventArgs.Empty);
++			}
+ 		}
+ 
+ 		#endregion
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.IME.cs b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.IME.cs
+index fb22a3ad1aa01e6aa196dd6d0524c8c3e72b7ef8..e35d6164d55a20a706d89268549aa500f8fbddda 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.IME.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.IME.cs
+@@ -17,6 +17,14 @@ internal sealed partial class TextBoxCore : IImeSessionHost
+ 	private int _compositionStartIndex;
+ 	private int _compositionLength;
+ 	private int _compositionResolvedLength;
++	// The selection that the composition's first applied text replaces. Until some composition text is applied, the composition
++	// has no text of its own (_compositionLength is 0), and an empty replacement leaves the selection alone.
++	private int _compositionSelectionLength;
++	private bool _compositionApplied;
++	// A platform that applies the text itself reports each update before syncing its text, which can still be refused: the range
++	// to go back to then, and whether the last update was refused.
++	private (int startIndex, int length, int resolvedLength) _compositionRangeBeforePlatformSync;
++	private bool _wasPlatformSyncRefused;
+ 
+ 	internal bool ShouldSwallowKeyDuringComposition => _isComposing && !_compositionAppliedByPlatform;
+ 
+@@ -195,12 +203,14 @@ internal sealed partial class TextBoxCore : IImeSessionHost
+ 		_compositionAppliedByPlatform = false;
+ 		_platformTextApplyInProgress = false;
+ 		_compositionStartIndex = SelectionStart;
+-		// Initialize from SelectionLength so the first ReplaceCompositionText
+-		// replaces the selected range, matching normal typing behavior.
+-		_compositionLength = SelectionLength;
++		// The first ReplaceCompositionText replaces the selected range, matching normal typing behavior.
++		_compositionSelectionLength = SelectionLength;
++		_compositionLength = 0;
+ 		_compositionResolvedLength = 0;
++		_compositionApplied = false;
++		_wasPlatformSyncRefused = false;
+ 
+-		_host.RaiseTextCompositionStarted(new TextCompositionStartedEventArgs(_compositionStartIndex, _compositionLength));
++		_host.RaiseTextCompositionStarted(new TextCompositionStartedEventArgs(_compositionStartIndex, _compositionSelectionLength));
+ 	}
+ 
+ 	void IImeSessionHost.OnImeCompositionUpdated(string compositionText, int cursorPosition, int resolvedLength, bool textAlreadyApplied, int compositionStart)
+@@ -219,15 +229,17 @@ internal sealed partial class TextBoxCore : IImeSessionHost
+ 			// Mark the session so key events aren't swallowed by the IsComposing check
+ 			// (Android key events are independent of composition events).
+ 			_compositionAppliedByPlatform = true;
++			OnPlatformCompositionUpdate();
+ 			if (compositionStart >= 0)
+ 			{
+ 				// An IME re-composing an existing word starts the composition before the caret.
+ 				_compositionStartIndex = compositionStart;
+ 			}
+ 		}
+-		else
++		else if (!ReplaceCompositionText(compositionText, cursorPosition))
+ 		{
+-			ReplaceCompositionText(compositionText, cursorPosition);
++			// Keep the range on the text that is really there, so clearing or cancelling the composition can't delete a neighbor.
++			return;
+ 		}
+ 
+ 		_compositionLength = compositionText.Length;
+@@ -253,6 +265,7 @@ internal sealed partial class TextBoxCore : IImeSessionHost
+ 		{
+ 			_platformTextApplyInProgress = true;
+ 			_compositionAppliedByPlatform = true;
++			OnPlatformCompositionUpdate();
+ 		}
+ 		else
+ 		{
+@@ -260,7 +273,17 @@ internal sealed partial class TextBoxCore : IImeSessionHost
+ 			var combinedCursorPosition = cursorPosition >= 0
+ 				? committedText.Length + Math.Min(cursorPosition, compositionText.Length)
+ 				: -1;
+-			ReplaceCompositionText(combinedText, combinedCursorPosition);
++			if (!ReplaceCompositionText(combinedText, combinedCursorPosition))
++			{
++				// The committed part goes in on its own when it fits; the composition that follows it is dropped.
++				if (committedText.Length == 0 || !ReplaceCompositionText(committedText))
++				{
++					// Nothing was applied: the range keeps covering the text that is really there.
++					return;
++				}
++
++				compositionText = string.Empty;
++			}
+ 		}
+ 
+ 		_compositionStartIndex = Math.Min(_compositionStartIndex + committedText.Length, Text.Length);
+@@ -279,13 +302,15 @@ internal sealed partial class TextBoxCore : IImeSessionHost
+ 		}
+ 
+ 		TrySetCurrentlyTyping(true);
+-		if (!textAlreadyApplied)
++		var startIndex = _compositionStartIndex;
++		var committedLength = committedText.Length;
++		if (textAlreadyApplied ? _wasPlatformSyncRefused : !ReplaceCompositionText(committedText))
+ 		{
+-			ReplaceCompositionText(committedText);
++			// A refused commit leaves the composition text that was already there, so report that range.
++			startIndex = Math.Min(startIndex, Text.Length);
++			committedLength = Math.Min(_compositionLength, Text.Length - startIndex);
+ 		}
+ 
+-		var startIndex = _compositionStartIndex;
+-		var committedLength = committedText.Length;
+ 		_isComposing = false;
+ 		_compositionAppliedByPlatform = false;
+ 		_compositionLength = 0;
+@@ -348,14 +373,52 @@ internal sealed partial class TextBoxCore : IImeSessionHost
+ 	{
+ 	}
+ 
+-	private void ReplaceCompositionText(string newText, int cursorPosition = -1)
++	// Runs before the update changes the range.
++	private void OnPlatformCompositionUpdate()
+ 	{
++		_compositionRangeBeforePlatformSync = (_compositionStartIndex, _compositionLength, _compositionResolvedLength);
++		_wasPlatformSyncRefused = false;
++		_compositionApplied = true;
++	}
++
++	/// <summary>
++	/// The text the platform synced after reporting a composition update was refused, so no text change ends the platform's text
++	/// apply, and the range goes back to the text that is really there.
++	/// </summary>
++	private void OnPlatformSyncRefused()
++	{
++		_platformTextApplyInProgress = false;
++		if (!_isComposing)
++		{
++			return;
++		}
++
++		(_compositionStartIndex, _compositionLength, _compositionResolvedLength) = _compositionRangeBeforePlatformSync;
++		_wasPlatformSyncRefused = true;
++
++		_host.RaiseTextCompositionChanged(new TextCompositionChangedEventArgs(_compositionStartIndex, _compositionLength));
++		InvalidateTextBoxRender();
++	}
++
++	/// <summary>
++	/// Replaces the composition range with <paramref name="newText"/>, through the user-input path.
++	/// </summary>
++	/// <returns>Whether the replacement was applied: MaxLength or a BeforeTextChanging handler can refuse it, and an empty
++	/// replacement before any composition text was applied leaves the selection it would replace.</returns>
++	private bool ReplaceCompositionText(string newText, int cursorPosition = -1)
++	{
++		if (!_compositionApplied && newText.Length == 0)
++		{
++			return false;
++		}
++
+ 		var text = Text;
+ 		// Clamp indices to text bounds in case the platform modified the text
+ 		// out-of-band (e.g., Android IME autocorrect during a composition session)
+ 		// leaving _compositionStartIndex/_compositionLength stale.
+ 		var startIndex = Math.Min(_compositionStartIndex, text.Length);
+-		var endIndex = Math.Min(_compositionStartIndex + _compositionLength, text.Length);
++		var length = _compositionApplied ? _compositionLength : _compositionSelectionLength;
++		var endIndex = Math.Min(_compositionStartIndex + length, text.Length);
+ 		var replaced = string.Concat(text.AsSpan(0, startIndex), newText, text.AsSpan(endIndex));
+ 
+ 		// Place the caret at the IME-reported cursor position within the composition,
+@@ -365,18 +428,10 @@ internal sealed partial class TextBoxCore : IImeSessionHost
+ 			? Math.Min(cursorPosition, newText.Length)
+ 			: newText.Length;
+ 
+-		_suppressCurrentlyTyping = true;
+-		_clearHistoryOnTextChanged = false;
+-		try
+-		{
+-			_pendingSelection = (startIndex + caretOffset, 0);
+-			ProcessTextInput(replaced);
+-		}
+-		finally
+-		{
+-			_clearHistoryOnTextChanged = true;
+-			_suppressCurrentlyTyping = false;
+-		}
++		_pendingSelection = (startIndex + caretOffset, 0);
++		var applied = ProcessTextInputKeepingHistory(replaced);
++		_compositionApplied |= applied;
++		return applied;
+ 	}
+ 
+ 	/// <summary>
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.cs b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.cs
+index f02ccaf74c25be55fa98d535e396d5668b3c4b79..f976d340386c18ff21f0f88dbf34dec53366f352 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBoxCore/TextBoxCore.cs
+@@ -965,18 +965,19 @@ internal sealed partial class TextBoxCore
+ 	/// <param name="applied">Whether the edit went in: false when MaxLength or a BeforeTextChanging handler refused it.</param>
+ 	internal string ProcessTextInput(string newText, out bool applied, bool limitToMaxLength = true)
+ 	{
++		var isPlatformSync = _platformTextApplyInProgress && !_isInputModifyingText;
++
+ 		if (limitToMaxLength && IsRefusedByMaxLength(newText))
+ 		{
+ #if __SKIA__
+ 			_pendingSelection = null;
+ #endif
+-			// No text change follows, which is what would otherwise end the platform's text apply.
+-			if (!_isInputModifyingText)
++			applied = false;
++			if (isPlatformSync)
+ 			{
+-				_platformTextApplyInProgress = false;
++				OnPlatformSyncRefused();
+ 			}
+ 
+-			applied = false;
+ 			return Text;
+ 		}
+ 
+@@ -1018,6 +1019,11 @@ internal sealed partial class TextBoxCore
+ 			}
+ 		}
+ 
++		if (isPlatformSync && !applied)
++		{
++			OnPlatformSyncRefused();
++		}
++
+ 		return Text; //This may have been modified by BeforeTextChanging, TextChanging, DP callback, etc
+ 	}
+ 

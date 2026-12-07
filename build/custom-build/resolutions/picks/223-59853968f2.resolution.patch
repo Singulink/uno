@@ -1,0 +1,588 @@
+diff --git a/doc/articles/controls/WebView.md b/doc/articles/controls/WebView.md
+index 243cb11637eefceb47beb5b38797f01c6fbae8b6..cc3f3efd236aabc524b746aa627bc396e24a7acc 100644
+--- a/doc/articles/controls/WebView.md
++++ b/doc/articles/controls/WebView.md
+@@ -60,6 +60,33 @@ The browser hides a page from another origin (another site, a `data:` URL, or a
+ - Pages from another origin never raise `NewWindowRequested`, so the new windows their links and scripts open can't be handled by the app.
+ - Pages shown through `SetVirtualHostNameToFolderMapping` report the URL of the file in the app's package (`.../package_<hash>/<folder>/...`) rather than the virtual host URL (such as `http://UnoNativeAssets/index.html`).
+ 
++### Browser features available to pages
++
++Pages shown in a `WebView2` can play media automatically, go fullscreen, play protected (DRM) media and copy to the clipboard, as they could in a browser tab, whatever site they come from. By default, pages from other sites can't use features that need the user's permission, such as the camera, the microphone or the location.
++
++To change which features pages from other sites can use, edit `Uno.UI.FeatureConfiguration.WebView2.PermissionsPolicy` during application startup, before any `WebView2` is created or shown. For example, this stops pages from other sites from playing media automatically and lets pages from `https://example.com` use the camera:
++
++```csharp
++public App()
++{
++    Uno.UI.FeatureConfiguration.WebView2.PermissionsPolicy.Remove("autoplay");
++    Uno.UI.FeatureConfiguration.WebView2.PermissionsPolicy.Add("camera https://example.com");
++    this.InitializeComponent();
++}
++```
++
++Each entry is a [Permissions Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Permissions_Policy) directive in the syntax of the [`allow` attribute](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/iframe#allow) (`feature allowlist`), not that of the `Permissions-Policy` header (`feature=(allowlist)`). The entries are written to the `allow` attribute of the `<iframe>` that shows the web content when a `WebView2` applies its template:
++
++- By default, the list holds `autoplay`, `fullscreen`, `encrypted-media` and `clipboard-write`.
++- A feature name alone applies to every page the web view shows.
++- A feature name followed by an allowlist, such as `camera https://example.com`, is written as is.
++- A later entry for a feature replaces an earlier one, so adding `autoplay 'none'` overrides the default `autoplay` entry and blocks autoplay for every page.
++- A feature without an entry gets the browser's default, which for most features lets pages from the app's own origin use it, such as content shown with `NavigateToString`.
++- When `fullscreen` applies to every page, it's written as the `<iframe>`'s `allowfullscreen` attribute, which browsers read as `fullscreen *`.
++- The browser still asks the user before a page uses a feature that needs permission, such as the camera or the microphone.
++- If the app's server sends a `Permissions-Policy` header that lists a feature, the header's allowlist for it must also include the origins of the pages it's passed to, for example `camera=(self "https://example.com")`. A feature that the header limits to `self` can't be passed to pages from other sites. Features the header doesn't list aren't affected.
++- The setting has no effect on other targets.
++
+ ## Executing JavaScript
+ 
+ When a page is loaded inside the `WebView2` control, you can execute custom JavaScript code. To do this, call the `ExecuteScriptAsync` method:
+diff --git a/doc/articles/feature-flags.md b/doc/articles/feature-flags.md
+index aa678477f34b4b0fb136efab0b9937115b978f0e..c49c3dd5e4a9ee5aa3068211ea24a2fe18359216 100644
+--- a/doc/articles/feature-flags.md
++++ b/doc/articles/feature-flags.md
+@@ -207,6 +207,21 @@ public App()
+ }
+ ```
+ 
++### PermissionsPolicy
++
++The browser features that pages shown in a `WebView2` can use, as Permissions Policy directives written to the `allow` attribute of its `<iframe>` (`fullscreen` for every page as `allowfullscreen`). This is **WebAssembly only**; it is a no-op on other targets. By default it holds `autoplay`, `fullscreen`, `encrypted-media` and `clipboard-write`. Features that need the user's permission, such as the camera, aren't in it, so pages from other sites can't use them unless an entry allows them. Edit it during application startup, before any `WebView2` is created or shown:
++
++```csharp
++public App()
++{
++    Uno.UI.FeatureConfiguration.WebView2.PermissionsPolicy.Remove("autoplay");
++    Uno.UI.FeatureConfiguration.WebView2.PermissionsPolicy.Add("camera https://example.com");
++    this.InitializeComponent();
++}
++```
++
++See [WebView2 → Browser features available to pages](xref:Uno.Controls.WebView2#browser-features-available-to-pages) for how the entries are applied.
++
+ ## `ApplicationData`
+ 
+ On Skia Desktop targets, it is possible to override the default `ApplicationData` folder locations using `WinRTFeatureConfiguration.ApplicationData` properties. For more information, see [related docs here](/articles/features/applicationdata.md#data-location-on-skia-desktop)
+diff --git a/src/Uno.UI.Runtime.WebAssembly.Browser/UI/Xaml/Controls/WebView/BrowserWebViewProvider.cs b/src/Uno.UI.Runtime.WebAssembly.Browser/UI/Xaml/Controls/WebView/BrowserWebViewProvider.cs
+index 5cd0ff76102619822d437978a72998a9bda35b14..6af70406d383c7b818ba50c7e7ae986b2a6a118b 100644
+--- a/src/Uno.UI.Runtime.WebAssembly.Browser/UI/Xaml/Controls/WebView/BrowserWebViewProvider.cs
++++ b/src/Uno.UI.Runtime.WebAssembly.Browser/UI/Xaml/Controls/WebView/BrowserWebViewProvider.cs
+@@ -1,5 +1,6 @@
+ using Microsoft.UI.Xaml.Controls;
+ using Microsoft.Web.WebView2.Core;
++using Uno.UI;
+ using Uno.UI.NativeElementHosting;
+ using Uno.UI.Runtime;
+ using Uno.UI.Xaml.Controls;
+@@ -22,6 +23,8 @@ internal class BrowserWebViewProvider : INativeWebViewProvider
+ 		if (content is null)
+ 		{
+ 			content = BrowserHtmlElement.CreateHtmlElement("iframe");
++			// The policy applies to the documents the frame loads after it is set, so it must precede the first navigation.
++			SetPermissionsPolicy(content);
+ 			// As in WinUI, the browser survives unloads (a reparent re-enters the same WebView2) and goes away with the control.
+ 			content.RemoveFromDomWhenCollected();
+ 			contentPresenter.Content = content;
+@@ -35,4 +38,19 @@ internal class BrowserWebViewProvider : INativeWebViewProvider
+ 		});
+ 		return nativeWebView;
+ 	}
++
++	private static void SetPermissionsPolicy(BrowserHtmlElement frame)
++	{
++		var (allow, allowFullscreen) = WebViewFramePermissions.GetFrameAttributes(FeatureConfiguration.WebView2.PermissionsPolicy);
++
++		if (allow is not null)
++		{
++			frame.SetHtmlAttribute("allow", allow);
++		}
++
++		if (allowFullscreen)
++		{
++			frame.SetHtmlAttribute("allowfullscreen", "");
++		}
++	}
+ }
+diff --git a/src/Uno.UI.Runtime.WebAssembly.Browser/UI/Xaml/Controls/WebView/WebViewFramePermissions.cs b/src/Uno.UI.Runtime.WebAssembly.Browser/UI/Xaml/Controls/WebView/WebViewFramePermissions.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..f8bb956369da1ecb8d5bb464184fb1c6f4b6e27a
+--- /dev/null
++++ b/src/Uno.UI.Runtime.WebAssembly.Browser/UI/Xaml/Controls/WebView/WebViewFramePermissions.cs
+@@ -0,0 +1,74 @@
++#nullable enable
++
++using System;
++using System.Collections.Generic;
++using System.Linq;
++
++namespace Uno.UI.Runtime;
++
++/// <summary>
++/// Builds the permission attributes of the iframe that shows a WebView2 on WebAssembly.
++/// </summary>
++/// <remarks>
++/// It has no browser dependency, so Uno.UI.UnitTests links this file and tests it directly.
++/// </remarks>
++internal static class WebViewFramePermissions
++{
++	private const string Fullscreen = "fullscreen";
++
++	private static readonly char[] _asciiWhitespace = [' ', '\t', '\n', '\f', '\r'];
++
++	/// <summary>
++	/// Returns the value of the iframe's allow attribute, or null if it has no directive, and whether the iframe gets allowfullscreen.
++	/// </summary>
++	/// <param name="policy">The Permissions Policy directives, as in <see cref="FeatureConfiguration.WebView2.PermissionsPolicy"/>.</param>
++	internal static (string? Allow, bool AllowFullscreen) GetFrameAttributes(IEnumerable<string?> policy)
++	{
++		var directives = new List<(string Feature, string Allowlist, bool IsForEveryOrigin)>();
++		var indexes = new Dictionary<string, int>(StringComparer.Ordinal);
++
++		foreach (var entry in policy)
++		{
++			if (entry is null)
++			{
++				continue;
++			}
++
++			// Split as the browser splits the attribute, so that a directive is read here as the browser will read it.
++			foreach (var text in entry.Split(';'))
++			{
++				var tokens = text.Split(_asciiWhitespace, StringSplitOptions.RemoveEmptyEntries);
++				if (tokens.Length == 0)
++				{
++					continue;
++				}
++
++				// A bare feature would only be allowed for the frame's declared origin (its src, or the app's own origin without one),
++				// so it's written with *.
++				var directive = tokens.Length == 1
++					? (tokens[0], "*", true)
++					: (tokens[0], string.Join(' ', tokens, 1, tokens.Length - 1), Array.IndexOf(tokens, "*", 1) != -1);
++
++				// The browser keeps the first directive for a feature; replace it here so a later entry, such as an added
++				// autoplay 'none', overrides a default.
++				if (indexes.TryGetValue(tokens[0], out var index))
++				{
++					directives[index] = directive;
++				}
++				else
++				{
++					indexes.Add(tokens[0], directives.Count);
++					directives.Add(directive);
++				}
++			}
++		}
++
++		// allowfullscreen alone means fullscreen for every origin, and Chrome warns when allow has a fullscreen directive as well.
++		var allowFullscreen = indexes.TryGetValue(Fullscreen, out var fullscreenIndex) && directives[fullscreenIndex].IsForEveryOrigin;
++		var allow = string.Join("; ", directives
++			.Where(directive => !(allowFullscreen && directive.Feature == Fullscreen))
++			.Select(directive => $"{directive.Feature} {directive.Allowlist}"));
++
++		return (allow.Length > 0 ? allow : null, allowFullscreen);
++	}
++}
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_WebView2.uno.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_WebView2.uno.cs
+index 00c7f4f433aa82cd3ebe3d0f34009984394cb08e..aa452587a6037bd5bd5774f0f2de5b4bb505c8ed 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_WebView2.uno.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_WebView2.uno.cs
+@@ -8,6 +8,7 @@ using Microsoft.Web.WebView2.Core;
+ using System.Diagnostics;
+ using System.Runtime.CompilerServices;
+ using Microsoft.UI.Xaml.Markup;
++using System.Text;
+ using Microsoft.UI.Xaml.Media;
+ using Uno.UI.NativeElementHosting;
+ using Uno.UI.RuntimeTests.Helpers;
+@@ -68,6 +69,89 @@ public class Given_WebView2
+ 		Assert.AreEqual("\"red\"", color);
+ 	}
+ 
++	[TestMethod]
++	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25739")]
++	public async Task When_Showing_Cross_Origin_Content_Then_It_Can_Use_Browser_Tab_Features()
++	{
++		var frame = await ShowCrossOriginContent();
++
++		Assert.AreEqual("autoplay *; encrypted-media *; clipboard-write *", frame.Allow);
++		Assert.IsTrue(frame.HasAllowFullscreen, "The frame should allow fullscreen for every origin through the allowfullscreen attribute.");
++
++		if (frame.AllowedFeatures is not null)
++		{
++			// Chrome allows picture-in-picture for every origin by default.
++			Assert.AreEqual("autoplay fullscreen encrypted-media picture-in-picture clipboard-write", frame.AllowedFeatures);
++		}
++	}
++
++	[TestMethod]
++	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25739")]
++	public async Task When_Permissions_Policy_Changed_Then_New_Web_View_Uses_It()
++	{
++		var policy = FeatureConfiguration.WebView2.PermissionsPolicy;
++		var defaultPolicy = policy.ToArray();
++
++		try
++		{
++			policy.Remove("fullscreen");
++			policy.Add("camera");
++			policy.Add("microphone https://example.com");
++
++			// The browser splits a directive on any ASCII whitespace, not only spaces.
++			policy.Add("geolocation\nhttps://example.com");
++
++			var frame = await ShowCrossOriginContent();
++
++			Assert.AreEqual(
++				"autoplay *; encrypted-media *; clipboard-write *; camera *; microphone https://example.com; geolocation https://example.com",
++				frame.Allow);
++			Assert.IsFalse(frame.HasAllowFullscreen, "The frame should not allow fullscreen through the allowfullscreen attribute.");
++
++			if (frame.AllowedFeatures is not null)
++			{
++				// The microphone and the location are delegated to another origin only.
++				Assert.AreEqual("autoplay encrypted-media picture-in-picture clipboard-write camera", frame.AllowedFeatures);
++			}
++		}
++		finally
++		{
++			RestorePermissionsPolicy(defaultPolicy);
++		}
++	}
++
++	[TestMethod]
++	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25739")]
++	public async Task When_Default_Feature_Added_Again_Then_Added_Entry_Wins()
++	{
++		var policy = FeatureConfiguration.WebView2.PermissionsPolicy;
++		var defaultPolicy = policy.ToArray();
++
++		try
++		{
++			// The browser would keep the first directive for a feature, so the default entries must be replaced, not repeated.
++			policy.Add("autoplay 'none'");
++			policy.Add("fullscreen 'none'");
++
++			var frame = await ShowCrossOriginContent();
++
++			Assert.AreEqual("autoplay 'none'; fullscreen 'none'; encrypted-media *; clipboard-write *", frame.Allow);
++			Assert.IsFalse(frame.HasAllowFullscreen, "The frame should not allow fullscreen through the allowfullscreen attribute.");
++
++			if (frame.AllowedFeatures is not null)
++			{
++				Assert.AreEqual("encrypted-media picture-in-picture clipboard-write", frame.AllowedFeatures);
++			}
++		}
++		finally
++		{
++			RestorePermissionsPolicy(defaultPolicy);
++		}
++	}
++
+ 	[TestMethod]
+ 	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+ 	public async Task When_Collected_Then_Native_Iframe_Is_Removed()
+@@ -947,5 +1031,81 @@ public class Given_WebView2
+ 	private static string ReadMarker(string elementId)
+ 		=> WasmSemanticDomHelper.InvokeBrowserJs(
+ 			$"(function(){{var body = document.getElementById('{elementId}')?.contentDocument?.body; return body ? (body.dataset.marker || '') : '';}})()");
++
++	// Shows a document with an opaque origin, so cross-origin to the app, and returns its frame's attributes and the features
++	// the document reports it may use. Only Chromium tells the latter, so it's null in other browsers.
++	private static async Task<(string Allow, bool HasAllowFullscreen, string AllowedFeatures)> ShowCrossOriginContent()
++	{
++		const string Probe = """
++			<script>
++			var policy = document.featurePolicy;
++			var features = ['autoplay', 'fullscreen', 'encrypted-media', 'picture-in-picture', 'clipboard-write', 'clipboard-read',
++				'camera', 'microphone', 'geolocation'];
++			var allowed = policy ? features.filter(f => policy.allowsFeature(f)).join(' ') : '?';
++			parent.postMessage({ unoAllowedFeatures: allowed }, '*');
++			</script>
++			""";
++
++		var webView = new WebView2 { Width = 200, Height = 200 };
++
++		try
++		{
++			await UITestHelper.Load(webView);
++			await webView.EnsureCoreWebView2Async();
++			var elementId = GetIframeElementId(webView);
++
++			WasmSemanticDomHelper.InvokeBrowserJs($$"""
++				(function () {
++					window.__unoAllowedFeatures = null;
++					window.__unoAllowedFeaturesListener = function (e) {
++						if (e.source === document.getElementById('{{elementId}}').contentWindow && e.data && e.data.unoAllowedFeatures !== undefined) {
++							window.__unoAllowedFeatures = e.data.unoAllowedFeatures;
++						}
++					};
++					window.addEventListener('message', window.__unoAllowedFeaturesListener);
++					return '';
++				})()
++				""");
++
++			webView.CoreWebView2.Navigate("data:text/html;base64," + Convert.ToBase64String(Encoding.UTF8.GetBytes(Probe)));
++
++			static string ReadReport()
++				=> WasmSemanticDomHelper.InvokeBrowserJs("(function(){var f=window.__unoAllowedFeatures;return f===null?'':'allowed:'+f;})()");
++
++			await TestServices.WindowHelper.WaitFor(
++				() => ReadReport().Length > 0,
++				timeoutMS: 10000,
++				message: "The cross-origin document should report the features it may use.");
++
++			var allowedFeatures = ReadReport()["allowed:".Length..];
++			var allow = WasmSemanticDomHelper.InvokeBrowserJs($"(function(){{return document.getElementById('{elementId}').getAttribute('allow') ?? '';}})()");
++			var hasAllowFullscreen = WasmSemanticDomHelper.InvokeBrowserJs(
++				$"(function(){{return document.getElementById('{elementId}').hasAttribute('allowfullscreen') ? '1' : '0';}})()") == "1";
++
++			return (allow, hasAllowFullscreen, allowedFeatures == "?" ? null : allowedFeatures);
++		}
++		finally
++		{
++			WasmSemanticDomHelper.InvokeBrowserJs("""
++				(function () {
++					window.removeEventListener('message', window.__unoAllowedFeaturesListener);
++					delete window.__unoAllowedFeaturesListener;
++					delete window.__unoAllowedFeatures;
++					return '';
++				})()
++				""");
++			TestServices.WindowHelper.WindowContent = null;
++		}
++	}
++
++	private static void RestorePermissionsPolicy(string[] directives)
++	{
++		var policy = FeatureConfiguration.WebView2.PermissionsPolicy;
++		policy.Clear();
++		foreach (var directive in directives)
++		{
++			policy.Add(directive);
++		}
++	}
+ }
+ #endif
+diff --git a/src/Uno.UI.UnitTests/Uno.UI.UnitTests.csproj b/src/Uno.UI.UnitTests/Uno.UI.UnitTests.csproj
+index 5e2051856d478573465c499cf5f461fa9e6d54ac..6ef38fc865ac7989ff79d51070efd48c4063fabd 100644
+--- a/src/Uno.UI.UnitTests/Uno.UI.UnitTests.csproj
++++ b/src/Uno.UI.UnitTests/Uno.UI.UnitTests.csproj
+@@ -136,6 +136,10 @@
+ 		<!-- Pure logic split out of the iOS photo picker, which needs a photo library. -->
+ 		<Compile Include="..\Uno.WinRT\Storage\Pickers\Internal\PhotoPickerRepresentation.iOS.cs" Link="Windows_Storage\PhotoPickerRepresentation.iOS.cs" />
+ 		<Compile Include="..\Uno.WinRT\Storage\Pickers\Internal\PhotoPickerType.iOS.cs" Link="Windows_Storage\PhotoPickerType.iOS.cs" />
++		<!-- Pure parsing split out of the WebAssembly WebView2 provider, so it's testable without a browser (same reason as above). -->
++		<Compile Include="..\Uno.UI.Runtime.WebAssembly.Browser\UI\Xaml\Controls\WebView\WebViewFramePermissions.cs">
++			<Link>Windows_UI_XAML_Controls\WebView2Tests\WebViewFramePermissions.cs</Link>
++		</Compile>
+ 	</ItemGroup>
+ 	<ItemGroup>
+ 		<!--
+diff --git a/src/Uno.UI.UnitTests/Windows_UI_XAML_Controls/WebView2Tests/Given_WebViewFramePermissions.cs b/src/Uno.UI.UnitTests/Windows_UI_XAML_Controls/WebView2Tests/Given_WebViewFramePermissions.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..da8843b7730ad9d87708b558afa98c7524d57de6
+--- /dev/null
++++ b/src/Uno.UI.UnitTests/Windows_UI_XAML_Controls/WebView2Tests/Given_WebViewFramePermissions.cs
+@@ -0,0 +1,158 @@
++#nullable enable
++
++using System.Collections.Generic;
++using Microsoft.VisualStudio.TestTools.UnitTesting;
++using Uno.UI.Runtime;
++
++namespace Uno.UI.Tests.WebView2Tests;
++
++[UITestClass]
++public class Given_WebViewFramePermissions
++{
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25739")]
++	public void When_Default_Policy()
++	{
++		var (allow, allowFullscreen) = WebViewFramePermissions.GetFrameAttributes(FeatureConfiguration.WebView2.PermissionsPolicy);
++
++		Assert.AreEqual("autoplay *; encrypted-media *; clipboard-write *", allow);
++		Assert.IsTrue(allowFullscreen);
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25739")]
++	public void When_Feature_Alone_Then_Every_Origin()
++	{
++		var (allow, _) = WebViewFramePermissions.GetFrameAttributes(["camera"]);
++
++		Assert.AreEqual("camera *", allow);
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25739")]
++	public void When_Feature_With_Allowlist_Then_Written_As_Is()
++	{
++		var (allow, _) = WebViewFramePermissions.GetFrameAttributes(["camera https://a.example 'self'", "autoplay 'none'"]);
++
++		Assert.AreEqual("camera https://a.example 'self'; autoplay 'none'", allow);
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25739")]
++	[DataRow("camera\thttps://a.example")]
++	[DataRow("camera\nhttps://a.example")]
++	[DataRow("camera\fhttps://a.example")]
++	[DataRow("camera\rhttps://a.example")]
++	[DataRow("  camera   https://a.example  ")]
++	public void When_Separated_By_Ascii_Whitespace_Then_Single_Spaces(string entry)
++	{
++		var (allow, _) = WebViewFramePermissions.GetFrameAttributes([entry]);
++
++		Assert.AreEqual("camera https://a.example", allow);
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25739")]
++	public void When_Other_Whitespace_Then_Not_Split()
++	{
++		// The browser splits only on ASCII whitespace, so a no-break space stays part of the feature name.
++		var (allow, _) = WebViewFramePermissions.GetFrameAttributes(["camera\u00A0https://a.example"]);
++
++		Assert.AreEqual("camera\u00A0https://a.example *", allow);
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25739")]
++	public void When_Entry_Holds_Several_Directives_Then_Split_On_Semicolons()
++	{
++		var (allow, _) = WebViewFramePermissions.GetFrameAttributes(["camera; microphone https://a.example;;geolocation"]);
++
++		Assert.AreEqual("camera *; microphone https://a.example; geolocation *", allow);
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25739")]
++	public void When_Null_Or_Empty_Entries_Then_Skipped()
++	{
++		var (allow, allowFullscreen) = WebViewFramePermissions.GetFrameAttributes([null, "", " ", ";", " ; \t", "camera"]);
++
++		Assert.AreEqual("camera *", allow);
++		Assert.IsFalse(allowFullscreen);
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25739")]
++	public void When_No_Directive_Then_No_Attribute()
++	{
++		var (allow, allowFullscreen) = WebViewFramePermissions.GetFrameAttributes([null, " "]);
++
++		Assert.IsNull(allow);
++		Assert.IsFalse(allowFullscreen);
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25739")]
++	public void When_Feature_Repeated_Then_Later_Entry_Replaces_Earlier()
++	{
++		var (allow, _) = WebViewFramePermissions.GetFrameAttributes(["autoplay", "camera", "autoplay 'none'"]);
++
++		Assert.AreEqual("autoplay 'none'; camera *", allow);
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25739")]
++	public void When_Default_Feature_Added_Again_Then_Added_Entry_Wins()
++	{
++		var policy = new List<string?>(FeatureConfiguration.WebView2.PermissionsPolicy) { "autoplay 'none'" };
++
++		var (allow, _) = WebViewFramePermissions.GetFrameAttributes(policy);
++
++		Assert.AreEqual("autoplay 'none'; encrypted-media *; clipboard-write *", allow);
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25739")]
++	[DataRow("fullscreen")]
++	[DataRow("fullscreen *")]
++	[DataRow("fullscreen https://a.example *")]
++	public void When_Fullscreen_For_Every_Origin_Then_Only_AllowFullscreen(string entry)
++	{
++		var (allow, allowFullscreen) = WebViewFramePermissions.GetFrameAttributes(["autoplay", entry]);
++
++		Assert.AreEqual("autoplay *", allow);
++		Assert.IsTrue(allowFullscreen);
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25739")]
++	[DataRow("fullscreen https://a.example")]
++	[DataRow("fullscreen 'self'")]
++	[DataRow("fullscreen 'none'")]
++	public void When_Fullscreen_Restricted_Then_No_AllowFullscreen(string entry)
++	{
++		var (allow, allowFullscreen) = WebViewFramePermissions.GetFrameAttributes([entry]);
++
++		Assert.AreEqual(entry, allow);
++		Assert.IsFalse(allowFullscreen);
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25739")]
++	public void When_Fullscreen_Blocked_After_Allowed_Then_No_AllowFullscreen()
++	{
++		var (allow, allowFullscreen) = WebViewFramePermissions.GetFrameAttributes(["fullscreen", "fullscreen 'none'"]);
++
++		Assert.AreEqual("fullscreen 'none'", allow);
++		Assert.IsFalse(allowFullscreen);
++	}
++
++	[TestMethod]
++	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25739")]
++	public void When_Fullscreen_Allowed_After_Blocked_Then_AllowFullscreen()
++	{
++		var (allow, allowFullscreen) = WebViewFramePermissions.GetFrameAttributes(["fullscreen 'none'", "fullscreen"]);
++
++		Assert.IsNull(allow);
++		Assert.IsTrue(allowFullscreen);
++	}
++}
+diff --git a/src/Uno.UI/FeatureConfiguration.cs b/src/Uno.UI/FeatureConfiguration.cs
+index d2caa603f4348f2bae9ad57087ac3eab2df8b08f..08bded210b0bf5aa54a3805892400036f4f68bb9 100644
+--- a/src/Uno.UI/FeatureConfiguration.cs
++++ b/src/Uno.UI/FeatureConfiguration.cs
+@@ -531,6 +531,36 @@ namespace Uno.UI
+ 			/// enabled. Set to <c>true</c> to always use a credentialless iframe, or to <c>false</c> to never use one.</para>
+ 			/// </remarks>
+ 			public static bool? Credentialless { get; set; }
++
++			/// <summary>
++			/// The browser features that pages shown in a <see cref="Microsoft.UI.Xaml.Controls.WebView2"/> can use, as Permissions
++			/// Policy directives.
++			/// </summary>
++			/// <remarks>
++			/// <para><b>WebAssembly only.</b> It is a no-op on every other target.</para>
++			/// <para>By default, pages can play media automatically, go fullscreen, play protected (DRM) media and copy to the clipboard,
++			/// as they could in a browser tab, whatever site they come from: the list holds <c>autoplay</c>, <c>fullscreen</c>,
++			/// <c>encrypted-media</c> and <c>clipboard-write</c>. Features that need the user's permission, such as <c>camera</c> or
++			/// <c>microphone</c>, aren't in the list, so pages from other sites can't use them.</para>
++			/// <para>Each entry is a directive in the syntax of the <c>iframe</c> <c>allow</c> attribute (<c>feature allowlist</c>),
++			/// written to that attribute when a <c>WebView2</c> applies its template and creates its <c>iframe</c>, so changes apply
++			/// to the iframes created afterwards. A feature name alone applies to every page the web view shows, and a feature name
++			/// followed by an allowlist, such as <c>camera https://example.com</c>, is written as is. A later entry for a feature
++			/// replaces an earlier one, so adding <c>autoplay 'none'</c> overrides the default <c>autoplay</c> entry and blocks
++			/// autoplay for every page. A feature without an entry gets the browser's default, which for most features lets pages
++			/// from the app's own origin use it, such as content shown with <c>NavigateToString</c>. When <c>fullscreen</c> applies
++			/// to every page, it is written as the <c>allowfullscreen</c> attribute, which browsers read as <c>fullscreen *</c>.</para>
++			/// <para>The browser still asks the user before a page uses a feature that needs permission. If the app's server sends a
++			/// <c>Permissions-Policy</c> header that lists a feature, the header must also allow it for the origins of the pages it's
++			/// passed to; features the header doesn't list aren't affected.</para>
++			/// </remarks>
++			public static IList<string> PermissionsPolicy { get; } = new List<string>
++			{
++				"autoplay",
++				"fullscreen",
++				"encrypted-media",
++				"clipboard-write",
++			};
+ 		}
+ 
+ 		public static class Xaml

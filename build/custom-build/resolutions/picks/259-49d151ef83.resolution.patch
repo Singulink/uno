@@ -1,0 +1,145 @@
+diff --git a/src/Uno.UI.Runtime.WebAssembly.Browser/ts/Runtime/BrowserInvisibleTextBoxViewExtension.ts b/src/Uno.UI.Runtime.WebAssembly.Browser/ts/Runtime/BrowserInvisibleTextBoxViewExtension.ts
+index 992ff8d7805887fd2246648f2032caa44cc29f5b..bfbf14fa15bb829260ae81c41e1949b55a2ccbaf 100644
+--- a/src/Uno.UI.Runtime.WebAssembly.Browser/ts/Runtime/BrowserInvisibleTextBoxViewExtension.ts
++++ b/src/Uno.UI.Runtime.WebAssembly.Browser/ts/Runtime/BrowserInvisibleTextBoxViewExtension.ts
+@@ -784,6 +784,7 @@
+ 			}
+ 
+ 			const existingInput = BrowserInvisibleTextBoxViewExtension.inputElement;
++			const wasComposing = BrowserInvisibleTextBoxViewExtension.isCompositionReported;
+ 			if (existingInput != null && BrowserInvisibleTextBoxViewExtension.canRetarget(existingInput, isPassword, acceptsReturn)) {
+ 				// Reuse the shared input in place: mobile browsers keep the soft keyboard up across
+ 				// a TextBox-to-TextBox move only while an editable element stays focused throughout.
+@@ -815,6 +816,16 @@
+ 
+ 			BrowserInvisibleTextBoxViewExtension.currentHandle = Number(handle);
+ 
++			// The replaced input's compositionend is ignored (see isActiveComposition), so a composition still open on it
++			// ends here: the same TextBox re-entered (a tap changing its focus state mid-word) would otherwise stay composing.
++			if (wasComposing) {
++				if (WebAssemblyThreading.isThreadingEnabled()) {
++					BrowserInvisibleTextBoxViewExtension.enqueue(() => BrowserInvisibleTextBoxViewExtension._imeExports.OnCompositionEndedAsync());
++				} else {
++					BrowserInvisibleTextBoxViewExtension._imeExports.OnCompositionEnded();
++				}
++			}
++
+ 			// Set for whichever element ends up live: the shared input is reused across TextBoxes, so tagging
+ 			// it only on creation leaves the policy unreported for every retargeted entry session. Inspectable
+ 			// from the Web Inspector when diagnosing keyboard or IME placement reports.
+@@ -890,15 +901,23 @@
+ 		private static detachCore() {
+ 			BrowserInvisibleTextBoxViewExtension.detachGeneration++;
+ 			BrowserInvisibleTextBoxViewExtension.currentHandle = 0;
+-			// Focus left the text inputs: a line break that comes after this is not the last keydown's.
+-			BrowserInvisibleTextBoxViewExtension.lastKeyDownEnterCode = "";
+-			BrowserInvisibleTextBoxViewExtension.lastKeyDownNamedEnter = false;
++			const wasComposing = BrowserInvisibleTextBoxViewExtension.isCompositionReported;
+ 			// Blur explicitly before removing: the .blur() method dispatches synchronously, so it
+ 			// lands inside the suppression window. WebKit can otherwise defer the implicit blur that
+ 			// fires on element removal past that window, which would clear the wrong TextBox's focus.
+ 			BrowserInvisibleTextBoxViewExtension.inputElement?.blur();
+ 			BrowserInvisibleTextBoxViewExtension.inputElement?.remove();
+ 			BrowserInvisibleTextBoxViewExtension.inputElement = null;
++			// The removed input's compositionend is ignored, so a composition still open on it ends here: when the TextBox
++			// keeps focus (accessibility handing it over to its semantic element), nothing else would end it.
++			if (wasComposing) {
++				BrowserInvisibleTextBoxViewExtension.resetComposition();
++				if (WebAssemblyThreading.isThreadingEnabled()) {
++					BrowserInvisibleTextBoxViewExtension.enqueue(() => BrowserInvisibleTextBoxViewExtension._imeExports.OnCompositionEndedAsync());
++				} else {
++					BrowserInvisibleTextBoxViewExtension._imeExports.OnCompositionEnded();
++				}
++			}
+ 		}
+ 
+ 		public static blur(handle: number) {
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.skia.cs
+index a3a5a852a3b5928dc2692578670a9798a8730c8f..5675cafde9487b3e6e816a096c89dded96786e15 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_TextBox.skia.cs
+@@ -1292,6 +1292,84 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
+ 			}
+ 		}
+ 
++		// A tap re-enters a TextBox that got keyboard focus (Tab, a focus-next helper) with pointer focus, which replaces
++		// the hidden input while the keyboard is composing. The browser's compositionend for the replaced input is ignored,
++		// so the composition ends with the replacement.
++		[TestMethod]
++		[RunsOnUIThread]
++		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
++		public async Task When_Browser_Ime_Same_TextBox_Refocused_During_Composition()
++		{
++			DisableAccessibility();
++			var SUT = new TextBox { Width = 300 };
++			var ended = 0;
++			SUT.TextCompositionEnded += (_, _) => ended++;
++			await UITestHelper.Load(SUT);
++			SUT.Focus(FocusState.Keyboard);
++			await UITestHelper.WaitFor(() => GetHiddenInputState() == "|0", timeoutMS: 3000, message: "the hidden input should be attached");
++			try
++			{
++				await ReplayOnHiddenInput(ImeStart());
++				await ReplayOnHiddenInput(ImeCompose(0, 0, "hello", "hello", 5));
++				Assert.IsTrue(SUT.IsComposing);
++
++				SUT.Focus(FocusState.Pointer);
++				await WindowHelper.WaitForIdle();
++
++				Assert.AreEqual(FocusState.Pointer, SUT.FocusState);
++				Assert.IsFalse(SUT.IsComposing);
++				Assert.AreEqual(1, ended);
++				Assert.AreEqual("hello", SUT.Text);
++				Assert.AreEqual("hello|5", GetHiddenInputState());
++
++				await ReplayOnHiddenInput(ImeStart());
++				await ReplayOnHiddenInput(ImeCompose(5, 5, "!", "hello!", 6));
++				await ReplayOnHiddenInput(ImeEnd("!"));
++
++				Assert.AreEqual("hello!", SUT.Text);
++				Assert.AreEqual(6, SUT.SelectionStart);
++				Assert.IsFalse(SUT.IsComposing);
++				Assert.AreEqual(2, ended);
++			}
++			finally
++			{
++				WindowHelper.WindowContent = null;
++				await WindowHelper.WaitForIdle();
++			}
++		}
++
++		// Accessibility hands a focused TextBox over to its semantic element by removing the hidden input while the
++		// TextBox keeps focus. The browser's compositionend for the removed input is ignored, so the composition ends
++		// with the removal.
++		[TestMethod]
++		[RunsOnUIThread]
++		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
++		public async Task When_Browser_Ime_Input_Detached_During_Composition()
++		{
++			var SUT = await LoadFocusedForBrowserIme("");
++			var ended = 0;
++			SUT.TextCompositionEnded += (_, _) => ended++;
++			try
++			{
++				await ReplayOnHiddenInput(ImeStart());
++				await ReplayOnHiddenInput(ImeCompose(0, 0, "hello", "hello", 5));
++				Assert.IsTrue(SUT.IsComposing);
++
++				InvokeBrowserJs("(function(){globalThis.Uno.UI.Runtime.BrowserInvisibleTextBoxViewExtension.detach();return 'ok';})()");
++				await WindowHelper.WaitForIdle();
++
++				Assert.AreEqual("missing", GetHiddenInputState());
++				Assert.IsFalse(SUT.IsComposing);
++				Assert.AreEqual(1, ended);
++				Assert.AreEqual("hello", SUT.Text);
++			}
++			finally
++			{
++				WindowHelper.WindowContent = null;
++				await WindowHelper.WaitForIdle();
++			}
++		}
++
+ 		// Keeps the browser's own selectionchange events away from the input's handler, so a test can run it itself.
+ 		private static void DetachSelectionChangeHandler()
+ 			=> InvokeBrowserJs("(function(){window.__unoSelectionChange=document.onselectionchange;document.onselectionchange=null;return 'ok';})()");

@@ -1,0 +1,1029 @@
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.Bidi.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.Bidi.cs
+index 15867abc799f80d397e1ff06d4f5520bbbeed35e..9463de99eca61817c58fd52684857119b446a191 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.Bidi.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.Bidi.cs
+@@ -1,51 +1,66 @@
++using System.Linq;
+ using System.Threading.Tasks;
+ using Microsoft.UI;
+ using Microsoft.UI.Text;
+ using Microsoft.UI.Xaml;
+ using Microsoft.UI.Xaml.Controls;
+ using Uno.UI.RuntimeTests.Helpers;
++using Windows.Foundation;
+ using Windows.UI;
+ using static Private.Infrastructure.TestServices;
+ using static Uno.UI.RuntimeTests.Helpers.TextInkHelper;
+ 
+ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls;
+ 
+-// Visual order of RichEditBox paragraphs, read from the colour of the ink, where Uno matches WinUI.
+-// WinUI lays out every RichEditBox paragraph on a left-to-right base and only right-aligns a right-to-left
+-// paragraph. Uno doesn't yet for a right-to-left paragraph in a left-to-right control, a Hebrew-first paragraph,
+-// or the alignment of right-to-left paragraphs, so those cases aren't asserted here.
++// How a RichEditBox lays a paragraph out, read from the colour of the ink. As measured on WinUI: a paragraph's base
++// direction is its right-to-left flag, whatever its content and the control's FlowDirection; setting the flag also moves
++// the paragraph's alignment to the right; a paragraph's alignment is physical (Right is the right side in a right-to-left
++// control too), and a paragraph without one is on the left; and in a right-to-left paragraph, neutrals next to
++// left-to-right text go left to right.
+ public partial class Given_RichEditBox
+ {
+ 	private const string HebrewWord1 = "\u05E9\u05DC\u05D5\u05DD";
+ 	private const string HebrewWord2 = "\u05E2\u05D5\u05DC\u05DD";
++	private static readonly Color FirstWordColor = Color.FromArgb(255, 0, 128, 0);
+ 
+ 	private static async Task<(Grid Host, RichEditBox RichEditBox)> ShowRichEditBox(FlowDirection flowDirection)
+ 	{
+-		var richEditBox = new RichEditBox { Width = 300, FontSize = 20, FlowDirection = flowDirection, BorderThickness = new Thickness(0) };
++		// No spelling squiggles: they would add ink under the words.
++		var richEditBox = new RichEditBox { Width = 300, FontSize = 20, FlowDirection = flowDirection, BorderThickness = new Thickness(0), Padding = new Thickness(0), IsSpellCheckEnabled = false };
+ 		var (host, _) = await Show(richEditBox);
+ 		return (host, richEditBox);
+ 	}
+ 
++	private static void SetRightToLeft(RichEditBox richEditBox, int start, int end)
++		=> richEditBox.Document.GetRange(start, end).ParagraphFormat.RightToLeft = FormatEffect.On;
++
+ 	[TestMethod]
+-	[DataRow(false)]
+-	[DataRow(true)]
+-	public async Task When_Rtl_RichEditBox_Latin_Keeps_Dots_At_End(bool rightToLeftParagraph)
++	[DataRow(FlowDirection.LeftToRight, false)]
++	[DataRow(FlowDirection.LeftToRight, true)]
++	[DataRow(FlowDirection.RightToLeft, false)]
++	[DataRow(FlowDirection.RightToLeft, true)]
++	public async Task When_RichEditBox_Latin_Keeps_Dots_At_End(FlowDirection flowDirection, bool rightToLeftParagraph)
+ 	{
+ 		try
+ 		{
+-			var (host, sut) = await ShowRichEditBox(FlowDirection.RightToLeft);
++			var (host, sut) = await ShowRichEditBox(flowDirection);
+ 			const string text = "Hello world......";
+ 			sut.Document.SetText(TextSetOptions.None, text);
+ 			sut.Document.GetRange(0, text.Length).CharacterFormat.ForegroundColor = Colors.Red;
+ 			if (rightToLeftParagraph)
+ 			{
+-				sut.Document.GetRange(0, text.Length).ParagraphFormat.RightToLeft = FormatEffect.On;
++				SetRightToLeft(sut, 0, text.Length);
+ 			}
+ 
+ 			var ink = Letters(await Capture(host), Colors.Red);
+ 
++			// In a right-to-left paragraph, the dots go left to right with the letters before them.
+ 			Assert.IsTrue(DotsOnTheRight(ink), $"The dots should be right of the letters: ink {ink.Ink}, letters {ink.Letters}.");
+-			if (!rightToLeftParagraph)
++			if (rightToLeftParagraph)
++			{
++				Assert.IsTrue(ink.Ink.Max > 240, $"The text should be right-aligned: ink {ink.Ink}.");
++			}
++			else
+ 			{
+ 				Assert.IsTrue(ink.Ink.Min < 60, $"The text should be left-aligned: ink {ink.Ink}.");
+ 			}
+@@ -80,31 +95,201 @@ public partial class Given_RichEditBox
+ 	}
+ 
+ 	[TestMethod]
+-	[DataRow(false)]
+-	[DataRow(true)]
++	[DataRow(FlowDirection.LeftToRight, false, false)]
++	[DataRow(FlowDirection.LeftToRight, false, true)]
++	[DataRow(FlowDirection.LeftToRight, true, false)]
++	[DataRow(FlowDirection.LeftToRight, true, true)]
++	[DataRow(FlowDirection.RightToLeft, false, false)]
++	[DataRow(FlowDirection.RightToLeft, false, true)]
++	[DataRow(FlowDirection.RightToLeft, true, false)]
++	[DataRow(FlowDirection.RightToLeft, true, true)]
+ 	// Needs a font with Hebrew letters: Segoe UI has them, other platforms depend on their fallback fonts.
+ 	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWin32 | RuntimeTestPlatforms.NativeWinUI)]
+-	public async Task When_Rtl_RichEditBox_Hebrew_Keeps_Ltr_Base(bool afterLatinParagraph)
++	public async Task When_Hebrew_Paragraph_Base_Is_Its_Flag(FlowDirection flowDirection, bool rightToLeftParagraph, bool afterLatinParagraph)
+ 	{
+ 		try
+ 		{
+-			var (host, sut) = await ShowRichEditBox(FlowDirection.RightToLeft);
++			var (host, sut) = await ShowRichEditBox(flowDirection);
+ 			var hebrew = $"{HebrewWord1} 12 {HebrewWord2}......";
+ 			var start = afterLatinParagraph ? "Hello\r".Length : 0;
+ 			var text = (afterLatinParagraph ? "Hello\r" : "") + hebrew;
+ 			sut.Document.SetText(TextSetOptions.None, text);
+ 			sut.Document.GetRange(0, text.Length + 1).CharacterFormat.ForegroundColor = Colors.Blue;
+ 			sut.Document.GetRange(start, start + hebrew.Length).CharacterFormat.ForegroundColor = Colors.Red;
+-			sut.Document.GetRange(start, start + HebrewWord1.Length).CharacterFormat.ForegroundColor = Colors.Green;
++			sut.Document.GetRange(start, start + HebrewWord1.Length).CharacterFormat.ForegroundColor = FirstWordColor;
++			if (rightToLeftParagraph)
++			{
++				SetRightToLeft(sut, start, start + hebrew.Length);
++			}
+ 
+ 			var bitmap = await Capture(host);
+ 			var red = Letters(bitmap, Colors.Red);
+-			var firstWord = InkX(bitmap, Colors.Green);
++			var firstWord = DrawnX(bitmap, FirstWordColor);
++
++			if (rightToLeftParagraph)
++			{
++				// A right-to-left base: the first word starts the line on the right, and the dots end it on the left.
++				Assert.IsTrue(firstWord.Max > red.Ink.Max, $"The first word ({firstWord}) should be right of the rest ({red.Ink}).");
++				Assert.IsFalse(DotsOnTheRight(red), $"The dots should be left of the letters: ink {red.Ink}, letters {red.Letters}.");
++				Assert.IsTrue(firstWord.Max > 240, $"The paragraph should be right-aligned: first word {firstWord}.");
++			}
++			else
++			{
++				// A left-to-right base: the Hebrew words and the number read right to left, so the first word is drawn right
++				// of "12" and the second word, and the dots follow on the right.
++				Assert.IsTrue(firstWord.Min > red.Letters.Min, $"The first word ({firstWord}) should be right of the second word and 12 ({red.Letters}).");
++				Assert.IsTrue(red.Ink.Max > firstWord.Max, $"The dots ({red.Ink}) should be right of the first word ({firstWord}).");
++				Assert.IsTrue(red.Ink.Min < 60, $"The paragraph should be left-aligned: ink {red.Ink}.");
++			}
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[DataRow(FlowDirection.LeftToRight, false)]
++	[DataRow(FlowDirection.LeftToRight, true)]
++	[DataRow(FlowDirection.RightToLeft, false)]
++	[DataRow(FlowDirection.RightToLeft, true)]
++	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWin32 | RuntimeTestPlatforms.NativeWinUI)]
++	public async Task When_Hebrew_First_Paragraph_Base_Is_Its_Flag(FlowDirection flowDirection, bool rightToLeftParagraph)
++	{
++		// The base isn't detected from the first strong character: a paragraph that starts with Hebrew is left to right
++		// unless it is flagged.
++		try
++		{
++			var (host, sut) = await ShowRichEditBox(flowDirection);
++			var text = $"{HebrewWord1} world......";
++			sut.Document.SetText(TextSetOptions.None, text);
++			sut.Document.GetRange(0, text.Length).CharacterFormat.ForegroundColor = Colors.Red;
++			sut.Document.GetRange(0, HebrewWord1.Length).CharacterFormat.ForegroundColor = FirstWordColor;
++			if (rightToLeftParagraph)
++			{
++				SetRightToLeft(sut, 0, text.Length);
++			}
++
++			var bitmap = await Capture(host);
++			var red = Letters(bitmap, Colors.Red);
++			var hebrew = DrawnX(bitmap, FirstWordColor);
++
++			Assert.IsTrue(DotsOnTheRight(red), $"The dots should follow \"world\" on its right: ink {red.Ink}, letters {red.Letters}.");
++			if (rightToLeftParagraph)
++			{
++				Assert.IsTrue(hebrew.Min > red.Ink.Max, $"The Hebrew word ({hebrew}) should start the line on the right ({red.Ink}).");
++				Assert.IsTrue(hebrew.Max > 240, $"The paragraph should be right-aligned: {hebrew}.");
++			}
++			else
++			{
++				Assert.IsTrue(hebrew.Max < red.Ink.Min, $"The Hebrew word ({hebrew}) should start the line on the left ({red.Ink}).");
++				Assert.IsTrue(hebrew.Min < 60, $"The paragraph should be left-aligned: {hebrew}.");
++			}
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	// Segments of a right-to-left paragraph: L is Latin (red), N neutral dots (blue), R Hebrew (green). The expected order
++	// is the order of the colours from left to right, as measured on WinUI.
++	[TestMethod]
++	[DataRow("N:......|L:Hello", "NL")]
++	[DataRow("L:Hello|N:......", "LN")]
++	[DataRow("L:Hello|N:......|R:1", "RLN")]
++	[DataRow("R:1|N:......|L:Hello", "NLR")]
++	[DataRow("R:1|N:......", "NR")]
++	[DataRow("N:......|R:1", "RN")]
++	[DataRow("L:Hello |R:1|N:......", "NRL")]
++	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWin32 | RuntimeTestPlatforms.NativeWinUI)]
++	public async Task When_Rtl_Paragraph_Resolves_Neutrals(string segments, string expectedOrder)
++	{
++		try
++		{
++			var (host, sut) = await ShowRichEditBox(FlowDirection.LeftToRight);
++			var parts = segments.Split('|').Select(part => (Kind: part[0], Text: part[2..] == "1" ? HebrewWord1 : part[2..])).ToArray();
++			var text = string.Concat(parts.Select(part => part.Text));
++			sut.Document.SetText(TextSetOptions.None, text);
++			var position = 0;
++			foreach (var (kind, partText) in parts)
++			{
++				sut.Document.GetRange(position, position + partText.Length).CharacterFormat.ForegroundColor = NeutralTestColor(kind);
++				position += partText.Length;
++			}
++			SetRightToLeft(sut, 0, text.Length);
++
++			var bitmap = await Capture(host);
++			var order = new string(parts
++				.Select(part => (part.Kind, Ink: DrawnX(bitmap, NeutralTestColor(part.Kind))))
++				.OrderBy(part => part.Ink.Min)
++				.Select(part => part.Kind)
++				.ToArray());
++
++			Assert.AreEqual(expectedOrder, order, $"Left-to-right order of the segments {segments}.");
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++
++		static Color NeutralTestColor(char kind) => kind switch
++		{
++			'L' => Colors.Red,
++			'N' => Colors.Blue,
++			_ => FirstWordColor,
++		};
++	}
++
++	[TestMethod]
++	[DataRow(FlowDirection.LeftToRight, ParagraphAlignment.Left, "left")]
++	[DataRow(FlowDirection.LeftToRight, ParagraphAlignment.Center, "center")]
++	[DataRow(FlowDirection.LeftToRight, ParagraphAlignment.Right, "right")]
++	[DataRow(FlowDirection.RightToLeft, ParagraphAlignment.Left, "left")]
++	[DataRow(FlowDirection.RightToLeft, ParagraphAlignment.Center, "center")]
++	[DataRow(FlowDirection.RightToLeft, ParagraphAlignment.Right, "right")]
++	[DataRow(FlowDirection.RightToLeft, ParagraphAlignment.Undefined, "left")]
++	public async Task When_Paragraph_Alignment_Is_Physical(FlowDirection flowDirection, ParagraphAlignment alignment, string side)
++	{
++		try
++		{
++			var (host, sut) = await ShowRichEditBox(flowDirection);
++			const string text = "Hello world";
++			// A second paragraph keeps the alignments mixed when the first one has its own.
++			sut.Document.SetText(TextSetOptions.None, text + "\rabc");
++			sut.Document.GetRange(0, text.Length).CharacterFormat.ForegroundColor = Colors.Red;
++			if (alignment is not ParagraphAlignment.Undefined)
++			{
++				sut.Document.GetRange(0, text.Length).ParagraphFormat.Alignment = alignment;
++			}
++
++			AssertSide(DrawnX(await Capture(host), Colors.Red), side);
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[DataRow(FlowDirection.LeftToRight, TextAlignment.Left, "left")]
++	[DataRow(FlowDirection.LeftToRight, TextAlignment.Right, "right")]
++	[DataRow(FlowDirection.RightToLeft, TextAlignment.Left, "right")]
++	[DataRow(FlowDirection.RightToLeft, TextAlignment.Right, "left")]
++	[DataRow(FlowDirection.RightToLeft, TextAlignment.DetectFromContent, "left")]
++	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWin32 | RuntimeTestPlatforms.NativeWinUI)]
++	public async Task When_Hebrew_Paragraph_Follows_TextAlignment(FlowDirection flowDirection, TextAlignment textAlignment, string side)
++	{
++		// The control's TextAlignment is relative to its FlowDirection; the paragraph's content doesn't change it.
++		try
++		{
++			var (host, sut) = await ShowRichEditBox(flowDirection);
++			sut.TextAlignment = textAlignment;
++			var text = $"{HebrewWord1} 12 {HebrewWord2}";
++			sut.Document.SetText(TextSetOptions.None, text);
++			sut.Document.GetRange(0, text.Length).CharacterFormat.ForegroundColor = Colors.Red;
+ 
+-			// On a left-to-right base the Hebrew words and the number read right to left, so the first word is
+-			// drawn right of "12" and the second word, and the dots follow on the right.
+-			Assert.IsTrue(firstWord.Min > red.Letters.Min, $"The first word ({firstWord}) should be right of the second word and 12 ({red.Letters}).");
+-			Assert.IsTrue(red.Ink.Max > firstWord.Max, $"The dots ({red.Ink}) should be right of the first word ({firstWord}).");
++			AssertSide(DrawnX(await Capture(host), Colors.Red), side);
+ 		}
+ 		finally
+ 		{
+@@ -112,6 +297,44 @@ public partial class Given_RichEditBox
+ 		}
+ 	}
+ 
++	[TestMethod]
++	public async Task When_Rtl_Paragraph_In_Centered_Control()
++	{
++		// Setting the flag doesn't move a centered paragraph, the control's TextAlignment centering included.
++		try
++		{
++			var (host, sut) = await ShowRichEditBox(FlowDirection.LeftToRight);
++			sut.TextAlignment = TextAlignment.Center;
++			const string text = "Hello world";
++			sut.Document.SetText(TextSetOptions.None, text);
++			sut.Document.GetRange(0, text.Length).CharacterFormat.ForegroundColor = Colors.Red;
++			SetRightToLeft(sut, 0, text.Length);
++
++			AssertSide(DrawnX(await Capture(host), Colors.Red), "center");
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	private static void AssertSide(InkSpan ink, string side)
++	{
++		var center = (ink.Min + ink.Max) / 2;
++		switch (side)
++		{
++			case "left":
++				Assert.IsTrue(ink.Min < 30, $"The text should be on the left: {ink}.");
++				break;
++			case "right":
++				Assert.IsTrue(ink.Max > 270, $"The text should be on the right: {ink}.");
++				break;
++			default:
++				Assert.IsTrue(center is > 130 and < 170, $"The text should be centered: {ink}.");
++				break;
++		}
++	}
++
+ 	// What reading a paragraph's alignment back gives after setting its right-to-left flag, as on WinUI: the live setter
+ 	// moves a non-centered alignment to the start side of the new direction; a format applied whole doesn't.
+ 	[TestMethod]
+@@ -196,4 +419,78 @@ public partial class Given_RichEditBox
+ 			WindowHelper.WindowContent = null;
+ 		}
+ 	}
++
++	// The caret, the selection and hit-testing come from the same layout as the ink. Client coordinates are those of a
++	// left-to-right control: WinUI keeps them physical in a right-to-left one too.
++	[TestMethod]
++	[DataRow(false)]
++	[DataRow(true)]
++	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWin32 | RuntimeTestPlatforms.NativeWinUI)]
++	public async Task When_Rtl_Paragraph_Geometry_Follows_Ink(bool hebrew)
++	{
++		try
++		{
++			var (host, sut) = await ShowRichEditBox(FlowDirection.LeftToRight);
++			var word = hebrew ? HebrewWord1 : "Hello";
++			var text = word + " world......";
++			sut.Document.SetText(TextSetOptions.None, text);
++			sut.Document.GetRange(0, text.Length).CharacterFormat.ForegroundColor = Colors.Blue;
++			sut.Document.GetRange(0, word.Length).CharacterFormat.ForegroundColor = Colors.Red;
++			SetRightToLeft(sut, 0, text.Length);
++
++			var bitmap = await Capture(host);
++			var wordInk = DrawnX(bitmap, Colors.Red);
++			var (top, bottom) = DrawnY(bitmap, Colors.Red);
++
++			sut.Document.GetRange(0, word.Length).GetRect(PointOptions.ClientCoordinates, out var wordRect, out _);
++			Assert.IsTrue(
++				wordRect.Left <= wordInk.Min + 2 && wordRect.Right >= wordInk.Max - 2 && wordRect.Width < (wordInk.Max - wordInk.Min) + 12,
++				$"The selection rectangle of the first word ({wordRect}) should cover its ink ({wordInk}).");
++			var restInk = DrawnX(bitmap, Colors.Blue);
++			sut.Document.GetRange(word.Length, text.Length).GetRect(PointOptions.ClientCoordinates, out var restRect, out _);
++			Assert.IsTrue(
++				restRect.Left <= restInk.Min + 2 && restRect.Right >= restInk.Max - 2 && restRect.Width < (restInk.Max - restInk.Min) + 16,
++				$"The selection rectangle of the rest ({restRect}) should cover its ink ({restInk}).");
++
++			// The caret before the first character is at the word's start edge: its left for Latin, its right for Hebrew.
++			sut.Document.GetRange(0, 0).GetRect(PointOptions.ClientCoordinates, out var caret, out _);
++			var startEdge = hebrew ? wordInk.Max : wordInk.Min;
++			Assert.AreEqual(startEdge, caret.X, 4, $"The caret before the first character ({caret}) should be at the word's start edge ({wordInk}).");
++
++			// A point on the word's ink hits a character of the word.
++			var y = (top + bottom) / 2.0;
++			foreach (var x in new[] { wordInk.Min + 2, wordInk.Max - 2 })
++			{
++				var hit = sut.Document.GetRangeFromPoint(new Point(x, y), PointOptions.ClientCoordinates).StartPosition;
++				Assert.IsTrue(hit >= 0 && hit <= word.Length, $"A point at x={x} on the first word ({wordInk}) should hit it, hit {hit}.");
++			}
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
++
++	[TestMethod]
++	[DataRow(false)]
++	[DataRow(true)]
++	public async Task When_Empty_Rtl_Paragraph_Caret_Is_On_The_Right(bool middleParagraph)
++	{
++		try
++		{
++			var (_, sut) = await ShowRichEditBox(FlowDirection.LeftToRight);
++			sut.Document.SetText(TextSetOptions.None, middleParagraph ? "Hello\r\rworld" : "");
++			var position = middleParagraph ? "Hello\r".Length : 0;
++			SetRightToLeft(sut, position, position);
++			await WindowHelper.WaitForIdle();
++
++			sut.Document.GetRange(position, position).GetRect(PointOptions.ClientCoordinates, out var caret, out _);
++
++			Assert.IsTrue(caret.X > 280, $"The caret in the empty right-to-left paragraph should be on the right: {caret}.");
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
+ }
+diff --git a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.Bidi.skia.cs b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.Bidi.skia.cs
+index d73abc6a0c0288c0156e6999408a5049b2ec979b..99c1d05f2ad73ae853621a0437b8995e95b968c5 100644
+--- a/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.Bidi.skia.cs
++++ b/src/Uno.UI.RuntimeTests/Microsoft/UI/Xaml/Controls/Given_RichEditBox.Bidi.skia.cs
+@@ -35,4 +35,47 @@ public partial class Given_RichEditBox
+ 			WindowHelper.WindowContent = null;
+ 		}
+ 	}
++
++	// Where the caret sits in an empty paragraph, read from the layout (left-to-right coordinates whatever the control's
++	// FlowDirection): on the right only in a right-to-left paragraph, as on WinUI, where the control's FlowDirection doesn't
++	// move it. The ITextRange geometry can't show it in a right-to-left control: Uno mirrors its client coordinates there,
++	// WinUI doesn't.
++	[TestMethod]
++	[DataRow(FlowDirection.LeftToRight, false, false)]
++	[DataRow(FlowDirection.LeftToRight, false, true)]
++	[DataRow(FlowDirection.LeftToRight, true, false)]
++	[DataRow(FlowDirection.LeftToRight, true, true)]
++	[DataRow(FlowDirection.RightToLeft, false, false)]
++	[DataRow(FlowDirection.RightToLeft, false, true)]
++	[DataRow(FlowDirection.RightToLeft, true, false)]
++	[DataRow(FlowDirection.RightToLeft, true, true)]
++	public async Task When_Empty_Paragraph_Caret_Follows_Its_Flag(FlowDirection flowDirection, bool middleParagraph, bool rightToLeftParagraph)
++	{
++		try
++		{
++			var (_, sut) = await ShowRichEditBox(flowDirection);
++			sut.Document.SetText(TextSetOptions.None, middleParagraph ? "Hello\r\rworld" : "");
++			var position = middleParagraph ? "Hello\r".Length : 0;
++			if (rightToLeftParagraph)
++			{
++				SetRightToLeft(sut, position, position);
++			}
++			await WindowHelper.WaitForIdle();
++
++			var caret = GetDisplayBlock(sut).ParsedText.GetRectForIndex(position);
++
++			if (rightToLeftParagraph)
++			{
++				Assert.IsTrue(caret.X > 280, $"The caret should be on the right: {caret}.");
++			}
++			else
++			{
++				Assert.IsTrue(caret.X < 20, $"The caret should be on the left: {caret}.");
++			}
++		}
++		finally
++		{
++			WindowHelper.WindowContent = null;
++		}
++	}
+ }
+diff --git a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.RichTextLayout.cs b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.RichTextLayout.cs
+index 1a3b462ed834b0ca4f748ad299fbc702d433c035..2442ba18e7a676c0d9df146ae4af9b680e6458d6 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.RichTextLayout.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/RichEditBox/RichEditBox.RichTextLayout.cs
+@@ -138,6 +138,8 @@ partial class RichEditBox
+ 
+ 			_owner._richLayoutCreateCount++;
+ 			_fontCacheListener.Inner = fontListener;
++			textAlignment = GetLayoutAlignment(textAlignment, block.FlowDirection);
++			var endingParagraphAlignment = ToFlowRelative(block.EndingParagraphAlignment, block.FlowDirection);
+ 			_run.FontListener = _fontCacheListener;
+ 
+ 			// The reusable run sits in no TextBlock.Inlines, so a system text-scale change, which resets the font of every
+@@ -167,12 +169,13 @@ partial class RichEditBox
+ 					includeTrailingWhitespaceInMeasurement: true,
+ 					block.DefaultTabStop,
+ 					block.EndingParagraphLayout,
+-					block.EndingParagraphAlignment,
++					endingParagraphAlignment,
+ 					defaultForeground,
+ 					block.AlignmentIncludesTrailingWhitespace,
+ 					block.IgnoreTrailingCharacterSpacing,
+ 					out size,
+-					shapingCache: _shapingCache ??= new());
++					shapingCache: _shapingCache ??= new(),
++					options: new UnicodeTextOptions { ParagraphDirectionFromRuns = true });
+ 			}
+ 
+ 			var layoutKey = new RichParagraphLayoutKey(
+@@ -222,11 +225,12 @@ partial class RichEditBox
+ 					includeTrailingWhitespaceInMeasurement: true,
+ 					block.DefaultTabStop,
+ 					block.EndingParagraphLayout,
+-					block.EndingParagraphAlignment,
++					endingParagraphAlignment,
+ 					defaultForeground,
+ 					block.AlignmentIncludesTrailingWhitespace,
+ 					block.IgnoreTrailingCharacterSpacing,
+-					out size);
++					out size,
++					options: new UnicodeTextOptions { ParagraphDirectionFromRuns = true });
+ 			}
+ 
+ 			if (_stack is null)
+@@ -259,6 +263,27 @@ partial class RichEditBox
+ 			}
+ 		}
+ 
++		// WinUI hands RichEdit the control's TextAlignment relative to the FlowDirection and a paragraph's alignment as it is
++		// (TextBoxView.cpp, CTextBoxView::TextAlignmentToParagraphAlignment), and a RichEditBox paragraph without one is on the
++		// left whatever its content and FlowDirection (measured). UnicodeText reads every alignment relative to the
++		// FlowDirection, so the physical ones are mapped to that.
++		private TextAlignment GetLayoutAlignment(TextAlignment? textAlignment, FlowDirection flowDirection)
++			=> _owner.ParagraphAlignmentOverride is { } paragraphAlignment
++				? ToFlowRelative(paragraphAlignment, flowDirection)!.Value
++				: textAlignment is null or TextAlignment.DetectFromContent
++					? ToFlowRelative(TextAlignment.Left, flowDirection)!.Value
++					: textAlignment.Value;
++
++		private static TextAlignment? ToFlowRelative(TextAlignment? physical, FlowDirection flowDirection)
++			=> flowDirection is FlowDirection.RightToLeft
++				? physical switch
++				{
++					TextAlignment.Left => TextAlignment.Right,
++					TextAlignment.Right => TextAlignment.Left,
++					_ => physical,
++				}
++				: physical;
++
+ 		// Every input of a block's layout: the display block's (as before), the font generation (a fallback font that loaded),
+ 		// and the ambient inputs a Run and UnicodeText read from statics: the spell-checking service, the system text scale, its
+ 		// opt-out, and the UI language (the ICU line-break locale).
+@@ -323,14 +348,14 @@ partial class RichEditBox
+ 					includeTrailingWhitespaceInMeasurement: true,
+ 					block.DefaultTabStop,
+ 					block.EndingParagraphLayout,
+-					block.EndingParagraphAlignment,
++					ToFlowRelative(block.EndingParagraphAlignment, block.FlowDirection),
+ 					source._layoutForeground,
+ 					block.AlignmentIncludesTrailingWhitespace,
+ 					block.IgnoreTrailingCharacterSpacing,
+ 					out size,
+ 					shapingCache: source.BlockShapingCache,
+ 					suppressEndingNewLineLine: !request.IsLast,
+-					options: new UnicodeTextOptions { BaseRightToLeft = request.BaseRightToLeft });
++					options: new UnicodeTextOptions { BaseRightToLeft = request.BaseRightToLeft, ParagraphDirectionFromRuns = true });
+ 			}
+ 		}
+ 
+@@ -720,7 +745,7 @@ partial class RichEditBox
+ 				_run.FontFamily = string.IsNullOrEmpty(format.Name)
+ 					? _owner.FontFamily
+ 					: GetFontFamily(format.Name);
+-				_run.ParagraphAlignment = spec.ParagraphAlignment;
++				_run.ParagraphAlignment = ToFlowRelative(spec.ParagraphAlignment, block.FlowDirection);
+ 				_run.ParagraphLayout = spec.ParagraphLayout;
+ 				_run.FlowDirection = spec.FlowDirection;
+ 			}
+diff --git a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.ShapedText.cs b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.ShapedText.cs
+index 516b2d3ba0c50995b5a1c4aec412d6243e46e653..e474b9d4bdb2a557f419336e7d67e6a73c503598 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.ShapedText.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.ShapedText.cs
+@@ -29,6 +29,8 @@ internal readonly partial struct UnicodeText
+ 		// Null when the result can't be reused (see IsReusable).
+ 		private readonly InlineState[]? _inlineStates;
+ 		private readonly FlowDirection _flowDirection;
++		// Whether each paragraph takes its base direction from its runs (a RichEditBox's right-to-left flags).
++		private readonly bool _paragraphDirectionFromRuns;
+ 		// ICU's line and word boundaries depend on the UI culture, and font fallback tries the symbols font first.
+ 		private readonly string _cultureName;
+ 		private readonly string _symbolsFont;
+@@ -63,6 +65,7 @@ internal readonly partial struct UnicodeText
+ 		private ShapedText(
+ 			InlineState[]? inlineStates,
+ 			FlowDirection flowDirection,
++			bool paragraphDirectionFromRuns,
+ 			string cultureName,
+ 			string symbolsFont,
+ 			bool allAscii,
+@@ -83,6 +86,7 @@ internal readonly partial struct UnicodeText
+ 		{
+ 			_inlineStates = inlineStates;
+ 			_flowDirection = flowDirection;
++			_paragraphDirectionFromRuns = paragraphDirectionFromRuns;
+ 			_cultureName = cultureName;
+ 			_symbolsFont = symbolsFont;
+ 			_allAscii = allAscii;
+@@ -117,31 +121,31 @@ internal readonly partial struct UnicodeText
+ 			ShapedText? previous,
+ 			Inline[] inlines,
+ 			FlowDirection flowDirection,
+-			bool ignoreCharacterSpacing,
++			bool paragraphDirectionFromRuns,
+ 			IFontCacheUpdateListener fontListener,
+ 			ShapingCache? shapingCache,
+ 			out FreshShaping? fresh)
+ 		{
+-			if (previous is not null && previous.Matches(inlines, flowDirection, ignoreCharacterSpacing))
++			if (previous is not null && previous.Matches(inlines, flowDirection, paragraphDirectionFromRuns))
+ 			{
+ 				fresh = null;
+ 				return previous;
+ 			}
+ 
+-			return Create(inlines, inlines.Length, flowDirection, ignoreCharacterSpacing, fontListener, shapingCache, inlineContainers: null, resumeIndex: 0, out fresh);
++			return Create(inlines, inlines.Length, flowDirection, paragraphDirectionFromRuns, fontListener, shapingCache, inlineContainers: null, resumeIndex: 0, out fresh);
+ 		}
+ 
+ 		/// <summary>Shapes text that won't be reused (the inlines may be streamed).</summary>
+ 		internal static ShapedText CreateOnce(
+ 			IEnumerable<Inline> inlines,
+ 			FlowDirection flowDirection,
+-			bool ignoreCharacterSpacing,
++			bool paragraphDirectionFromRuns,
+ 			IFontCacheUpdateListener fontListener,
+ 			ShapingCache? shapingCache,
+ 			Func<InlineUIContainer, InlineObjectInfo?>? inlineContainers,
+ 			int resumeIndex,
+ 			out FreshShaping? fresh)
+-			=> Create(inlines, reusableInlineCount: -1, flowDirection, ignoreCharacterSpacing, fontListener, shapingCache, inlineContainers, resumeIndex, out fresh);
++			=> Create(inlines, reusableInlineCount: -1, flowDirection, paragraphDirectionFromRuns, fontListener, shapingCache, inlineContainers, resumeIndex, out fresh);
+ 
+ 		/// <summary>A copy of the clusters, for a layout to break into lines.</summary>
+ 		internal LinkedList<Cluster> CopyClusters()
+@@ -172,10 +176,11 @@ internal readonly partial struct UnicodeText
+ 			return _lineOpportunityBreaks;
+ 		}
+ 
+-		private bool Matches(Inline[] inlines, FlowDirection flowDirection, bool ignoreCharacterSpacing)
++		private bool Matches(Inline[] inlines, FlowDirection flowDirection, bool paragraphDirectionFromRuns)
+ 		{
+ 			if (_inlineStates is null
+ 				|| _flowDirection != flowDirection
++				|| _paragraphDirectionFromRuns != paragraphDirectionFromRuns
+ 				|| inlines.Length != _inlineStates.Length
+ 				|| !string.Equals(_cultureName, CultureInfo.CurrentUICulture.Name, StringComparison.Ordinal)
+ 				|| !string.Equals(_symbolsFont, FeatureConfiguration.Font.SymbolsFont, StringComparison.Ordinal))
+@@ -201,7 +206,7 @@ internal readonly partial struct UnicodeText
+ 			IEnumerable<Inline> inlines,
+ 			int reusableInlineCount,
+ 			FlowDirection flowDirection,
+-			bool ignoreCharacterSpacing,
++			bool paragraphDirectionFromRuns,
+ 			IFontCacheUpdateListener fontListener,
+ 			ShapingCache? shapingCache,
+ 			Func<InlineUIContainer, InlineObjectInfo?>? inlineContainers,
+@@ -382,11 +387,11 @@ internal readonly partial struct UnicodeText
+ 			var text = singleInlineText ?? stringBuilder?.ToString() ?? "";
+ 			var bidiBreaks = new List<(int end, FlowDirection direction)>();
+ 			var glyphs = new LinkedList<Glyph>();
+-			var trivialLtr = allAscii && allRunsLtr && flowDirection is FlowDirection.LeftToRight && paragraphLayouts is null;
++			var trivialLtr = allAscii && allRunsLtr && (flowDirection is FlowDirection.LeftToRight || paragraphDirectionFromRuns) && paragraphLayouts is null;
+ 			if (text.Length == 0)
+ 			{
+ 				return new ShapedText(
+-					inlineStates, flowDirection, cultureName, symbolsFont, allAscii, [], text, hyperlinkRanges, runBreaks, inlineObjects, paragraphAlignments, paragraphLayouts, hasBaselineOffsets, hardLineBreaks,
++					inlineStates, flowDirection, paragraphDirectionFromRuns, cultureName, symbolsFont, allAscii, [], text, hyperlinkRanges, runBreaks, inlineObjects, paragraphAlignments, paragraphLayouts, hasBaselineOffsets, hardLineBreaks,
+ 					trivialLtr, flowDirection is FlowDirection.RightToLeft, bidiBreaks, TextAlignment.Left, glyphs);
+ 			}
+ 
+@@ -407,7 +412,7 @@ internal readonly partial struct UnicodeText
+ 				}
+ 				else
+ 				{
+-					paragraphBiDi = ParagraphBiDi.Create(text, runBreaks, flowDirection);
++					paragraphBiDi = ParagraphBiDi.Create(text, runBreaks, flowDirection, paragraphDirectionFromRuns);
+ 					var bidi = paragraphBiDi.Handle;
+ 					var runCount = ICU.GetMethod<ICU.ubidi_countRuns>()(bidi, out var countRunsErrorCode);
+ 					ICU.CheckErrorCode<ICU.ubidi_countRuns>(countRunsErrorCode);
+@@ -555,7 +560,7 @@ internal readonly partial struct UnicodeText
+ 				fresh = new FreshShaping(paragraphBiDi, clusterBreaks);
+ 				handedOver = true;
+ 				return new ShapedText(
+-					inlineStates, flowDirection, cultureName, symbolsFont, allAscii, reusableClusters, text, hyperlinkRanges, runBreaks, inlineObjects, paragraphAlignments, paragraphLayouts, hasBaselineOffsets, hardLineBreaks,
++					inlineStates, flowDirection, paragraphDirectionFromRuns, cultureName, symbolsFont, allAscii, reusableClusters, text, hyperlinkRanges, runBreaks, inlineObjects, paragraphAlignments, paragraphLayouts, hasBaselineOffsets, hardLineBreaks,
+ 					trivialLtr, rtl, bidiBreaks, alignmentFromText ?? (rtl != (flowDirection is FlowDirection.RightToLeft) ? TextAlignment.Right : TextAlignment.Left), glyphs);
+ 			}
+ 			finally
+@@ -650,7 +655,7 @@ internal readonly partial struct UnicodeText
+ 	}
+ 
+ 	/// <summary>
+-	/// An open ICU paragraph bidi, with the text it reads pinned; disposing it closes the bidi, then releases the text.
++	/// An open ICU paragraph bidi, with the text and levels it reads pinned; disposing it closes the bidi, then releases them.
+ 	/// </summary>
+ 	/// <remarks>
+ 	/// As on WinUI, only a run whose direction differs from the control's is embedded, and the bidi control characters in
+@@ -663,14 +668,18 @@ internal readonly partial struct UnicodeText
+ 	private readonly struct ParagraphBiDi : IDisposable
+ 	{
+ 		private readonly char[]? _bidiText;
++		private readonly byte[]? _levels;
+ 		private readonly GCHandle _textPin;
++		private readonly GCHandle _levelsPin;
+ 
+-		private ParagraphBiDi(IntPtr handle, char[]? bidiText, int[]? textToBidi, GCHandle textPin)
++		private ParagraphBiDi(IntPtr handle, char[]? bidiText, byte[]? levels, int[]? textToBidi, GCHandle textPin, GCHandle levelsPin)
+ 		{
+ 			Handle = handle;
+ 			_bidiText = bidiText;
++			_levels = levels;
+ 			TextToBidi = textToBidi;
+ 			_textPin = textPin;
++			_levelsPin = levelsPin;
+ 		}
+ 
+ 		internal IntPtr Handle { get; }
+@@ -678,8 +687,13 @@ internal readonly partial struct UnicodeText
+ 		/// <summary>Rented from the pool, possibly longer than the text's length + 1; null when ICU reads the text itself.</summary>
+ 		internal int[]? TextToBidi { get; }
+ 
+-		internal static ParagraphBiDi Create(string text, List<RunBreak> runBreaks, FlowDirection flowDirection)
++		internal static ParagraphBiDi Create(string text, List<RunBreak> runBreaks, FlowDirection flowDirection, bool paragraphDirectionFromRuns)
+ 		{
++			if (paragraphDirectionFromRuns)
++			{
++				return CreateRunDirected(text, runBreaks);
++			}
++
+ 			var paraLevel = flowDirection is FlowDirection.RightToLeft ? UBIDI_DEFAULT_RTL : UBIDI_DEFAULT_LTR;
+ 			var anyRunDiffersOrIsMarked = false;
+ 			foreach (var run in runBreaks)
+@@ -689,10 +703,9 @@ internal readonly partial struct UnicodeText
+ 
+ 			char[]? bidiText = null;
+ 			int[]? textToBidi = null;
+-			GCHandle textPin = default;
++			var length = text.Length;
+ 			try
+ 			{
+-				var length = text.Length;
+ 				var firstInformationSeparator = text.AsSpan().IndexOfAnyInRange('\u001C', '\u001E');
+ 				if (!anyRunDiffersOrIsMarked && firstInformationSeparator >= 0)
+ 				{
+@@ -751,29 +764,190 @@ internal readonly partial struct UnicodeText
+ 				{
+ 					ReplaceInformationSeparators(bidiText!.AsSpan(0, length));
+ 				}
++			}
++			catch
++			{
++				new ParagraphBiDi(IntPtr.Zero, bidiText, null, textToBidi, default, default).Dispose();
++				throw;
++			}
++
++			return Open(bidiText ?? (object)text, 0, length, paraLevel, bidiText, null, textToBidi);
++		}
++
++		// A RichEditBox paragraph's base direction is its right-to-left flag, never detected from the text, and a run of
++		// neutrals in a right-to-left paragraph resolves as RichEdit resolves it, not as UAX #9 does: left to right when
++		// left-to-right text is next to it on either side, right to left only between right-to-left text and the paragraph's
++		// ends (measured on WinUI). That is the left-to-right resolution of the paragraph with a right-to-left mark at each end,
++		// so ICU resolves the text once on a left-to-right base with those marks, the levels of the right-to-left paragraphs
++		// are raised to sit on a right-to-left base (0 becomes 2), and ICU lays them out as given. Each paragraph also starts
++		// with a mark of its direction, which ICU's detection reads as the paragraph's base. TextToBidi is as in Create: null
++		// when every paragraph is left to right and ICU reads the text as it is.
++		private static ParagraphBiDi CreateRunDirected(string text, List<RunBreak> runBreaks)
++		{
++			var anyRightToLeft = false;
++			foreach (var run in runBreaks)
++			{
++				anyRightToLeft |= run.direction is FlowDirection.RightToLeft;
++			}
++			if (!anyRightToLeft)
++			{
++				if (text.AsSpan().IndexOfAnyInRange('\u001C', '\u001E') < 0)
++				{
++					return Open(text, 0, text.Length, (byte)UBIDI_LTR, null, null, null);
++				}
++
++				var copy = ArrayPool<char>.Shared.Rent(text.Length);
++				text.CopyTo(0, copy, 0, text.Length);
++				ReplaceInformationSeparators(copy.AsSpan(0, text.Length));
++				return Open(copy, 0, text.Length, (byte)UBIDI_LTR, copy, null, null);
++			}
++
++			const char LRM = '\u200E', RLM = '\u200F';
++			const byte UBIDI_LEVEL_OVERRIDE = 0x80;
++			var textToBidi = ArrayPool<int>.Shared.Rent(text.Length + 1);
++			// An opening mark per paragraph and a closing one per right-to-left paragraph.
++			var bidiText = ArrayPool<char>.Shared.Rent(3 * text.Length + 2);
++			var rightToLeftParagraph = ArrayPool<bool>.Shared.Rent(bidiText.Length);
++			byte[]? levels = null;
++			// Once the paragraph bidi holds them, the text, its map and the levels are returned when it is disposed.
++			var handedOver = false;
++			try
++			{
++				var length = 0;
++				var hasControls = false;
++				var runIndex = 0;
++				for (var start = 0; start < text.Length;)
++				{
++					while (runBreaks[runIndex].end <= start)
++					{
++						runIndex++;
++					}
++					var rightToLeft = runBreaks[runIndex].direction is FlowDirection.RightToLeft;
++					var end = start;
++					while (end < text.Length && !IsParagraphSeparator(text[end]))
++					{
++						end++;
++					}
++					var next = end == text.Length ? end : end + (text[end] == '\r' && end + 1 < text.Length && text[end + 1] == '\n' ? 2 : 1);
++					// The closing mark goes before the trailing whitespace, which UAX #9 L1 puts at the paragraph's level.
++					var contentEnd = end;
++					while (rightToLeft && contentEnd > start && IsTrailingWhitespace(text[contentEnd - 1]))
++					{
++						contentEnd--;
++					}
++
++					var paragraphStart = length;
++					bidiText[length++] = rightToLeft ? RLM : LRM;
++					for (var i = start; i < next; i++)
++					{
++						if (rightToLeft && i == contentEnd)
++						{
++							bidiText[length++] = RLM;
++						}
++						hasControls |= rightToLeft && text[i] is (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069');
++						textToBidi[i] = length;
++						bidiText[length++] = text[i];
++					}
++					if (rightToLeft && contentEnd == next)
++					{
++						bidiText[length++] = RLM;
++					}
++					rightToLeftParagraph.AsSpan(paragraphStart, length - paragraphStart).Fill(rightToLeft);
++					start = next;
++				}
++				textToBidi[text.Length] = length;
++				ReplaceInformationSeparators(bidiText.AsSpan(0, length));
+ 
+-				// ICU reads the text through the pointer setPara stores until the bidi is closed, so it stays pinned until then.
+-				textPin = GCHandle.Alloc(bidiText ?? (object)text, GCHandleType.Pinned);
+-				var bidi = ICU.GetMethod<ICU.ubidi_open>()();
+-				ICU.GetMethod<ICU.ubidi_setPara>()(bidi, textPin.AddrOfPinnedObject(), length, paraLevel, IntPtr.Zero, out var setParaErrorCode);
++				if (hasControls)
++				{
++					// Levels given to ICU would lose the user's embeddings: such a paragraph resolves as UAX #9 does, on its base.
++					handedOver = true;
++					return Open(bidiText, 0, length, UBIDI_DEFAULT_LTR, bidiText, null, textToBidi);
++				}
++
++				levels = ArrayPool<byte>.Shared.Rent(length);
++				using (var leftToRight = Open(bidiText, 0, length, (byte)UBIDI_LTR, null, null, null))
++				{
++					var resolved = ICU.GetMethod<ICU.ubidi_getLevels>()(leftToRight.Handle, out var errorCode);
++					ICU.CheckErrorCode<ICU.ubidi_getLevels>(errorCode);
++					unsafe
++					{
++						var resolvedLevels = new ReadOnlySpan<byte>((void*)resolved, length);
++						for (var i = 0; i < length; i++)
++						{
++							var level = resolvedLevels[i];
++							levels[i] = (byte)((rightToLeftParagraph[i] && level == 0 ? 2 : level) | UBIDI_LEVEL_OVERRIDE);
++						}
++					}
++				}
++
++				handedOver = true;
++				return Open(bidiText, 0, length, UBIDI_DEFAULT_LTR, bidiText, levels, textToBidi);
++			}
++			finally
++			{
++				ArrayPool<bool>.Shared.Return(rightToLeftParagraph);
++				if (!handedOver)
++				{
++					ArrayPool<char>.Shared.Return(bidiText);
++					ArrayPool<int>.Shared.Return(textToBidi);
++					if (levels is not null)
++					{
++						ArrayPool<byte>.Shared.Return(levels);
++					}
++				}
++			}
++
++			// The characters UAX #9 L1 resets at the end of a paragraph: whitespace, segment separators and isolate controls.
++			static bool IsTrailingWhitespace(char c)
++				=> c is '\t' or '\u000B' or (>= '\u001C' and <= '\u001F') or (>= '\u2066' and <= '\u2069')
++					|| char.IsWhiteSpace(c) && !IsParagraphSeparator(c);
++		}
++
++		/// <summary>
++		/// Opens ICU's bidi on <paramref name="length"/> characters of <paramref name="text"/> (a string or a char array) from
++		/// <paramref name="start"/>, with <paramref name="levels"/> if any. ICU reads the text and the levels through the
++		/// pointers setPara stores until the bidi is closed, so both stay pinned until then. The pooled arrays given as
++		/// <paramref name="ownedText"/>, <paramref name="levels"/> and <paramref name="textToBidi"/> are returned when it is
++		/// disposed, or if opening fails.
++		/// </summary>
++		private static ParagraphBiDi Open(object text, int start, int length, byte paraLevel, char[]? ownedText, byte[]? levels, int[]? textToBidi)
++		{
++			GCHandle textPin = default, levelsPin = default;
++			var bidi = IntPtr.Zero;
++			try
++			{
++				textPin = GCHandle.Alloc(text, GCHandleType.Pinned);
++				if (levels is not null)
++				{
++					levelsPin = GCHandle.Alloc(levels, GCHandleType.Pinned);
++				}
++
++				bidi = ICU.GetMethod<ICU.ubidi_open>()();
++				ICU.GetMethod<ICU.ubidi_setPara>()(
++					bidi,
++					textPin.AddrOfPinnedObject() + start * sizeof(char),
++					length,
++					paraLevel,
++					levels is null ? IntPtr.Zero : levelsPin.AddrOfPinnedObject(),
++					out var setParaErrorCode);
+ 				if (setParaErrorCode > 0)
+ 				{
+-					ICU.GetMethod<ICU.ubidi_close>()(bidi);
+ 					throw new InvalidOperationException($"{nameof(ICU.ubidi_setPara)} failed with error code {setParaErrorCode}");
+ 				}
+ 
+-				return new ParagraphBiDi(bidi, bidiText, textToBidi, textPin);
++				return new ParagraphBiDi(bidi, ownedText, levels, textToBidi, textPin, levelsPin);
+ 			}
+ 			catch
+ 			{
+-				new ParagraphBiDi(IntPtr.Zero, bidiText, textToBidi, textPin).Dispose();
++				new ParagraphBiDi(bidi, ownedText, levels, textToBidi, textPin, levelsPin).Dispose();
+ 				throw;
+ 			}
+-
+-			// The characters that end an ICU paragraph: those of bidi class B, except U+001C-U+001E (see ReplaceInformationSeparators).
+-			static bool IsParagraphSeparator(char c) => c is '\n' or '\r' or '\u0085' or '\u2029';
+ 		}
+ 
++		// The characters that end an ICU paragraph: those of bidi class B, except U+001C-U+001E (see ReplaceInformationSeparators).
++		private static bool IsParagraphSeparator(char c) => c is '\n' or '\r' or '\u0085' or '\u2029';
++
+ 		// ICU starts a new paragraph at every character of bidi class B, and ubidi_setLine rejects a line that crosses
+ 		// one. U+001C-U+001E are of that class but end no line, here or on WinUI, which keeps the paragraph's direction
+ 		// past them, but resets each to the paragraph's level, splitting the embedding around it. ICU reads them as
+@@ -801,11 +975,21 @@ internal readonly partial struct UnicodeText
+ 				_textPin.Free();
+ 			}
+ 
++			if (_levelsPin.IsAllocated)
++			{
++				_levelsPin.Free();
++			}
++
+ 			if (_bidiText is not null)
+ 			{
+ 				ArrayPool<char>.Shared.Return(_bidiText);
+ 			}
+ 
++			if (_levels is not null)
++			{
++				ArrayPool<byte>.Shared.Return(_levels);
++			}
++
+ 			if (TextToBidi is not null)
+ 			{
+ 				ArrayPool<int>.Shared.Return(TextToBidi);
+diff --git a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
+index 2480cf0fee020b55b8029e07418fe35a79008119..f3f8707f928069691ac9f2f31a2670f651d327aa 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/UnicodeText.cs
+@@ -348,12 +348,12 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 		// The size of an InlineUIContainer is measured when shaping, so a shaping that holds one isn't reused.
+ 		if (previousLayout is not null && inlines is Inline[] inlineArray && inlineContainers is null)
+ 		{
+-			shaped = ShapedText.GetOrCreate(previousLayout is UnicodeText previous ? previous._shapedText : null, inlineArray, flowDirection, options.IgnoreCharacterSpacing, fontListener, shapingCache, out fresh);
++			shaped = ShapedText.GetOrCreate(previousLayout is UnicodeText previous ? previous._shapedText : null, inlineArray, flowDirection, options.ParagraphDirectionFromRuns, fontListener, shapingCache, out fresh);
+ 			_shapedText = shaped.IsReusable ? shaped : null;
+ 		}
+ 		else
+ 		{
+-			shaped = ShapedText.CreateOnce(inlines, flowDirection, options.IgnoreCharacterSpacing, fontListener, shapingCache, inlineContainers, resumeIndex, out fresh);
++			shaped = ShapedText.CreateOnce(inlines, flowDirection, options.ParagraphDirectionFromRuns, fontListener, shapingCache, inlineContainers, resumeIndex, out fresh);
+ 			_shapedText = null;
+ 		}
+ 		using var freshBiDi = fresh?.BiDi ?? default;
+@@ -374,7 +374,7 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 			_lines = [];
+ 			_firstResumedLine = 0;
+ 			_defaultFontDetails = defaultFontDetails;
+-			_rtl = flowDirection is FlowDirection.RightToLeft;
++			_rtl = flowDirection is FlowDirection.RightToLeft && !options.ParagraphDirectionFromRuns;
+ 			_textAlignment = textAlignment ?? TextAlignment.Left;
+ 			var (naturalHeight, naturalBaseline) = GetLineHeightAndBaselineOffset(textLineBounds, lineStackingStrategy, lineHeight, defaultFontDetails, false, true);
+ 			_endingNewLineLineHeight = endingParagraphLayout is null
+@@ -419,7 +419,7 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 		textAlignment ??= shaped.AlignmentFromText;
+ 		// The per-line reordering below reads the paragraph bidi, which isn't kept with the shaping (it's native): a fresh
+ 		// shaping has just opened one, otherwise it is opened again here.
+-		using var reusedShapingBiDi = trivialLtr || fresh is not null ? default : ParagraphBiDi.Create(_text, _runBreaks, flowDirection);
++		using var reusedShapingBiDi = trivialLtr || fresh is not null ? default : ParagraphBiDi.Create(_text, _runBreaks, flowDirection, options.ParagraphDirectionFromRuns);
+ 		var bidi = fresh is not null ? freshBiDi.Handle : reusedShapingBiDi.Handle;
+ 		// Null when ICU reads _text itself; otherwise the index in ICU's text of each index in _text (see ParagraphBiDi.Create).
+ 		var textToBidi = fresh is not null ? freshBiDi.TextToBidi : reusedShapingBiDi.TextToBidi;
+@@ -3851,7 +3851,7 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
+ 
+ 	// WinUI mirrors a RightToLeft text element, so its Left/Right mean start/end. Lines here are laid out
+ 	// unmirrored (see UIElement.GetFlowDirectionTransform), so map them to visual sides.
+-	// Paragraph alignments use the element's flow too, so uniform and mixed RichEditBox paragraphs agree.
++	// Paragraph alignments are read the same way; a RichEditBox maps its physical ones to that first.
+ 	private TextAlignment ToPhysicalAlignment(TextAlignment alignment)
+ 		=> _flowRightToLeft
+ 			? alignment switch
+diff --git a/src/Uno.UI/UI/Xaml/Documents/UnicodeTextOptions.cs b/src/Uno.UI/UI/Xaml/Documents/UnicodeTextOptions.cs
+index 615b17380407cb539b603fa71791468dea40fde5..4a618e78aad2d96d5be520bcf39e5cdacb35655e 100644
+--- a/src/Uno.UI/UI/Xaml/Documents/UnicodeTextOptions.cs
++++ b/src/Uno.UI/UI/Xaml/Documents/UnicodeTextOptions.cs
+@@ -54,7 +54,9 @@ internal readonly record struct UnicodeTextOptions
+ 	public bool? BaseRightToLeft { get; init; }
+ 
+ 	/// <summary>
+-	/// Lays the inlines out without their character spacing.
++	/// Whether each paragraph takes its base direction from the direction of its runs (all the runs of a paragraph share
++	/// one), as a RichEditBox paragraph does from its right-to-left flag, rather than detecting it from its text and
++	/// embedding the runs whose direction differs from the element's.
+ 	/// </summary>
+-	public bool IgnoreCharacterSpacing { get; init; }
++	public bool ParagraphDirectionFromRuns { get; init; }
+ }

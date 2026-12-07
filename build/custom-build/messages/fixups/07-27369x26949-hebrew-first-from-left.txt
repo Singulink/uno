@@ -1,0 +1,11 @@
+test(text): Expect a Hebrew-first line from the left in RichEditBox
+
+#26949 leaves a RichEditBox paragraph left to right until it's flagged,
+as WinUI does, so a line that starts with a Hebrew word lays out left to
+right. The long-line test from #27369 expected Uno's earlier layout in
+a left-to-right box (the line starting at its right end); it expects
+the left end now, which is what WinUI shows (0/381).
+
+Fix-up between #27369 and #26949. Upstream it belongs in #26949, which
+changes the layout; it needs #27369's test under it.
+

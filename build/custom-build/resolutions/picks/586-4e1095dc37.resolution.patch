@@ -1,0 +1,370 @@
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBandHost.cs b/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBandHost.cs
+index 56bd1f9575b4f2ecb627130ae820ed81264d9a2e..20f01554315c7aa42c2732db92f51712dd518d06 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBandHost.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBandHost.cs
+@@ -5,6 +5,7 @@ using System.Collections.Generic;
+ using System.Numerics;
+ using Microsoft.UI.Composition;
+ using Microsoft.UI.Xaml.Documents;
++using Microsoft.UI.Xaml.Documents.TextFormatting;
+ 
+ namespace Microsoft.UI.Xaml.Controls;
+ 
+@@ -45,9 +46,11 @@ internal sealed class TextBandHost
+ 	private Media.CompositionTarget? _frameRenderedTarget;
+ 	// The target the text visual renders to, as of the last arrange, so invalidations don't walk up the tree for it.
+ 	private Uno.UI.Composition.ICompositionTarget? _target;
+-	// The geometry's inputs: the parsed text the owner holds (its identity changes with every new layout) and the padding.
++	// The geometry's inputs: the parsed text the owner holds (its identity changes with every new layout), the padding, and
++	// whether the owner's coordinates are mirrored (TextLayoutView).
+ 	private IParsedText? _parsedText;
+ 	private Thickness _padding;
++	private bool _mirrored;
+ 	// For a page of a RichTextBlock or its overflow, instead of a parsed text: its lines by paragraph.
+ 	private RichTextPageLines? _page;
+ 	// Per band: where its visuals are, in the text visual's coordinates (whole pixels, so that the offset and the
+@@ -133,7 +136,7 @@ internal sealed class TextBandHost
+ 	/// the render walk. An arrange that brings no new layout and no new padding changes nothing. Returns whether the text is
+ 	/// banded.
+ 	/// </summary>
+-	internal static bool Update(TextBlock owner, TextVisual visual, IParsedText parsedText, Thickness padding, double width)
++	internal static bool Update(TextBlock owner, TextVisual visual, IParsedText parsedText, Thickness padding, double width, bool mirrored)
+ 	{
+ 		var host = Find(visual);
+ 		// Long text only, so below the threshold nothing is allocated. An editor's display block bands through its block
+@@ -156,6 +159,7 @@ internal sealed class TextBandHost
+ 				_target = visual.CompositionTarget,
+ 				_caretBand = -1,
+ 				_width = width,
++				_mirrored = mirrored,
+ 				DrawnSelection = owner.Selection,
+ 			};
+ 			host.SetGeometry(owner, parsedText, null, padding);
+@@ -174,7 +178,14 @@ internal sealed class TextBandHost
+ 		host._target = visual.CompositionTarget;
+ 		// The owner keeps the parsed text it was given until a new layout replaces it, so the same reference is the same
+ 		// layout: a parsed text doesn't change after it is made.
+-		if (padding == host._padding && parsedText is BlockStackParsedText next && host._parsedText is BlockStackParsedText current && !ReferenceEquals(next, current))
++		if (mirrored != host._mirrored)
++		{
++			// Every band's box moves to the other side.
++			host._mirrored = mirrored;
++			host._width = width;
++			host.SetGeometry(owner, parsedText, null, padding);
++		}
++		else if (padding == host._padding && parsedText is BlockStackParsedText next && host._parsedText is BlockStackParsedText current && !ReferenceEquals(next, current))
+ 		{
+ 			// An edit of a block stack: only the bands of the lines it changed.
+ 			host._width = width;
+@@ -187,10 +198,15 @@ internal sealed class TextBandHost
+ 		}
+ 		else if (width != host._width)
+ 		{
+-			// The same layout at another width: the boxes widen or narrow, the recordings stay.
++			// The same layout at another width: the boxes widen or narrow, the recordings stay (a mirrored text's move with
++			// its right edge, so its bands record again).
+ 			host._width = width;
+ 			host.SetBoxes();
+ 			host.PlaceAll();
++			if (mirrored)
++			{
++				host.InvalidateLayers(TextDrawLayers.All);
++			}
+ 		}
+ 		return true;
+ 	}
+@@ -358,17 +374,19 @@ internal sealed class TextBandHost
+ 			? (BandOf(box.CompositionUnderlineStart), BandOf(box.CompositionUnderlineStart + box.CompositionUnderlineLength))
+ 			: (-1, -1);
+ 
+-	// Each band's box: its ink, and across at least the width the text is arranged at, in whole pixels.
++	// Each band's box: its ink in the text visual's coordinates, and across at least the width the text is arranged at, in
++	// whole pixels.
+ 	private void SetBoxes()
+ 	{
++		var view = _page is null ? new TextLayoutView(_parsedText!, _padding, _width, _mirrored) : default;
+ 		for (var band = 0; band < _ink.Length; band++)
+ 		{
+-			var ink = _ink[band];
+-			var left = MathF.Floor((float)Math.Min(0, _padding.Left + ink.Left));
+-			var top = MathF.Floor((float)(_padding.Top + ink.Top));
+-			var right = MathF.Ceiling((float)Math.Max(_width, _padding.Left + ink.Right));
++			var ink = _page is null ? view.FromEngine(_ink[band]) : _ink[band];
++			var left = MathF.Floor((float)Math.Min(0, ink.Left));
++			var top = MathF.Floor((float)ink.Top);
++			var right = MathF.Ceiling((float)Math.Max(_width, ink.Right));
+ 			_offsets[band] = new Vector3(left, top, 0);
+-			_sizes[band] = new Vector2(right - left, MathF.Ceiling((float)(_padding.Top + ink.Bottom)) - top);
++			_sizes[band] = new Vector2(right - left, MathF.Ceiling((float)ink.Bottom) - top);
+ 		}
+ 	}
+ 
+@@ -734,14 +752,16 @@ internal sealed class TextBandHost
+ 		}
+ 
+ 		var offset = _offsets[band];
+-		session.Session.Save();
+-		session.Session.Translate((float)_padding.Left - offset.X, (float)_padding.Top - offset.Y);
+ 		if (_page is { } page)
+ 		{
++			// A page has no padding (UpdatePage): its own offsets place its lines.
++			session.Session.Save();
++			session.Session.Translate((float)_padding.Left - offset.X, (float)_padding.Top - offset.Y);
+ 			page.Paint(session, band * LinesPerBand, LinesPerBand, layer);
+ 		}
+ 		else
+ 		{
++			new TextLayoutView(_parsedText!, _padding, _width, _mirrored).PushContentTransform(session.Session, new Vector2(offset.X, offset.Y));
+ 			owner!.CollectHighlighters(_highlighters, ref _selectionHighlighter);
+ 			// The caret goes with its band's top layer, which is over every band's fills, decorations and glyphs.
+ 			var layers = layer == TextDrawLayers.Top ? TextDrawLayers.Top | TextDrawLayers.Caret : layer;
+diff --git a/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs b/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
+index af4b82048e9c4c9070f82ebe006f61f10776c206..0a210f1241f8e65c7b92989558a48f1a83c2c89c 100644
+--- a/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
++++ b/src/Uno.UI/UI/Xaml/Controls/TextBlock/TextBlock.cs
+@@ -1567,7 +1567,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 		{
+ #if __SKIA__
+ 			// Most text has no link: skip resolving the character under the pointer.
+-			return EnsureHasHyperlinks() ? ParsedText.GetHyperlinkAt(ToTextPoint(e.GetCurrentPoint(this).Position)) : null;
++			return EnsureHasHyperlinks() ? LayoutView.GetHyperlinkAt(e.GetCurrentPoint(this).Position) : null;
+ #else
+ 			return null;
+ #endif
+@@ -1744,6 +1744,22 @@ namespace Microsoft.UI.Xaml.Controls
+ 			}
+ 		}
+ 
++		/// <summary>
++		/// Whether a right-to-left TextBlock keeps the element mirror, as in WinUI, with its text mirrored back at the engine
++		/// boundary (<see cref="TextLayoutView"/>). Off: the element mirror is cancelled for TextBlock
++		/// (<see cref="UIElement.GetFlowDirectionTransform"/>). Lets the mirrored convention be tested before it is the default.
++		/// </summary>
++		internal static bool MirrorsRightToLeftForTesting { get; set; }
++
++		/// <summary>Whether this TextBlock's own coordinates are mirrored, so its text view maps them back for the engine.</summary>
++		internal bool IsTextMirrored => MirrorsRightToLeftForTesting && FlowDirection == FlowDirection.RightToLeft;
++
++		/// <summary>
++		/// The text in this element's coordinates: every hit-test, rect and draw of the text goes through it, so the padding
++		/// and the mirror are applied in one place.
++		/// </summary>
++		internal TextLayoutView LayoutView => new(ParsedText, Padding with { Top = TextOrigin.Y }, RenderSize.Width, IsTextMirrored);
++
+ 		private ParagraphLayoutInfo? _endingParagraphLayout;
+ 		internal ParagraphLayoutInfo? EndingParagraphLayout
+ 		{
+@@ -1957,16 +1973,10 @@ namespace Microsoft.UI.Xaml.Controls
+ 
+ 		/// <summary>
+ 		/// Where the layout's (0, 0) is in this element: the padding and the layout-rounding adjustment. Drawing, hit-testing
+-		/// and every rectangle of <see cref="ParsedText"/> go through it, as WinUI's content render transform does.
++		/// and every rectangle of <see cref="ParsedText"/> go through it (by <see cref="LayoutView"/>), as WinUI's content render transform does.
+ 		/// </summary>
+ 		internal Point TextOrigin => new(Padding.Left, Padding.Top + _layoutRoundingHeightAdjustment);
+ 
+-		private Point ToTextPoint(Point point)
+-		{
+-			var origin = TextOrigin;
+-			return new Point(point.X - origin.X, point.Y - origin.Y);
+-		}
+-
+ 		protected override Size MeasureOverride(Size availableSize)
+ 		{
+ 			EnsureHyperlinks();
+@@ -2240,7 +2250,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 			var result = base.ArrangeOverride(finalSize);
+ 			UpdateIsTextTrimmed(finalSize);
+ 			// Long text is recorded in bands, laid out here, outside the render walk.
+-			TextBandHost.Update(this, (TextVisual)Visual, ParsedText, padding with { Top = padding.Top + _layoutRoundingHeightAdjustment }, result.Width);
++			TextBandHost.Update(this, (TextVisual)Visual, ParsedText, padding with { Top = padding.Top + _layoutRoundingHeightAdjustment }, result.Width, IsTextMirrored);
+ 
+ 			return result;
+ 		}
+@@ -2293,9 +2303,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 				return; // its bands draw the text
+ 			}
+ 
+-			session.Session.Save();
+-			var origin = TextOrigin;
+-			session.Session.Translate((float)origin.X, (float)origin.Y);
++			LayoutView.PushContentTransform(session.Session);
+ 			DrawText(session, 0, int.MaxValue, TextDrawLayers.All);
+ 			session.Session.Restore();
+ 			DrawingFinished?.Invoke(this, EventArgs.Empty);
+@@ -2432,7 +2440,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 			}
+ 		}
+ 
+-		private int GetCharacterIndexAtPoint(Point point, bool extended = false) => ParsedText.GetIndexAt(ToTextPoint(point), false, extended);
++		private int GetCharacterIndexAtPoint(Point point, bool extended = false) => LayoutView.GetIndexAt(point, false, extended);
+ 
+ 		// Invalidate Inlines measure and repaint text when any IBlock properties used during measuring change:
+ 
+@@ -2858,12 +2866,12 @@ namespace Microsoft.UI.Xaml.Controls
+ 
+ 				var startIndex = Math.Min(Selection.start, Selection.end);
+ 				var endIndex = Math.Max(Selection.start, Selection.end);
+-				var startRect = ParsedText.GetRectForIndex(startIndex);
+-				var endRect = ParsedText.GetRectForIndex(endIndex);
++				var view = LayoutView;
++				var startRect = view.GetRectForIndex(startIndex);
++				var endRect = view.GetRectForIndex(endIndex);
+ 				var selectionTop = Math.Min(startRect.Top, endRect.Top);
+ 
+-				// The layout's coordinates start at the text origin.
+-				position = new Point(position.X, selectionTop + TextOrigin.Y);
++				position = new Point(position.X, selectionTop);
+ 
+ 				if (SelectionFlyout is { } selectionFlyout)
+ 				{
+@@ -2915,8 +2923,7 @@ namespace Microsoft.UI.Xaml.Controls
+ 		// selection if the tap landed inside it. The point is relative to the TextBlock.
+ 		private void TouchTap(Point point)
+ 		{
+-			var textPoint = ToTextPoint(point);
+-			var index = Math.Max(0, ParsedText.GetIndexAt(textPoint, true, true));
++			var index = Math.Max(0, LayoutView.GetIndexAt(point, true, true));
+ 
+ 			var selStart = Math.Min(Selection.start, Selection.end);
+ 			var selEnd = Math.Max(Selection.start, Selection.end);
+diff --git a/src/Uno.UI/UI/Xaml/Documents/TextFormatting/TextLayoutView.cs b/src/Uno.UI/UI/Xaml/Documents/TextFormatting/TextLayoutView.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..2bb11770ef48ec53a436892e172ee47279db2c50
+--- /dev/null
++++ b/src/Uno.UI/UI/Xaml/Documents/TextFormatting/TextLayoutView.cs
+@@ -0,0 +1,121 @@
++#nullable enable
++
++using System;
++using System.Numerics;
++using Uno.UI.Composition.Drawing;
++using Windows.Foundation;
++
++namespace Microsoft.UI.Xaml.Documents.TextFormatting;
++
++/// <summary>
++/// The text of a <see cref="Controls.TextBlock"/> as the element sees it: in the element's own coordinates, padding
++/// included, mirrored when the element is, like WinUI's text view (CTextBlock::GetContentRenderingOffset). The engine
++/// (<see cref="IParsedText"/>) lays out and draws in the physical coordinates of the content box; every coordinate that
++/// crosses between the two goes through this view.
++/// </summary>
++/// <remarks>
++/// A mirrored element of width W with flow-relative padding (L, R) has its content box at [L, W - R] in its own (flow)
++/// space, which is physically [R, W - L]. The engine's x_e is physical R + x_e, which is flow W - R - x_e.
++/// </remarks>
++internal readonly struct TextLayoutView
++{
++	private readonly TextFlowMirror _content;
++	private readonly Thickness _padding;
++
++	public TextLayoutView(IParsedText engine, Thickness padding, double width, bool isMirrored)
++	{
++		Engine = engine;
++		_padding = padding;
++		_content = new TextFlowMirror(width - padding.Left - padding.Right, isMirrored);
++	}
++
++	/// <summary>The layout itself, for what isn't a coordinate (indices, words, lines, spell-check).</summary>
++	public IParsedText Engine { get; }
++
++	public bool IsMirrored => _content.IsMirrored;
++
++	public double ToEngineX(double x) => _content.MapX(x - _padding.Left);
++
++	public Point ToEngine(Point point) => new(ToEngineX(point.X), point.Y - _padding.Top);
++
++	public double ToElementX(double engineX) => _content.MapX(engineX) + _padding.Left;
++
++	public Rect FromEngine(Rect rect)
++	{
++		var (left, width) = _content.MapSpan(rect.X, rect.Width);
++		return new Rect(left + _padding.Left, rect.Y + _padding.Top, width, rect.Height);
++	}
++
++	public int GetIndexAt(Point point, bool ignoreEndingNewLine, bool extendedSelection)
++		=> Engine.GetIndexAt(ToEngine(point), ignoreEndingNewLine, extendedSelection);
++
++	public Hyperlink? GetHyperlinkAt(Point point) => Engine.GetHyperlinkAt(ToEngine(point));
++
++	public Rect GetRectForIndex(int index) => FromEngine(Engine.GetRectForIndex(index));
++
++	/// <summary>
++	/// The x the engine gives the caret at <paramref name="index"/> (the left of its rect), as a point: unlike the left of
++	/// <see cref="GetRectForIndex"/>, it stays on the same edge of a character when mirrored.
++	/// </summary>
++	public double GetIndexX(int index) => ToElementX(Engine.GetRectForIndex(index).Left);
++
++	/// <summary>
++	/// The caret at <paramref name="index"/>, <paramref name="thickness"/> wide on the side the engine draws it. Mapping a
++	/// rect whose width is set afterwards would put a mirrored caret one thickness off its ink.
++	/// </summary>
++	public Rect GetCaretRect(int index, double thickness) => FromEngine(Engine.GetRectForIndex(index) with { Width = thickness });
++
++	/// <summary>The caret rect of <see cref="GetGeometryPosition"/>, <paramref name="thickness"/> wide, as <see cref="GetCaretRect"/>.</summary>
++	public Rect GetPositionCaretRect(int index, double thickness)
++		=> FromEngine(Engine.GetGeometryPosition(index).CaretRect with { Width = thickness });
++
++	public TextGeometryPositionInfo GetGeometryPosition(int index)
++	{
++		var position = Engine.GetGeometryPosition(index);
++		return position with { CharacterRect = FromEngine(position.CharacterRect), CaretRect = FromEngine(position.CaretRect) };
++	}
++
++	public double GetBaselineForIndex(int index) => Engine.GetBaselineForIndex(index) + _padding.Top;
++
++	public int VisualLineCount => Engine.VisualLineCount;
++
++	public TextVisualLineInfo GetVisualLine(int lineIndex)
++	{
++		var line = Engine.GetVisualLine(lineIndex);
++		return line with { Bounds = FromEngine(line.Bounds), Baseline = line.Baseline + _padding.Top };
++	}
++
++	public (int start, int length) GetWordAt(int index, bool right) => Engine.GetWordAt(index, right);
++
++	public (int start, int length, bool firstLine, bool lastLine, int lineIndex) GetLineAt(int index) => Engine.GetLineAt(index);
++
++	public bool IsBaseDirectionRightToLeft => Engine.IsBaseDirectionRightToLeft;
++
++	/// <inheritdoc cref="ParsedTextExtensions.ClampYToLines"/>
++	public double ClampYToLines(double y) => Engine.ClampYToLines(y - _padding.Top) + _padding.Top;
++
++	/// <summary>Where the engine's coordinates land in the element's: the content origin, and the counter-mirror when mirrored.</summary>
++	public Matrix3x2 ContentTransform
++		=> _content.IsMirrored
++			? new Matrix3x2(-1, 0, 0, 1, (float)(_padding.Left + _content.ViewportWidth), (float)_padding.Top)
++			: Matrix3x2.CreateTranslation((float)_padding.Left, (float)_padding.Top);
++
++	/// <summary>
++	/// Saves the session and makes it draw in the engine's coordinates, with the element's origin moved to
++	/// <paramref name="origin"/> (a band visual's offset). The caller restores the session.
++	/// </summary>
++	public void PushContentTransform(IDrawingSession session, Vector2 origin = default)
++	{
++		session.Save();
++		if (_content.IsMirrored)
++		{
++			// Cancels the element's flip, as WinUI's text drawing context does, so the engine's physical glyphs read right.
++			session.Translate((float)(_padding.Left + _content.ViewportWidth) - origin.X, (float)_padding.Top - origin.Y);
++			session.Scale(-1, 1);
++		}
++		else
++		{
++			session.Translate((float)_padding.Left - origin.X, (float)_padding.Top - origin.Y);
++		}
++	}
++}
+diff --git a/src/Uno.UI/UI/Xaml/UIElement.cs b/src/Uno.UI/UI/Xaml/UIElement.cs
+index 0d58358d4c105121296f3834a038f2eef79ad1f2..5e207e4f07b8219e585234d52c4e63bbf8b073e3 100644
+--- a/src/Uno.UI/UI/Xaml/UIElement.cs
++++ b/src/Uno.UI/UI/Xaml/UIElement.cs
+@@ -115,7 +115,7 @@ namespace Microsoft.UI.Xaml
+ 			// already correct. WinUI cancels the flip with a second mirror inside its text drawing
+ 			// context; here it is suppressed instead. RichTextBlock and its overflows keep the flip and
+ 			// cancel it when painting (see RichTextPagePainter).
+-			var isMirroredTextSurface = this is TextBlock { FlowDirection: FlowDirection.RightToLeft };
++			var isMirroredTextSurface = this is TextBlock { FlowDirection: FlowDirection.RightToLeft } && !TextBlock.MirrorsRightToLeftForTesting;
+ 
+ 			return inMirroredSubtree ^ isMirroredTextSurface
+ 				? new Matrix3x2(-1.0f, 0.0f, 0.0f, 1.0f, (float)RenderSize.Width, 0.0f)
