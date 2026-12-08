@@ -2859,7 +2859,7 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 				var glyphs = batch.Glyphs;
 				var positions = batch.Positions;
 
-				var characterSpacing = GetClusterCharacterSpacing(cv, runBreaksSpan, _text);
+				// The next cluster starts at its own laid-out x, which includes this cluster's character spacing.
 				foreach (ref readonly var glyph in GetGlyphs(cv))
 				{
 					if (glyph.GlyphId != NoGlyph)
@@ -2870,7 +2870,6 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 					}
 					positionAcc.X += glyph.XAdvance;
 				}
-				positionAcc.X += characterSpacing;
 			}
 			else if (drawTop
 				&& !clusterHidden
