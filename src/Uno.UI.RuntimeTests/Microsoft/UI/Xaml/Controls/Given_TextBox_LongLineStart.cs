@@ -112,9 +112,9 @@ public class Given_TextBox_LongLineStart
 		{
 			var firstWord = new TextBlock { Text = text[..text.IndexOf(" hello", System.StringComparison.Ordinal)], FontSize = 20 };
 			firstWord.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
-			// The view stops at the caret there, drawn just inside the word, and the scroll that shows it overscrolls by up
-			// to a pixel to show it whole: up to 3 px into the word.
-			startInset = firstWord.DesiredSize.Width - 1.5;
+			// The view opens at the caret, drawn one caret width inside the word, and the scroll that shows it goes one more
+			// caret width past it, rounded up (RichEditBox.UpdateScrollingToIndex).
+			startInset = firstWord.DesiredSize.Width - 2 * TextBlock.CaretThickness;
 		}
 
 		var (box, scrollViewer, other) = await Load();
