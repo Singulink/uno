@@ -2332,6 +2332,13 @@ namespace Microsoft.UI.Xaml.Controls
 		{
 			var padding = Padding;
 			var availableSizeWithoutPadding = finalSize.Subtract(padding);
+			if (TextRules.KeepsCutLine(TextTrimming))
+			{
+				// The arrange keeps the lines measure kept, at any height: the cut line is clipped, not dropped or joined by
+				// the next one (MUX Reference ParagraphNode.cpp, ParagraphNode::ArrangeCore).
+				availableSizeWithoutPadding.Height = _lastParsedTextCreationValues.availableSize.Height;
+			}
+
 			if (OwningTextBox is not null && availableSizeWithoutPadding.Height < _textHeight)
 			{
 				// A TextBox's text height is rounded to the nearest pixel, so its display block can be arranged shorter than
@@ -2873,11 +2880,12 @@ namespace Microsoft.UI.Xaml.Controls
 			}
 
 			// What is visible: the arrange size, cut to the client size arrange computed from the same slot (m_finalRect is the
-			// rect ArrangeCore was given); a text wider than its slot is arranged wider, and clipped.
+			// rect ArrangeCore was given); a text wider than its slot is arranged wider, and clipped. A cut line that is kept is
+			// clipped, not trimmed, so a text taller than its slot isn't trimmed then.
 			var clientSize = GetArrangeClientSize(m_finalRect);
 			IsTextTrimmed = ParsedText is UnicodeText { IsTrimmed: true }
 				|| _lastInlinesArrangeWithPadding.Width > Math.Min(finalSize.Width, clientSize.Width)
-				|| _lastInlinesArrangeWithPadding.Height > Math.Min(finalSize.Height, clientSize.Height);
+				|| (!TextRules.KeepsCutLine(TextTrimming) && _lastInlinesArrangeWithPadding.Height > Math.Min(finalSize.Height, clientSize.Height));
 		}
 
 		/// <summary>
