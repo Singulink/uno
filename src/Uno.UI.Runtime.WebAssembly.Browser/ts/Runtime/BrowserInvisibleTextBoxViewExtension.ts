@@ -84,6 +84,15 @@
 		public static readonly writesEdits: boolean = BrowserInvisibleTextBoxViewExtension.writesEditsFor(
 			navigator.userAgent,
 			((navigator as any).userAgentData?.brands as { brand: string }[] | undefined)?.map(b => b.brand) ?? null);
+		// Whether a press of Enter without a code (a soft keyboard's) was released, with no keydown of Enter and no end
+		// of a composition since (the Enter that ends one is released after it). Gboard showing its keys sends its own
+		// Enter on a hardware keyboard's keydown, and passes the hardware keyup on when the key is released, after any
+		// key pressed meanwhile: a keyup of Enter that has a code and comes then, with no press of the key down, is that
+		// press released again.
+		private static softEnterReleased: boolean;
+		// Whether that release was the input's last key event, with no keydown since: a keyup of Enter without a code
+		// that comes then (an injected hardware key's) is that press released again too.
+		private static softEnterReleasedLast: boolean;
 		private static compositionGeneration: number = 0;
 
 		private static waitingAsyncOnSelectionChange: boolean;
@@ -850,6 +859,7 @@
 			const enterCode = BrowserInvisibleTextBoxViewExtension.enterCodeOf(ev);
 			BrowserInvisibleTextBoxViewExtension.lastKeyDownEnterCode = enterCode;
 			BrowserInvisibleTextBoxViewExtension.lastKeyDownNamedEnter = enterCode === "" && ev.key === "Enter";
+			BrowserInvisibleTextBoxViewExtension.endSoftEnterRelease(ev);
 			if (BrowserInvisibleTextBoxViewExtension.isEnterForKeyboardSource(ev)) {
 				BrowserInvisibleTextBoxViewExtension.enterLineBreaks.delete(enterCode);
 				BrowserInvisibleTextBoxViewExtension.enterKeyDowns.add(enterCode);
@@ -866,10 +876,37 @@
 			}
 
 			const enterCode = BrowserInvisibleTextBoxViewExtension.enterCodeOf(ev);
+			if (enterCode !== "" && BrowserInvisibleTextBoxViewExtension.isEnterReleasedAgain(enterCode)) {
+				// The input the press was raised on can be gone by now, its handler having moved focus.
+				BrowserInvisibleTextBoxViewExtension.softEnterReleased = false;
+				return true;
+			}
+
 			const raised = BrowserInvisibleTextBoxViewExtension.isEnterForKeyboardSource(ev)
 				&& BrowserInvisibleTextBoxViewExtension.enterLineBreaks.has(enterCode);
 			BrowserInvisibleTextBoxViewExtension.endEnterPress(enterCode);
+			if (enterCode === "") {
+				BrowserInvisibleTextBoxViewExtension.softEnterReleased = true;
+			}
 			return raised;
+		}
+
+		// Whether a keyup of Enter that has this code releases again a press raised and released already.
+		private static isEnterReleasedAgain(enterCode: string): boolean {
+			return BrowserInvisibleTextBoxViewExtension.enterKeyDowns.size === 0
+				&& BrowserInvisibleTextBoxViewExtension.enterLineBreaks.size === 0
+				&& (enterCode !== ""
+					? BrowserInvisibleTextBoxViewExtension.softEnterReleased
+					: BrowserInvisibleTextBoxViewExtension.softEnterReleasedLast);
+		}
+
+		// A keydown ends what the last release of a soft keyboard's Enter left, if it is Enter's: another key can go
+		// down while a hardware Enter is held.
+		private static endSoftEnterRelease(ev: KeyboardEvent) {
+			BrowserInvisibleTextBoxViewExtension.softEnterReleasedLast = false;
+			if (BrowserInvisibleTextBoxViewExtension.isEnterKeyEvent(ev)) {
+				BrowserInvisibleTextBoxViewExtension.softEnterReleased = false;
+			}
 		}
 
 		// The key that has this code is released: its press is over, and a line break that comes after
@@ -888,6 +925,12 @@
 		// Without these guards, focused text inputs (e.g. the a11y semantic <input>) would insert
 		// the character natively AND via the managed path, producing duplicated input.
 		public static attachTextInputKeyHandlers(input: HTMLInputElement | HTMLTextAreaElement, acceptsReturn: boolean) {
+			input.addEventListener("compositionend", () => {
+				// An IME takes the hardware Enter that commits a composition, and its keyup that follows names the key.
+				BrowserInvisibleTextBoxViewExtension.softEnterReleased = false;
+				BrowserInvisibleTextBoxViewExtension.softEnterReleasedLast = false;
+			});
+
 			input.addEventListener("keydown", (ev: KeyboardEvent) => {
 				const acceptsReturnNow = input === BrowserInvisibleTextBoxViewExtension.inputElement
 					? BrowserInvisibleTextBoxViewExtension.acceptsReturn
@@ -900,6 +943,7 @@
 				const enterCode = BrowserInvisibleTextBoxViewExtension.enterCodeOf(ev);
 				BrowserInvisibleTextBoxViewExtension.lastKeyDownEnterCode = enterCode;
 				BrowserInvisibleTextBoxViewExtension.lastKeyDownNamedEnter = false;
+				BrowserInvisibleTextBoxViewExtension.endSoftEnterRelease(ev);
 				const hasCode = ev.code !== "" && ev.code !== "Unidentified";
 				const namesKey = ev.key !== "" && ev.key !== "Unidentified" && ev.key !== "Process";
 				const isOtherKey = (hasCode || namesKey) && enterCode === ""
@@ -962,9 +1006,18 @@
 					? BrowserInvisibleTextBoxViewExtension.acceptsReturn
 					: acceptsReturn;
 
+				const enterCode = BrowserInvisibleTextBoxViewExtension.enterCodeOf(ev);
+				if (BrowserInvisibleTextBoxViewExtension.isEnterKeyEvent(ev)
+					&& BrowserInvisibleTextBoxViewExtension.isEnterReleasedAgain(enterCode)) {
+					// The press this keyup releases was raised and released already: neither here nor from the document.
+					BrowserInvisibleTextBoxViewExtension.softEnterReleased = false;
+					BrowserInvisibleTextBoxViewExtension.softEnterReleasedLast = false;
+					ev.stopPropagation();
+					return;
+				}
+
 				// The line break raised the key, its release included. BrowserKeyboardInputSource raises the
 				// release of a keyup it tells the key of.
-				const enterCode = BrowserInvisibleTextBoxViewExtension.enterCodeOf(ev);
 				const raisedByLineBreak = BrowserInvisibleTextBoxViewExtension.enterLineBreaks.has(enterCode);
 				if (raisedByLineBreak && BrowserInvisibleTextBoxViewExtension.isEnterForKeyboardSource(ev)) {
 					// Released along with the line break's press: not to be raised again from the document.
@@ -995,6 +1048,8 @@
 
 				if (BrowserInvisibleTextBoxViewExtension.isEnterKeyEvent(ev)) {
 					BrowserInvisibleTextBoxViewExtension.endEnterPress(enterCode);
+					BrowserInvisibleTextBoxViewExtension.softEnterReleased = enterCode === "";
+					BrowserInvisibleTextBoxViewExtension.softEnterReleasedLast = enterCode === "";
 				}
 
 				if (BrowserInvisibleTextBoxViewExtension.isComposing
@@ -1189,6 +1244,7 @@
 			BrowserInvisibleTextBoxViewExtension.lastKeyDownEnterCode = "";
 			BrowserInvisibleTextBoxViewExtension.lastKeyDownNamedEnter = false;
 			const wasComposing = BrowserInvisibleTextBoxViewExtension.isCompositionReported;
+			BrowserInvisibleTextBoxViewExtension.softEnterReleasedLast = false;
 			// Blur explicitly before removing: the .blur() method dispatches synchronously, so it
 			// lands inside the suppression window. WebKit can otherwise defer the implicit blur that
 			// fires on element removal past that window, which would clear the wrong TextBox's focus.
