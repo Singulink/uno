@@ -54,6 +54,9 @@ namespace Microsoft.UI.Xaml.Documents
 				case Block block:
 					block.InvalidateForeground();
 					break;
+				case TextBlock textBlock:
+					textBlock.InvalidateInlinesForBrush();
+					break;
 				default:
 					InvalidateInlinesForFormatChange();
 					break;
