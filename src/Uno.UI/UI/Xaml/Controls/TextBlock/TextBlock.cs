@@ -51,32 +51,6 @@ namespace Microsoft.UI.Xaml.Controls
 		private string _inlinesText; // Text derived from the content of Inlines
 		private IDisposable _foregroundBrushChangedSubscription;
 
-		// Pointer state for text selection, kept in the lazy selection state as the other pointer fields.
-		private bool _isPressed
-		{
-			get => _selectionState?.IsPressed ?? false;
-			set
-			{
-				if (value || _selectionState is not null)
-				{
-					EnsureSelectionState().IsPressed = value;
-				}
-			}
-		}
-
-		// stores the selection before a mouse press so that it's restored on pointer cancellation
-		private Range _selectionOnPointerPressed
-		{
-			get => _selectionState?.SelectionOnPointerPressed ?? default;
-			set
-			{
-				if (value != default || _selectionState is not null)
-				{
-					EnsureSelectionState().SelectionOnPointerPressed = value;
-				}
-			}
-		}
-
 		private Hyperlink HyperlinkOver
 		{
 			get => _selectionState?.HyperlinkOver;
@@ -129,12 +103,6 @@ namespace Microsoft.UI.Xaml.Controls
 		}
 
 		partial void OnSelectionChanged();
-
-		/// <summary>
-		/// Called from OnPointerReleased to handle SelectionFlyout visibility updates.
-		/// Implemented in TextBlock.skia.cs.
-		/// </summary>
-		partial void OnPointerReleasedForSelectionFlyout(PointerRoutedEventArgs e);
 
 #if !UNO_REFERENCE_API
 		public TextBlock()
@@ -281,7 +249,17 @@ namespace Microsoft.UI.Xaml.Controls
 			if (contentChanged && _selectionState is { } selectionState)
 			{
 				selectionState.View?.OnContentChanged();
-				selectionState.SelectedPositions = null;
+
+				// A Text set replaces the inlines (CTextBlock::SetTextToInlineCollection); any other text or structure change
+				// is CTextBlock::OnContentChanged's.
+				if (_skipInlinesChangedTextSetter)
+				{
+					DestroySelectionManager();
+				}
+				else
+				{
+					ClearSelectionOnContentChanged();
+				}
 			}
 
 			OnInlinesChangedPartial();
@@ -434,10 +412,6 @@ namespace Microsoft.UI.Xaml.Controls
 #endif
 			{
 				// On skia, we don't want to set the selection here in case TextBox is managing the selection.
-				// A drag in progress belongs to the previous text: end it. WinUI does so for Text; for an Inlines or Run change it
-				// keeps extending from offset 0.
-				_isPressed = false;
-				_selectionOnPointerPressed = default;
 				Selection = new Range(0, 0);
 			}
 
@@ -1149,8 +1123,6 @@ namespace Microsoft.UI.Xaml.Controls
 				return;
 			}
 
-			that._isPressed = true;
-
 			if (that.FindHyperlinkAt(e) is Hyperlink hyperlink)
 			{
 				if (!that.CapturePointer(e.Pointer))
@@ -1162,53 +1134,22 @@ namespace Microsoft.UI.Xaml.Controls
 				e.Handled = true;
 				that.CompleteGesture(); // Make sure to mute Tapped
 			}
-			else if (that.IsTextSelectionEnabled && e.Pointer.PointerDeviceType is PointerDeviceType.Mouse)
+			else if (that.EnsureSelectionManager() is { } manager && that.EnsureTextView() is { } view)
 			{
-				var point = e.GetCurrentPoint(that);
-
-#if __SKIA__ // GetCharacterIndexAtPoint returns -1 if point isn't on any char. For pointers, we still want to get the closest char
-				var index = that.GetCharacterIndexAtPoint(point.Position, true);
-#else // TODO: add an option to get the closest char to point
-				var index = that.GetCharacterIndexAtPoint(point.Position);
-#endif
-				that._selectionOnPointerPressed = that.Selection;
-				if (index >= 0) // should always be true if above TODO is addressed
+				if (e.Pointer.PointerDeviceType is PointerDeviceType.Touch or PointerDeviceType.Pen)
 				{
-					that.Selection = new Range(index, index);
+					that.FlyoutController.OnTouchPressed(e);
+				}
+				else
+				{
+					// A mouse interaction drops any touch grippers that were showing.
+					that.HideGrippers();
 				}
 
-				e.Handled = true;
-				// Ported from: TextSelectionManager.cpp OnHolding/OnRightTapped
-				// Don't take focus if the context flyout is open.
-#if __SKIA__
-				// A mouse interaction drops any touch grippers that were showing.
-				that.HideGrippers();
-				if (!Internal.TextControlFlyoutHelper.IsOpen(that.ContextFlyout))
-#endif
-				{
-					that.Focus(FocusState.Pointer);
-				}
-
-				that.CapturePointer(e.Pointer);
+				// CTextBlock::OnPointerPressed: the press is the manager's. It selects and captures for the mouse and a pen's
+				// barrel button; touch selects on the tap.
+				manager.OnPointerPressed(that, e, view);
 			}
-#if __SKIA__
-			else if (that.IsTextSelectionEnabled && e.Pointer.PointerDeviceType is PointerDeviceType.Touch or PointerDeviceType.Pen)
-			{
-				// Touch/pen: remember the press for hold/tap detection on release. We don't select or
-				// capture here, and we don't set Handled, so the Holding (long-press -> context menu)
-				// and Tapped/Released gestures still fire. Selection happens in OnPointerReleasedForSelectionFlyout.
-				that._lastPointerDownPoint = e.GetCurrentPoint(null);
-				that._selectionAtFlyoutClosingPress = that.SelectionFlyout is { } selectionFlyout && (selectionFlyout.IsOpen || selectionFlyout.WasDismissedBy(e))
-					? that.Selection
-					: null;
-				// Dismiss the selection flyout on press; the gesture re-shows it (tap) or yields to the context menu (hold).
-				that.DismissSelectionFlyoutForPointerPress();
-				if (!Internal.TextControlFlyoutHelper.IsOpen(that.ContextFlyout))
-				{
-					that.Focus(FocusState.Pointer);
-				}
-			}
-#endif
 		};
 
 		private static readonly PointerEventHandler OnPointerReleased = (object sender, PointerRoutedEventArgs e) =>
@@ -1218,14 +1159,7 @@ namespace Microsoft.UI.Xaml.Controls
 				return;
 			}
 
-			if (that._isPressed && that.IsTextSelectionEnabled && that.FindHyperlinkAt(e) is { })
-			{
-				// if we release on a hyperlink, we don't select anything
-				that.Selection = new Range(0, 0);
-			}
-
-			that._isPressed = false;
-
+			var linkPress = that.IsHyperlinkPressedBy(e.Pointer);
 			if (that.IsCaptured(e.Pointer))
 			{
 				var hyperlink = that.FindHyperlinkAt(e);
@@ -1249,9 +1183,24 @@ namespace Microsoft.UI.Xaml.Controls
 				}
 			}
 
-			// Modeled after WinUI TextSelectionManager.cpp UpdateSelectionFlyoutVisibility:
-			// After pointer release, handle touch/pen selection and queue a SelectionFlyout visibility update.
-			that.OnPointerReleasedForSelectionFlyout(e);
+			if (that.SelectionManager is { } manager)
+			{
+				if (that.IsTextSelectionEnabled && that.EnsureTextView() is { } view)
+				{
+					manager.OnPointerReleased(that, e, view);
+
+					// A link tap is the link's: CTextBlock::OnTapped leaves the manager out, so no selection flyout comes up.
+					if (!linkPress && e.Pointer.PointerDeviceType is not PointerDeviceType.Mouse)
+					{
+						that.FlyoutController.OnPointerReleased(e);
+					}
+				}
+				else
+				{
+					manager.OnPressEndedWithoutRelease();
+				}
+			}
+
 			e.Handled |= that.IsTextSelectionEnabled;
 		};
 
@@ -1259,19 +1208,24 @@ namespace Microsoft.UI.Xaml.Controls
 		{
 			if (sender is TextBlock that)
 			{
-				that._isPressed = false;
-				if (e.Pointer.PointerDeviceType is PointerDeviceType.Mouse)
-				{
-					that.Selection = that._selectionOnPointerPressed;
-				}
-
 				// A pan that starts with the finger on the text ends the press here, with no release to consume the record.
 				if (e.CanceledByDirectManipulation)
 				{
-					that._selectionAtFlyoutClosingPress = null;
+					that._selectionState?.FlyoutController?.OnPressEndedWithoutRelease();
 				}
 
 				e.Handled = that.AbortHyperlinkCaptures(e.Pointer);
+			}
+		};
+
+		// The drag's capture is lost: the release won't reach the manager. Registered for handled events too, as WinUI's
+		// CTextBlock::OnPointerCaptureLost is a class handler, and the capture-lost an explicit release raises can arrive
+		// handled.
+		private static readonly PointerEventHandler OnSelectionCaptureLost = (sender, e) =>
+		{
+			if (sender is TextBlock that && that.SelectionManager is { } manager && manager.IsPressedBy(e.Pointer.PointerId))
+			{
+				manager.OnPressEndedWithoutRelease();
 			}
 		};
 
@@ -1280,7 +1234,8 @@ namespace Microsoft.UI.Xaml.Controls
 		{
 			if (sender is TextBlock that)
 			{
-				that._selectionAtFlyoutClosingPress = null;
+				that.SelectionManager?.OnPressEndedWithoutRelease();
+				that._selectionState?.FlyoutController?.OnPressEndedWithoutRelease();
 			}
 		};
 
@@ -1299,18 +1254,9 @@ namespace Microsoft.UI.Xaml.Controls
 				hyperlink?.SetPointerOver(e.Pointer);
 			}
 
-			if (that._isPressed && that.IsTextSelectionEnabled && e.Pointer.PointerDeviceType is PointerDeviceType.Mouse)
+			if (that.IsTextSelectionEnabled && that.SelectionManager is { } manager && that.EnsureTextView() is { } view)
 			{
-				var point = e.GetCurrentPoint(that);
-#if __SKIA__ // GetCharacterIndexAtPoint returns -1 if point isn't on any char. For pointers, we still want to get the closest char
-				var index = that.GetCharacterIndexAtPoint(point.Position, true);
-#else // TODO: add an option to get the closest char to point
-				var index = that.GetCharacterIndexAtPoint(point.Position);
-#endif
-				if (index >= 0) // should always be true if above TODO is addressed
-				{
-					that.Selection = that.Selection with { end = index };
-				}
+				manager.OnPointerMoved(that, e, view);
 			}
 		};
 
@@ -1341,6 +1287,19 @@ namespace Microsoft.UI.Xaml.Controls
 			that.HyperlinkOver?.ReleasePointerOver(e.Pointer);
 			that.HyperlinkOver = null;
 		};
+
+		private bool IsHyperlinkPressedBy(Pointer pointer)
+		{
+			for (var i = 0; i < _hyperlinks.Count; i++)
+			{
+				if (_hyperlinks[i].IsPressedBy(pointer))
+				{
+					return true;
+				}
+			}
+
+			return false;
+		}
 
 		private bool AbortHyperlinkCaptures(Pointer pointer)
 		{
@@ -1570,6 +1529,7 @@ namespace Microsoft.UI.Xaml.Controls
 					InsertHandler(PointerEnteredEvent, OnPointerEntered);
 					InsertHandler(PointerExitedEvent, OnPointerExit);
 					InsertHandler(PointerCaptureLostEvent, OnPointerCaptureLost);
+					InsertHandler(PointerCaptureLostEvent, OnSelectionCaptureLost, handledEventsToo: true);
 					InsertHandler(PointerCanceledEvent, OnPointerCanceled);
 					InsertHandler(RightTappedEvent, OnRightTapped);
 				}
@@ -1581,6 +1541,7 @@ namespace Microsoft.UI.Xaml.Controls
 					RemoveHandler(PointerEnteredEvent, OnPointerEntered);
 					RemoveHandler(PointerExitedEvent, OnPointerExit);
 					RemoveHandler(PointerCaptureLostEvent, OnPointerCaptureLost);
+					RemoveHandler(PointerCaptureLostEvent, OnSelectionCaptureLost);
 					RemoveHandler(PointerCanceledEvent, OnPointerCanceled);
 					RemoveHandler(RightTappedEvent, OnRightTapped);
 				}
@@ -1772,7 +1733,6 @@ namespace Microsoft.UI.Xaml.Controls
 
 		private Action? _selectionHighlightColorChanged;
 		private IDisposable? _selectionHighlightBrushChangedSubscription;
-		private readonly VirtualKeyModifiers _platformCtrlKey = Uno.UI.Helpers.DeviceTargetHelper.PlatformCommandModifier;
 		private readonly Dictionary<TextHighlighter, IDisposable> _textHighlighterDisposables = new();
 
 		private protected override ContainerVisual CreateElementVisual() => new TextVisual(Compositor.GetSharedCompositor(), this);
@@ -1824,23 +1784,6 @@ namespace Microsoft.UI.Xaml.Controls
 				}
 			}
 		}
-
-		private Microsoft.UI.Input.PointerPoint? _lastPointerDownPoint
-		{
-			get => _selectionState?.LastPointerDownPoint;
-			set
-			{
-				if (value is not null || _selectionState is not null)
-				{
-					EnsureSelectionState().LastPointerDownPoint = value;
-				}
-			}
-		}
-
-		// The selection when a touch press found the selection flyout open, or closed it on its way in (a transient flyout
-		// passes that press on once closed, see FlyoutBase.WasDismissedBy). A tap that leaves the selection as it was
-		// just closes the flyout, rather than showing it again.
-		private Range? _selectionAtFlyoutClosingPress;
 
 		private (Size availableSize, Size outSize, TextAlignment? alignment) _lastParsedTextCreationValues = (Size.Empty, Size.Empty, TextAlignment.Left);
 
@@ -2060,19 +2003,26 @@ namespace Microsoft.UI.Xaml.Controls
 			DoubleTapped += static (s, e) => ((TextBlock)s).OnDoubleTapped(e);
 			KeyDown += static (s, e) => ((TextBlock)s).OnKeyDown(e);
 
-			GotFocus += (_, _) =>
+			GotFocus += (_, e) =>
 			{
 				_forceFocusedForContextFlyout = false;
 				UpdateSelectionRendering();
+
+				// CTextBlock::OnGotFocus
+				if (IsTextSelectionEnabled && SelectionManager is { } manager && EnsureTextView() is { } view)
+				{
+					manager.OnGotFocus(this, e, view);
+				}
 			};
-			LostFocus += (_, _) =>
+			LostFocus += (_, e) =>
 			{
 				_forceFocusedForContextFlyout = ShouldForceFocusedVisualState();
 				UpdateSelectionRendering();
 
-				if (!_forceFocusedForContextFlyout)
+				// CTextBlock::OnLostFocus
+				if (IsTextSelectionEnabled && SelectionManager is { } manager && EnsureTextView() is { } view)
 				{
-					HideGrippers();
+					manager.OnLostFocus(this, e, view);
 				}
 			};
 		}
@@ -2171,6 +2121,7 @@ namespace Microsoft.UI.Xaml.Controls
 
 			_forceFocusedForContextFlyout = false;
 			HideGrippers();
+
 			TextBandHost.Find(Visual)?.DiscardRecordings();
 		}
 
@@ -2372,7 +2323,12 @@ namespace Microsoft.UI.Xaml.Controls
 
 			if (!IsTextSelectionEnabled)
 			{
+				// WinUI keeps the selection manager (and the selection) while selection is off: SelectionStart reads null,
+				// SelectedText keeps its value and re-enabling brings the selection back. A drag in progress ends: its release
+				// won't reach the manager.
+				SelectionManager?.OnPressEndedWithoutRelease();
 				HideGrippers();
+				TextControlFlyoutHelper.CloseIfOpen(SelectionFlyout);
 			}
 
 			// Enable context menu gestures when text selection is enabled.
@@ -2410,7 +2366,7 @@ namespace Microsoft.UI.Xaml.Controls
 		{
 			_forceFocusedForContextFlyout = false;
 			UpdateSelectionRendering();
-			HideGrippers();
+			SelectionManager?.ForceFocusLoss();
 		}
 
 		// The height of the text alone, as last measured, before padding and layout rounding.
@@ -2705,7 +2661,6 @@ namespace Microsoft.UI.Xaml.Controls
 			}
 		}
 
-		private int GetCharacterIndexAtPoint(Point point, bool extended = false) => LayoutView.GetIndexAt(point, false, extended);
 
 		// A brush its inlines draw with changed in place: the parsed text keeps the brush and reads its color when it draws.
 		internal void InvalidateInk(TextDrawLayers layers)
@@ -2900,60 +2855,82 @@ namespace Microsoft.UI.Xaml.Controls
 
 		partial void SetupInlines() => RenderSelection = IsTextSelectionEnabled;
 
+		// CTextBlock::OnKeyDown, OnTapped, OnDoubleTapped: the selection manager's.
 		private void OnKeyDown(KeyRoutedEventArgs args)
 		{
-			switch (args.Key)
+			if (EnsureSelectionManager() is { } manager && EnsureTextView() is { } view)
 			{
-				case VirtualKey.C when args.KeyboardModifiers.HasFlag(_platformCtrlKey):
-					CopySelectionToClipboard();
-					args.Handled = true;
-					break;
-				case VirtualKey.A when args.KeyboardModifiers.HasFlag(_platformCtrlKey):
-					SelectAll();
-					args.Handled = true;
-					break;
+				manager.OnKeyDown(this, args, view);
 			}
 		}
 
 		private void OnTapped(TappedRoutedEventArgs e)
 		{
-			// Touch tapping is owned by the pointer-released touch path
-			if (IsTextSelectionEnabled && e.PointerDeviceType == PointerDeviceType.Mouse)
+			if (EnsureSelectionManager() is { } manager && EnsureTextView() is { } view)
 			{
-				Selection = default;
+				manager.OnTapped(this, e, view);
 			}
 		}
 
 		private void OnDoubleTapped(DoubleTappedRoutedEventArgs e)
 		{
-			if (IsTextSelectionEnabled)
+			if (EnsureSelectionManager() is { } manager && EnsureTextView() is { } view)
 			{
-				if (GetCharacterIndexAtPoint(e.GetPosition(this), true) is var index and >= 0)
+				// Uno: a double-click on a line's last character selects its word, where WinUI's end-of-line gravity selects nothing.
+				var handledBefore = e.Handled;
+				view.HitTestsLastCharacterOfLine = true;
+				try
 				{
-					var chunk = ParsedText.GetWordAt(index, true);
+					manager.OnDoubleTapped(this, e, view);
+				}
+				finally
+				{
+					view.HitTestsLastCharacterOfLine = false;
+				}
 
-					Selection = new Range(chunk.start, chunk.start + chunk.length);
-
-					if (e.PointerDeviceType is not PointerDeviceType.Mouse && chunk.length > 0)
-					{
-						ShowGrippers();
-					}
+				if (!handledBefore && e.Handled)
+				{
+					KeepLineBreakOutOfWord(manager, view);
 				}
 			}
 		}
 
+		// Uno: a word selected after a line break leaves the break out, where WinUI's backward word search takes it.
+		private void KeepLineBreakOutOfWord(TextSelectionManager manager, global::Microsoft.UI.Xaml.Controls.Text.Core.TextBlockView view)
+		{
+			var (start, end) = (Math.Min(Selection.start, Selection.end), Math.Max(Selection.start, Selection.end));
+			var text = Text;
+			var wordStart = start;
+			while (wordStart < end && wordStart < text.Length && text[wordStart] is '\r' or '\n' or '\u2028' or '\u2029')
+			{
+				wordStart++;
+			}
+
+			if (wordStart == start || wordStart == end || manager.GetTextSelection() is not { } selection)
+			{
+				return;
+			}
+
+			selection.Select((uint)view.GetAdjustedPosition(wordStart), (uint)view.GetAdjustedPosition(end), global::Microsoft.UI.Xaml.Documents.BlockLayout.TextGravity.LineForwardCharacterBackward);
+			Selection = new Range(wordStart, end);
+		}
+
 		public void CopySelectionToClipboard()
 		{
-			if (Selection.start != Selection.end)
+			if (SelectionManager is { } manager)
 			{
-				var text = SelectedText;
+				manager.CopySelectionToClipboard();
+			}
+			else if (Selection.start != Selection.end)
+			{
 				var dataPackage = new DataPackage();
-				dataPackage.SetText(text);
+				dataPackage.SetText(SelectedText);
 				Clipboard.SetContent(dataPackage);
 			}
 		}
 
-		public void SelectAll() => Selection = new Range(0, Text.Length);
+		// CTextBlock::SelectAll: only a selectable block selects.
+		public void SelectAll() => EnsureSelectionManager()?.SelectAll();
 
 		// TODO: move to TextBlock.cs when we implement SelectionHighlightColor for the other platforms
 		#region SelectionHighlightColor (DP)
@@ -3023,168 +3000,6 @@ namespace Microsoft.UI.Xaml.Controls
 			return brush;
 		}
 
-		#region SelectionFlyout Support
-		// Ported from: microsoft-ui-xaml2/src/dxaml/xcp/core/text/common/TextSelectionManager.cpp (lines 3381-3420)
-		// TextSelectionManager::UpdateSelectionFlyoutVisibility
-
-		private PointerDeviceType _lastInputDeviceType
-		{
-			get => _selectionState?.LastInputDeviceType ?? default;
-			set
-			{
-				if (value != default || _selectionState is not null)
-				{
-					EnsureSelectionState().LastInputDeviceType = value;
-				}
-			}
-		}
-
-		private Point _lastPointerPosition
-		{
-			get => _selectionState?.LastPointerPosition ?? default;
-			set
-			{
-				if (value != default || _selectionState is not null)
-				{
-					EnsureSelectionState().LastPointerPosition = value;
-				}
-			}
-		}
-
-		private bool _isSelectionFlyoutUpdateQueued
-		{
-			get => _selectionState?.IsSelectionFlyoutUpdateQueued ?? false;
-			set
-			{
-				if (value || _selectionState is not null)
-				{
-					EnsureSelectionState().IsSelectionFlyoutUpdateQueued = value;
-				}
-			}
-		}
-
-		private bool HasSelectionFlyout() => SelectionFlyout is not null;
-
-		/// <summary>
-		/// Called from OnPointerReleased to handle touch/pen tap selection and queue a SelectionFlyout
-		/// visibility update. Mouse input is handled on the pressed/move side and ignored here (matching WinUI).
-		/// </summary>
-		partial void OnPointerReleasedForSelectionFlyout(PointerRoutedEventArgs e)
-		{
-			// Mouse doesn't get the gripper/selection-flyout treatment (matching WinUI behavior).
-			if (e.Pointer.PointerDeviceType is PointerDeviceType.Mouse || !IsTextSelectionEnabled)
-			{
-				return;
-			}
-
-			var down = _lastPointerDownPoint;
-			_lastPointerDownPoint = null;
-
-			if (FindHyperlinkAt(e) is not null)
-			{
-				// Tapping a hyperlink: navigation is handled elsewhere, don't start a selection.
-				return;
-			}
-
-			if (down is null)
-			{
-				return;
-			}
-
-			var touchHoldTime = e.GetCurrentPoint(null).Timestamp - down.Timestamp;
-			if (touchHoldTime >= Microsoft.UI.Input.GestureRecognizer.HoldMinDelayMicroseconds)
-			{
-				// Long-press: the context menu was already opened through the Holding gesture
-				// (ContextRequested).
-				return;
-			}
-
-			TouchTap(e.GetCurrentPoint(this).Position);
-			QueueUpdateSelectionFlyoutVisibility(e.Pointer.PointerDeviceType, e.GetCurrentPoint(this).Position);
-		}
-
-		private void QueueUpdateSelectionFlyoutVisibility(PointerDeviceType deviceType, Point position)
-		{
-			_lastInputDeviceType = deviceType;
-			_lastPointerPosition = position;
-
-			// Prevent duplicate queued updates (matching TextBox behavior)
-			if (!_isSelectionFlyoutUpdateQueued)
-			{
-				_isSelectionFlyoutUpdateQueued = true;
-				DispatcherQueue.TryEnqueue(() => UpdateSelectionFlyoutVisibility());
-			}
-		}
-
-		private void UpdateSelectionFlyoutVisibility()
-		{
-			// Reset the queued flag
-			_isSelectionFlyoutUpdateQueued = false;
-
-			var selectionAtFlyoutClosingPress = _selectionAtFlyoutClosingPress;
-			_selectionAtFlyoutClosingPress = null;
-
-			if (!HasSelectionFlyout() || TextControlFlyoutHelper.IsOpen(ContextFlyout))
-			{
-				return;
-			}
-
-			var selectionLength = Math.Abs(Selection.end - Selection.start);
-			var showMode = FlyoutShowMode.Transient;
-			var shouldShow = false;
-
-			switch (_lastInputDeviceType)
-			{
-				case PointerDeviceType.Mouse:
-					// Mouse doesn't show SelectionFlyout (matching WinUI behavior)
-					shouldShow = false;
-					break;
-				case PointerDeviceType.Pen:
-				case PointerDeviceType.Touch:
-					if (selectionLength > 0 && selectionAtFlyoutClosingPress != Selection)
-					{
-						shouldShow = true;
-						showMode = FlyoutShowMode.Transient;
-					}
-					break;
-				default:
-					shouldShow = false;
-					break;
-			}
-
-			if (shouldShow)
-			{
-				// Get selection bounds and adjust flyout position (Y = top of selection)
-				var position = _lastPointerPosition;
-
-				var startIndex = Math.Min(Selection.start, Selection.end);
-				var endIndex = Math.Max(Selection.start, Selection.end);
-				var view = LayoutView;
-				var startRect = view.GetRectForIndex(startIndex);
-				var endRect = view.GetRectForIndex(endIndex);
-				var selectionTop = Math.Min(startRect.Top, endRect.Top);
-
-				position = new Point(position.X, selectionTop);
-
-				if (SelectionFlyout is { } selectionFlyout)
-				{
-					TextControlFlyoutHelper.ShowAt(selectionFlyout, this, position, showMode);
-				}
-			}
-			else
-			{
-				// Close SelectionFlyout if it's open and we shouldn't show it
-				if (SelectionFlyout?.IsOpen == true)
-				{
-					SelectionFlyout.Hide();
-				}
-			}
-
-			// Reset input device type after processing (matching WinUI behavior)
-			_lastInputDeviceType = default;
-		}
-		#endregion
-
 		#region Touch selection grippers
 		// The gripper visuals and all the drag/positioning mechanics live in the shared
 		// TextSelectionGripperPresenter (also used by TextBox). A TextBlock has no caret/insertion point,
@@ -3212,33 +3027,6 @@ namespace Microsoft.UI.Xaml.Controls
 			_gripperPresenter?.Hide();
 		}
 
-		// Touch tap handling: select the tapped word (and show the grippers), or keep an existing
-		// selection if the tap landed inside it. The point is relative to the TextBlock.
-		private void TouchTap(Point point)
-		{
-			var index = Math.Max(0, LayoutView.GetIndexAt(point, true, true));
-
-			var selStart = Math.Min(Selection.start, Selection.end);
-			var selEnd = Math.Max(Selection.start, Selection.end);
-			if (selStart != selEnd && selStart <= index && index < selEnd)
-			{
-				// Tapped inside the current selection: keep it and re-show the grippers/flyout.
-				ShowGrippers();
-				return;
-			}
-
-			var chunk = ParsedText.GetWordAt(index, true);
-			Selection = new Range(chunk.start, chunk.start + chunk.length);
-			if (chunk.length > 0)
-			{
-				ShowGrippers();
-			}
-			else
-			{
-				HideGrippers();
-			}
-		}
-
 		#region ITextSelectionGripperHost
 		IGripperTextSurface ITextSelectionGripperHost.GripperTextSurface => this;
 
@@ -3254,21 +3042,26 @@ namespace Microsoft.UI.Xaml.Controls
 
 		int ITextSelectionGripperHost.SelectionUpperIndex => Math.Max(Selection.start, Selection.end);
 
-		void ITextSelectionGripperHost.SetGripperSelection(int start, int end) => Selection = new Range(start, end);
+		// The presenter works in characters; the manager in text container offsets.
+		void ITextSelectionGripperHost.SetGripperSelection(int start, int end)
+		{
+			if (SelectionManager is { } manager && EnsureTextView() is { } view && start != end)
+			{
+				manager.SelectFromGripper(
+					(uint)view.GetAdjustedPosition(Math.Min(start, end)),
+					(uint)view.GetAdjustedPosition(Math.Max(start, end)));
+			}
+		}
 
-		// A TextBlock never reports GripperMode.EndOnly, so this is only a defensive fallback.
-		void ITextSelectionGripperHost.MoveGripperCaret(int index) => Selection = new Range(index, index);
+		// A TextBlock only shows Both-mode grippers over a selection: there's no caret to move.
+		void ITextSelectionGripperHost.MoveGripperCaret(int index) { }
 
 		// A TextBlock doesn't scroll its own content, so there's nothing to bring into view.
 		void ITextSelectionGripperHost.ScrollForGripper(bool isEndGripper) { }
 
-		void ITextSelectionGripperHost.OnGripperPressed(PointerRoutedEventArgs args) => DismissSelectionFlyoutForPointerPress();
+		void ITextSelectionGripperHost.OnGripperPressed(PointerRoutedEventArgs args) => TextControlFlyoutHelper.CloseIfOpen(SelectionFlyout);
 
 		void ITextSelectionGripperHost.OnGripperPointerLost() { }
-
-		// Dismiss the selection flyout (the floating copy bar) when a touch interaction begins, so it
-		// doesn't linger next to a context menu opened on the same gesture.
-		internal void DismissSelectionFlyoutForPointerPress() => TextControlFlyoutHelper.CloseIfOpen(SelectionFlyout);
 
 		void ITextSelectionGripperHost.RequestGripperContextMenu(PointerRoutedEventArgs args)
 		{
@@ -3278,13 +3071,10 @@ namespace Microsoft.UI.Xaml.Controls
 		}
 
 		// A TextBlock only ever shows Both-mode grippers over a real selection, so there's never a collapsed
-		// caret to re-open the flyout over; allowEmptySelection is irrelevant here.
+		// caret to re-open the flyout over; allowEmptySelection is irrelevant here. The only flyout update that no press on
+		// the text precedes: the controller drops a record left by an earlier press.
 		void ITextSelectionGripperHost.QueueGripperSelectionFlyout(PointerRoutedEventArgs args, bool allowEmptySelection)
-		{
-			// The only flyout update that no press on the text precedes: a record left by an earlier press isn't this tap's.
-			_selectionAtFlyoutClosingPress = null;
-			QueueUpdateSelectionFlyoutVisibility(args.Pointer.PointerDeviceType, args.GetCurrentPoint(this).Position);
-		}
+			=> FlyoutController.OnGripperReleased(args);
 
 		// Both grippers sit on the current selection's edges, so tapping either one keeps the selection and
 		// re-shows the grippers/flyout — there's no insertion handle (or editable caret) to re-place, so press
