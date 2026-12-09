@@ -111,12 +111,13 @@ public partial class Given_TextAlignment_DetectFromContent
 		}
 	}
 
-	// Where the caret is drawn, from the layout the box draws it from.
+	// Where the caret is drawn, from the layout the box draws it from: the engine's x placed physically, as a right-to-left
+	// block's flip would mirror it a second time.
 	private static double CaretX(TextBox box, FrameworkElement host)
 	{
 		var block = box.TextBoxView!.DisplayBlock;
 		var rect = block.ParsedText!.GetRectForIndex(box.SelectionStart);
-		return block.TransformToVisual(host).TransformPoint(new Point(rect.Left, rect.Top + rect.Height / 2)).X;
+		return TextPhysical.X(block, rect.Left) - host.TransformToVisual(null).TransformPoint(default).X;
 	}
 
 	private static async Task Press(TextBox box, VirtualKey key)
