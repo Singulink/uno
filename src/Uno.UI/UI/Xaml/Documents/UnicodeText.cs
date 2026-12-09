@@ -149,8 +149,14 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 
 	// The direction TextAlignment.DetectFromContent aligns to, from the first strong character: digits and neutrals don't
 	// count (see ContentAlignmentRule).
-	private static bool IsContentRightToLeft(string text, FlowDirection flowDirection, ContentAlignmentRule rule)
+	internal static bool IsContentRightToLeft(string text, FlowDirection flowDirection, ContentAlignmentRule rule)
 	{
+		// As on WinUI (measured), the search for a strong character ends at U+001C to U+001E.
+		if (rule == ContentAlignmentRule.WholeText && text.AsSpan().IndexOfAnyInRange('\u001C', '\u001E') is var end and >= 0)
+		{
+			text = text[..end];
+		}
+
 		if (text.AsSpan().IndexOfAny(BidiParagraphSeparators) >= 0)
 		{
 			text = string.Create(text.Length, text, static (span, source) =>
