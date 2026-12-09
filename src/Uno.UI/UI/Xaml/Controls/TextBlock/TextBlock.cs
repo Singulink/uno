@@ -4,7 +4,6 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
-using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using Uno.Disposables;
 using Uno.Extensions;
@@ -1756,14 +1755,6 @@ namespace Microsoft.UI.Xaml.Controls
 			/*IsEnabled() &&*/ (IsTextSelectionEnabled || IsTabStop || FocusProperties.GetCaretBrowsingModeEnable()) &&
 			AreAllAncestorsVisible();
 
-		[SuppressMessage("CodeQuality", "IDE0051:Remove unused private members", Justification = "Used only by some platforms")]
-		private bool IsTextTrimmable =>
-			TextTrimming != TextTrimming.None ||
-			MaxLines != 0;
-
-		[SuppressMessage("CodeQuality", "IDE0051:Remove unused private members", Justification = "Used only by some platforms")]
-		partial void UpdateIsTextTrimmed(Size finalSize);
-
 		// The way this works in WinUI is by the MarkInheritedPropertyDirty call in CFrameworkElement::NotifyThemeChangedForInheritedProperties
 		// There is a special handling for Foreground specifically there. A theme switch also leaves WinUI's block without rects
 		// until its next layout (measured), so it counts as a layout change here, unlike a brush change.
@@ -1778,7 +1769,6 @@ namespace Microsoft.UI.Xaml.Controls
 		private Action? _selectionHighlightColorChanged;
 		private IDisposable? _selectionHighlightBrushChangedSubscription;
 		private readonly VirtualKeyModifiers _platformCtrlKey = Uno.UI.Helpers.DeviceTargetHelper.PlatformCommandModifier;
-		private Size _lastInlinesArrangeWithPadding;
 		private readonly Dictionary<TextHighlighter, IDisposable> _textHighlighterDisposables = new();
 
 		private protected override ContainerVisual CreateElementVisual() => new TextVisual(Compositor.GetSharedCompositor(), this);
@@ -2438,10 +2428,9 @@ namespace Microsoft.UI.Xaml.Controls
 
 			// The same check as measure's: arrange lays the text out again only for a size the layout depends on, or an
 			// input that changed since (TextAlignment is the one an arrange alone can see change).
-			var arrangedSize = _lastParsedTextCreationValues.outSize;
 			if (_lastParsedTextCreationValues.availableSize.IsEmpty || _lastParsedTextCreationValues.alignment != GetAdjustedTextAlignment())
 			{
-				ParsedText = ParseText(availableSizeWithoutPadding, out arrangedSize);
+				ParsedText = ParseText(availableSizeWithoutPadding, out _);
 			}
 			else if (!IsTextLayoutValidFor(availableSizeWithoutPadding, exact: false))
 			{
@@ -2467,14 +2456,12 @@ namespace Microsoft.UI.Xaml.Controls
 				}
 				else
 				{
-					ParsedText = ParseText(availableSizeWithoutPadding, out arrangedSize);
+					ParsedText = ParseText(availableSizeWithoutPadding, out _);
 				}
 			}
 
-			_lastInlinesArrangeWithPadding = arrangedSize.Add(padding);
-
 			var result = base.ArrangeOverride(finalSize);
-			UpdateIsTextTrimmed(finalSize);
+			IsTextTrimmed = TextRules.IsTrimmed(ParsedText, TextTrimming, availableSizeWithoutPadding.Width, this);
 			// Long text is recorded in bands, laid out here, outside the render walk.
 			TextBandHost.Update(this, (TextVisual)Visual, ParsedText, padding with { Top = padding.Top + _layoutRoundingHeightAdjustment }, result.Width, IsTextMirrored);
 
@@ -2957,29 +2944,6 @@ namespace Microsoft.UI.Xaml.Controls
 			return text[start..end];
 		}
 		#endregion
-
-		// MUX Reference TextBlock.cpp: judged from the layout made at the arrange size, not against the desired size, which
-		// may come from a narrower measure. UpdateIsTextTrimmedFastPath reads the arranged layout's last line; Clip takes
-		// UpdateIsTextTrimmedSlowPath, whose ParagraphNode::TrimLineIfNecessary flags a line wider than the arrange width.
-		// Uno checks every line, as the slow path does, and also counts text clipped by its layout slot, which WinUI doesn't.
-		partial void UpdateIsTextTrimmed(Size finalSize)
-		{
-			if (!IsTextTrimmable)
-			{
-				IsTextTrimmed = false;
-				return;
-			}
-
-			// What is visible: the arrange size, cut to the client size arrange computed from the same slot (m_finalRect is the
-			// rect ArrangeCore was given); a text wider than its slot is arranged wider, and clipped. A cut line that is kept is
-			// clipped, not trimmed, so a text taller than its slot isn't trimmed then: such a layout's lines also stop early for
-			// the height, and only MaxLines trims them (measured on WinUI).
-			var clientSize = GetArrangeClientSize(m_finalRect);
-			IsTextTrimmed = (ParsedText is UnicodeText { IsTrimmed: true } layout
-					&& (!TextRules.KeepsCutLine(TextTrimming) || (MaxLines > 0 && layout.VisualLineCount >= MaxLines)))
-				|| _lastInlinesArrangeWithPadding.Width > Math.Min(finalSize.Width, clientSize.Width)
-				|| (!TextRules.KeepsCutLine(TextTrimming) && _lastInlinesArrangeWithPadding.Height > Math.Min(finalSize.Height, clientSize.Height));
-		}
 
 		/// <summary>
 		/// Returns a mask that represents the alpha channel of the text as a CompositionBrush.
