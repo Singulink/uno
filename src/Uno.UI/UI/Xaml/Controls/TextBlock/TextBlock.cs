@@ -3012,9 +3012,11 @@ namespace Microsoft.UI.Xaml.Controls
 
 			// What is visible: the arrange size, cut to the client size arrange computed from the same slot (m_finalRect is the
 			// rect ArrangeCore was given); a text wider than its slot is arranged wider, and clipped. A cut line that is kept is
-			// clipped, not trimmed, so a text taller than its slot isn't trimmed then.
+			// clipped, not trimmed, so a text taller than its slot isn't trimmed then: such a layout's lines also stop early for
+			// the height, and only MaxLines trims them (measured on WinUI).
 			var clientSize = GetArrangeClientSize(m_finalRect);
-			IsTextTrimmed = ParsedText is UnicodeText { IsTrimmed: true }
+			IsTextTrimmed = (ParsedText is UnicodeText { IsTrimmed: true } layout
+					&& (!TextRules.KeepsCutLine(TextTrimming) || (MaxLines > 0 && layout.VisualLineCount >= MaxLines)))
 				|| _lastInlinesArrangeWithPadding.Width > Math.Min(finalSize.Width, clientSize.Width)
 				|| (!TextRules.KeepsCutLine(TextTrimming) && _lastInlinesArrangeWithPadding.Height > Math.Min(finalSize.Height, clientSize.Height));
 		}
