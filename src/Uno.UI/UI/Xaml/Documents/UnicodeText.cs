@@ -505,12 +505,12 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 		// The size of an InlineUIContainer is measured when shaping, so a shaping that holds one isn't reused.
 		if (previousLayout is not null && inlines is Inline[] inlineArray && inlineContainers is null)
 		{
-			shaped = ShapedText.GetOrCreate(previousLayout is UnicodeText previous ? previous._shapedText : null, inlineArray, flowDirection, options.IgnoreCharacterSpacing, options.ParagraphDirectionFromRuns, options.ParagraphDirection, lineFollowsDrawnFonts, fontListener, shapingCache, out fresh);
+			shaped = ShapedText.GetOrCreate(previousLayout is UnicodeText previous ? previous._shapedText : null, inlineArray, flowDirection, options.ParagraphDirectionFromRuns, options.ParagraphDirection, lineFollowsDrawnFonts, fontListener, shapingCache, out fresh);
 			_shapedText = shaped.IsReusable ? shaped : null;
 		}
 		else
 		{
-			shaped = ShapedText.CreateOnce(inlines, flowDirection, options.IgnoreCharacterSpacing, options.ParagraphDirectionFromRuns, options.ParagraphDirection, lineFollowsDrawnFonts, fontListener, shapingCache, inlineContainers, resumeIndex, out fresh);
+			shaped = ShapedText.CreateOnce(inlines, flowDirection, options.ParagraphDirectionFromRuns, options.ParagraphDirection, lineFollowsDrawnFonts, fontListener, shapingCache, inlineContainers, resumeIndex, out fresh);
 			_shapedText = null;
 		}
 		using var freshBiDi = fresh?.BiDi ?? default;
@@ -1599,8 +1599,8 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 	// Whether this layout kept its shaping and the inlines still read as they did for it, by the shaping's own comparison: it
 	// sees what changes without invalidating the block (a Run's rich formatting, the UI culture, the symbols font).
 	// A TextBlock's layout: its paragraphs take their direction from the text.
-	internal bool IsShapingCurrentFor(Inline[] inlines, FlowDirection flowDirection, bool ignoreCharacterSpacing, bool lineFollowsDrawnFonts)
-		=> _shapedText is { } shaped && shaped.Matches(inlines, flowDirection, ignoreCharacterSpacing, paragraphDirectionFromRuns: false, paragraphDirection: null, lineFollowsDrawnFonts);
+	internal bool IsShapingCurrentFor(Inline[] inlines, FlowDirection flowDirection, bool lineFollowsDrawnFonts)
+		=> _shapedText is { } shaped && shaped.Matches(inlines, flowDirection, paragraphDirectionFromRuns: false, paragraphDirection: null, lineFollowsDrawnFonts);
 
 	// Printable ASCII (plus tab) has no mandatory line breaks and needs no ICU break analysis for NoWrap text.
 	private static bool IsAsciiWithoutLineBreaks(string text)

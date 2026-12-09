@@ -2234,7 +2234,7 @@ namespace Microsoft.UI.Xaml.Controls
 			// TextBox's display block is told of every change to its text.
 			Size desiredSize;
 			if (ParsedText is UnicodeText { HasInlineObjects: false } parsed
-				&& (OwningTextBox is not null || parsed.IsShapingCurrentFor(Inlines.TraversedTree.leafTree, FlowDirection, IgnoresInheritedCharacterSpacing(), LineFollowsDrawnFonts))
+				&& (OwningTextBox is not null || parsed.IsShapingCurrentFor(Inlines.TraversedTree.leafTree, FlowDirection, LineFollowsDrawnFonts))
 				&& IsTextLayoutValidFor(availableSizeWithoutPadding, exact: true))
 			{
 				desiredSize = _lastParsedTextCreationValues.outSize;
@@ -2357,8 +2357,7 @@ namespace Microsoft.UI.Xaml.Controls
 					defaultLineMetricsFont: lineFollowsDrawnFonts ? null : GetDefaultLineMetricsFont(),
 					lineFollowsDrawnFonts: lineFollowsDrawnFonts,
 					// The text of a TextBox or RichEditBox changes with each edit, so its display block shapes it for each layout.
-					previousLayout: isTextBoxOwned ? null : ParsedText,
-					options: new UnicodeTextOptions { IgnoreCharacterSpacing = IgnoresInheritedCharacterSpacing() });
+					previousLayout: isTextBoxOwned ? null : ParsedText);
 
 			if (ret is UnicodeText { ContentRightToLeft: { } contentRightToLeft } && OwningTextBox is TextBoxCore)
 			{
@@ -2374,17 +2373,6 @@ namespace Microsoft.UI.Xaml.Controls
 			_lastTextLayoutWidth = availableSizeWithoutPadding.Width;
 			return ret;
 		}
-
-		// WinUI lays plain text out with DirectWrite, which draws no character spacing, and only a CharacterSpacing set on the
-		// TextBlock itself takes it off that path (CTextBlock::UpdateFastPathOptOutConditions): one inherited from a control
-		// or a ContentPresenter reads back but isn't drawn. Inlines and Clip trimming take the full path, which draws it.
-		// An editor's display block always holds its host's value, whichever way it arrived.
-		private bool IgnoresInheritedCharacterSpacing()
-			=> OwningTextBox is null
-				&& !_characterSpacingOptsOutOfFastPath
-				&& CharacterSpacing != 0
-				&& TextTrimming != TextTrimming.Clip
-				&& !_hasComplexContent;
 
 		private TextAlignment? GetAdjustedTextAlignment() =>
 			OwningTextBox is { IsTextAlignmentDetectedFromContent: true }
