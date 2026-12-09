@@ -115,8 +115,8 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 		}
 	}
 
-	// The direction the content reads in, for a layout given an explicit ParagraphDirection.
-	internal bool IsContentRightToLeft(FlowDirection flowDirection) => GetContentDirection(_text, flowDirection) is FlowDirection.RightToLeft;
+	// The direction the content reads in, for a layout given an explicit ParagraphDirection: read as a TextBlock reads it.
+	internal bool IsContentRightToLeft(FlowDirection flowDirection) => ReadContentRightToLeft(_text, _runBreaks, flowDirection, allAscii: false);
 
 	// Whether the text holds a character that ends a paragraph for ICU here, which then detects each paragraph's level on
 	// its own. U+001C-U+001E don't: ICU gets them as U+001F (see ParagraphBiDi.Create).

@@ -201,7 +201,8 @@ internal readonly partial struct UnicodeText
 		{
 			if (_contentRightToLeft is not { } last || last.rule != rule)
 			{
-				_contentRightToLeft = last = (rule, IsContentRightToLeft(Text, _flowDirection, rule));
+				// The whole text's rule reads the direction the reading order reads, the marks of the app's explicit runs included.
+				_contentRightToLeft = last = (rule, rule is ContentAlignmentRule.WholeText ? TextRightToLeft : IsContentRightToLeft(Text, _flowDirection, rule));
 			}
 
 			return last.rightToLeft;
