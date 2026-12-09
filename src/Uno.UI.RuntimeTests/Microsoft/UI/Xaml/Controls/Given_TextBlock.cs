@@ -1445,9 +1445,11 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 
 			Assert.AreEqual(2, SUT.ParsedText.VisualLineCount);
 			var linesHeight = SUT.DesiredSize.Height;
+			// Above the second line's top: a line the height only cuts is kept (no trimming), one below it is dropped.
+			var heightDroppingALine = linesHeight / 4;
 			if (input == "HeightRestoresALine")
 			{
-				root.Height = linesHeight / 2;
+				root.Height = heightDroppingALine;
 				await WindowHelper.WaitForIdle();
 				Assert.AreEqual(1, SUT.ParsedText.VisualLineCount, "Measured at a height that drops a line.");
 			}
@@ -1467,7 +1469,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 					case "IsTextScaleFactorEnabled": SUT.IsTextScaleFactorEnabled = false; break;
 					case "FontLoaded": ((UnicodeText.IFontCacheUpdateListener)SUT).Invalidate(); break;
 					case "WidthBelowAPixel": root.Width = 299.6; break;
-					case "HeightDropsALine": root.Height = linesHeight / 2; break;
+					case "HeightDropsALine": root.Height = heightDroppingALine; break;
 					case "HeightRestoresALine": root.Height = 400; break;
 					case "Foreground": SUT.Foreground = new SolidColorBrush(Microsoft.UI.Colors.Red); break;
 					case "RunForeground": run.Foreground = new SolidColorBrush(Microsoft.UI.Colors.Red); break;
