@@ -1369,9 +1369,14 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		[DataRow("GridRow", DisplayName = "A sibling's row grows in a Grid, one line")]
 		[DataRow("NoWrapWidth", DisplayName = "An ancestor's width changes, one left-aligned line")]
 		[DataRow("UnrelatedProperty", DisplayName = "A property the layout doesn't read (Opacity, Tag)")]
+		[DataRow("ForcedReadingOrder", DisplayName = "InvalidateMeasure, with TextReadingOrder UseFlowDirection")]
 		public async Task When_Measured_Again_With_Unchanged_Inputs_Then_The_Layout_Is_Kept(string scenario)
 		{
 			var SUT = new TextBlock { Text = scenario == "InvalidateMeasure" ? LinesOfText(40) : "Hello", TextWrapping = scenario == "InvalidateMeasure" ? TextWrapping.Wrap : TextWrapping.NoWrap };
+			if (scenario == "ForcedReadingOrder")
+			{
+				SUT.TextReadingOrder = TextReadingOrder.UseFlowDirection;
+			}
 			var sibling = new Border { Height = 50 };
 			var grid = new Grid { Width = 300, Height = 200, RowDefinitions = { new RowDefinition(), new RowDefinition { Height = GridLength.Auto } } };
 			Grid.SetRow(sibling, 1);
@@ -1386,7 +1391,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 
 			switch (scenario)
 			{
-				case "InvalidateMeasure": SUT.InvalidateMeasure(); break;
+				case "InvalidateMeasure" or "ForcedReadingOrder": SUT.InvalidateMeasure(); break;
 				case "AncestorHeight": grid.Height = 260; break;
 				case "GridRow": sibling.Height = 90; break;
 				case "NoWrapWidth": grid.Width = 340; break;
@@ -1430,6 +1435,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		[DataRow("IgnoreTrailingCharacterSpacing")]
 		[DataRow("CustomTextLayout")]
 		[DataRow("SystemTextScale")]
+		[DataRow("TextReadingOrder")]
 		public async Task When_A_Layout_Input_Changes_Then_Measure_Lays_Out_Again(string input)
 		{
 			var run = new Run { Text = "line 0 lorem ipsum dolor sit amet" };
@@ -1489,6 +1495,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 					case "IgnoreTrailingCharacterSpacing": SUT.IgnoreTrailingCharacterSpacing = true; break;
 					case "CustomTextLayout": SUT.CustomTextLayout = customLayout; break;
 					case "SystemTextScale": Uno.UI.Xaml.Core.CoreServices.Instance.UpdateFontScale(fontScale * 1.5); break;
+					case "TextReadingOrder": SUT.TextReadingOrder = TextReadingOrder.UseFlowDirection; break;
 				}
 				SUT.UpdateLayout();
 				await WindowHelper.WaitForIdle();

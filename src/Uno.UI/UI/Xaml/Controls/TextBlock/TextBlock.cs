@@ -905,6 +905,9 @@ namespace Microsoft.UI.Xaml.Controls
 
 		private void OnTextReadingOrderChanged() => InvalidateTextBlock();
 
+		// The paragraph direction TextReadingOrder forces, null to detect it from the content.
+		private FlowDirection? ForcedParagraphDirection => TextReadingOrder is TextReadingOrder.DetectFromContent ? null : FlowDirection;
+
 		#endregion
 
 		#region LineStackingStrategy Dependency Property
@@ -2249,7 +2252,7 @@ namespace Microsoft.UI.Xaml.Controls
 			// TextBox's display block is told of every change to its text.
 			Size desiredSize;
 			if (ParsedText is UnicodeText { HasInlineObjects: false } parsed
-				&& (OwningTextBox is not null || parsed.IsShapingCurrentFor(Inlines.TraversedTree.leafTree, FlowDirection, LineFollowsDrawnFonts))
+				&& (OwningTextBox is not null || parsed.IsShapingCurrentFor(Inlines.TraversedTree.leafTree, FlowDirection, ForcedParagraphDirection, LineFollowsDrawnFonts))
 				&& IsTextLayoutValidFor(availableSizeWithoutPadding, exact: true))
 			{
 				desiredSize = _lastParsedTextCreationValues.outSize;
@@ -2371,7 +2374,7 @@ namespace Microsoft.UI.Xaml.Controls
 					includeLineGap: !isTextBoxOwned && !ExcludeLineGap,
 					defaultLineMetricsFont: lineFollowsDrawnFonts ? null : GetDefaultLineMetricsFont(),
 					lineFollowsDrawnFonts: lineFollowsDrawnFonts,
-					options: TextReadingOrder is TextReadingOrder.DetectFromContent ? default : new UnicodeTextOptions { ParagraphDirection = FlowDirection },
+					options: ForcedParagraphDirection is { } paragraphDirection ? new UnicodeTextOptions { ParagraphDirection = paragraphDirection } : default,
 					// The text of a TextBox or RichEditBox changes with each edit, so its display block shapes it for each layout.
 					previousLayout: isTextBoxOwned ? null : ParsedText);
 

@@ -1599,8 +1599,8 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 	// Whether this layout kept its shaping and the inlines still read as they did for it, by the shaping's own comparison: it
 	// sees what changes without invalidating the block (a Run's rich formatting, the UI culture, the symbols font).
 	// A TextBlock's layout: its paragraphs take their direction from the text.
-	internal bool IsShapingCurrentFor(Inline[] inlines, FlowDirection flowDirection, bool lineFollowsDrawnFonts)
-		=> _shapedText is { } shaped && shaped.Matches(inlines, flowDirection, paragraphDirectionFromRuns: false, paragraphDirection: null, lineFollowsDrawnFonts);
+	internal bool IsShapingCurrentFor(Inline[] inlines, FlowDirection flowDirection, FlowDirection? paragraphDirection, bool lineFollowsDrawnFonts)
+		=> _shapedText is { } shaped && shaped.Matches(inlines, flowDirection, paragraphDirectionFromRuns: false, paragraphDirection, lineFollowsDrawnFonts);
 
 	// Printable ASCII (plus tab) has no mandatory line breaks and needs no ICU break analysis for NoWrap text.
 	private static bool IsAsciiWithoutLineBreaks(string text)
