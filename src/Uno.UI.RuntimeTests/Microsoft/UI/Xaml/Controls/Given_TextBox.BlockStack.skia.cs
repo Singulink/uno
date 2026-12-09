@@ -742,6 +742,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 			var stack = ((TextBoxBlockFeed)block.CustomTextLayout!).Stack;
 			var otherChecker = new LetterLSpellChecker();
 
+			var keptRightToLeft = false;
 			// Each row: the key members and constructor parameters it covers, a change, and the change back.
 			var rows = new (string[] covers, Action change, Action back)[]
 			{
@@ -760,6 +761,11 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 				(new[] { "TextLineBounds", "textLineBounds" }, () => block.TextLineBounds = TextLineBounds.Tight, () => block.TextLineBounds = TextLineBounds.Full),
 				(new[] { "FlowDirection", "flowDirection" }, () => box.FlowDirection = FlowDirection.RightToLeft, () => box.FlowDirection = FlowDirection.LeftToRight),
 				(new[] { "TextAlignment", "textAlignment" }, () => box.TextAlignment = TextAlignment.Right, () => box.ClearValue(TextBox.TextAlignmentProperty)),
+				// Block 0's layout sets the kept direction from its text, so the change back sets the opposite of what the change laid
+				// out with, whatever that layout left.
+				(new[] { "ContentAlignmentRule", "contentAlignmentRule" },
+					() => { keptRightToLeft = block.ContentAlignmentRule is ContentAlignmentRule.TextBox; block.SetTextBoxContentRightToLeft(keptRightToLeft); block.InvalidateMeasure(); },
+					() => { block.SetTextBoxContentRightToLeft(!keptRightToLeft); block.InvalidateMeasure(); }),
 				(new[] { "TextWrapping", "textWrapping" }, () => box.TextWrapping = TextWrapping.NoWrap, () => box.TextWrapping = TextWrapping.Wrap),
 				(new[] { "IsSpellCheckEnabled", "isSpellCheckEnabled" }, () => box.IsSpellCheckEnabled = true, () => box.IsSpellCheckEnabled = false),
 				(new[] { "SpellCheckingService" }, () => { UnicodeText.SpellCheckingServiceOverrideForTesting = otherChecker; block.InvalidateMeasure(); }, () => { UnicodeText.SpellCheckingServiceOverrideForTesting = previousChecker; block.InvalidateMeasure(); }),
@@ -774,7 +780,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 
 			// A block's inputs the stack decides, and constants for a text box's blocks. The width is the block's own: a width
 			// that keeps its lines only places them (Given_TextBox.ArrangeOtherWidth).
-			var decided = new[] { "availableSize", "inlines", "maxLines", "textTrimming", "includeTrailingWhitespaceInMeasurement", "endingParagraphLayout", "endingParagraphAlignment", "calculatedSize", "shapingCache", "suppressEndingNewLineLine", "options", "previousLayout", "contentAlignmentRule", "includeLineGap" };
+			var decided = new[] { "availableSize", "inlines", "maxLines", "textTrimming", "includeTrailingWhitespaceInMeasurement", "endingParagraphLayout", "endingParagraphAlignment", "calculatedSize", "shapingCache", "suppressEndingNewLineLine", "options", "previousLayout", "includeLineGap" };
 			var covered = rows.SelectMany(r => r.covers).Concat(decided).ToHashSet();
 			var keyMembers = typeof(TextBoxBlockFeed.Key).GetProperties(BindingFlags.Instance | BindingFlags.Public).Select(p => p.Name);
 			var parameters = typeof(UnicodeText).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single(c => c.GetParameters().Length > 20).GetParameters().Select(p => p.Name!);

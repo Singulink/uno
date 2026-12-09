@@ -2329,7 +2329,9 @@ namespace Microsoft.UI.Xaml.Controls
 					// The text of a TextBox or RichEditBox changes with each edit, so its display block shapes it for each layout.
 					previousLayout: isTextBoxOwned ? null : ParsedText);
 
-			if (ret is UnicodeText { ContentRightToLeft: { } contentRightToLeft } && OwningTextBox is TextBoxCore)
+			// Under the block stack, block 0 decides the alignment (BlockStack.Layout), so it holds the kept direction.
+			var laidOut = ret is BlockStackParsedText { Table: { Count: > 0 } table } ? table.Entries[0].Block?.Layout : ret;
+			if (laidOut is UnicodeText { ContentRightToLeft: { } contentRightToLeft } && OwningTextBox is TextBoxCore)
 			{
 				_textBoxContentRightToLeft = contentRightToLeft;
 			}

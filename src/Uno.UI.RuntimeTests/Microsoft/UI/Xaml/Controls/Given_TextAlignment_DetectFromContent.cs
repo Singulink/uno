@@ -311,14 +311,11 @@ public partial class Given_TextAlignment_DetectFromContent
 	[DataRow("a Run", "\u001D", FlowDirection.LeftToRight, "left")]
 	[DataRow("a Run", "\u001C", FlowDirection.LeftToRight, "left")]
 	[DataRow("Text", "\u001C", FlowDirection.RightToLeft, "right")]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.NativeWinUI)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/26958")]
 	public async Task When_TextBlock_Information_Separator(string content, string separator, FlowDirection flowDirection, string sides)
 	{
 		// U+001C to U+001E don't break the line, but the search for a strong character stops there: "123", a separator,
-		// then Arabic aligns as a text without a strong character. WinUI only for now: on Uno, a line that holds one of them
-		// and mixes directions throws in layout until #26735 (When_Information_Separator_Ends_The_Search checks the rule
-		// on Skia).
+		// then Arabic aligns as a text without a strong character.
 		var sut = new TextBlock { Width = 300, FontSize = 20, FontFamily = ArabicFont, FlowDirection = flowDirection, TextAlignment = TextAlignment.DetectFromContent, Foreground = new SolidColorBrush(Colors.Red) };
 		if (content == "a Run")
 		{

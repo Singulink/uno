@@ -183,6 +183,41 @@ public partial class Given_TextAlignment_DetectFromContent
 	}
 
 	[TestMethod]
+	[DataRow(FlowDirection.LeftToRight)]
+	[DataRow(FlowDirection.RightToLeft)]
+	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/26958")]
+	public async Task When_Typed_Then_Deleted_Across_A_Line_Break(FlowDirection flowDirection)
+	{
+		// As When_Typed_Then_Deleted, in a multi-line box: "123", a line break and an Arabic letter put both lines at the
+		// right, and the box keeps that direction when deleted back to "123", one line again.
+		using var _ = TextBoxCore.SetKeyboardRightToLeftForTesting(false);
+		var sut = Box(flowDirection, TextAlignment.DetectFromContent, multiline: true);
+
+		try
+		{
+			var host = await Load(sut);
+			sut.Focus(FocusState.Programmatic);
+			await WindowHelper.WaitForIdle();
+
+			await Type(sut, "123");
+			sut.SafeRaiseEvent(UIElement.KeyDownEvent, new KeyRoutedEventArgs(sut, VirtualKey.Enter, VirtualKeyModifiers.None, unicodeKey: '\r'));
+			sut.SafeRaiseEvent(UIElement.KeyUpEvent, new KeyRoutedEventArgs(sut, VirtualKey.Enter, VirtualKeyModifiers.None, unicodeKey: '\r'));
+			await WindowHelper.WaitForIdle();
+			await Type(sut, "\u0645");
+			AssertSides(await InkLines(host), "right,right", "After \"123\", a line break and an Arabic letter", focused: true);
+
+			await Press(sut, VirtualKey.Back);
+			await Press(sut, VirtualKey.Back);
+			Assert.AreEqual("123", sut.Text);
+			AssertSides(await InkLines(host), "right", "Back to \"123\"", focused: true);
+		}
+		finally
+		{
+			WindowHelper.WindowContent = null;
+		}
+	}
+
+	[TestMethod]
 	[DataRow(FlowDirection.LeftToRight, "left")]
 	[DataRow(FlowDirection.RightToLeft, "right")]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/26958")]
