@@ -52,7 +52,7 @@ public class Given_TextLayoutView
 		var physical = new TextBandTestHelper.PaintVisual(block.Visual.Compositor, (in Visual.PaintingSession session) =>
 		{
 			session.Session.Save();
-			session.Session.Translate((float)(block.FlowDirection == FlowDirection.RightToLeft ? block.Padding.Right : block.Padding.Left), (float)block.Padding.Top);
+			session.Session.Translate((float)(block.FlowDirection == FlowDirection.RightToLeft ? block.Padding.Right : block.Padding.Left), (float)block.TextOrigin.Y);
 			block.DrawText(session, 0, int.MaxValue, TextDrawLayers.All);
 			session.Session.Restore();
 		})
@@ -318,23 +318,26 @@ public class Given_TextLayoutView
 			await LoadOnWhite(textBlock);
 			var view = textBlock.LayoutView;
 			var engine = textBlock.ParsedText;
+			// Padding.Top plus what layout rounding added to the height (the text sits at the bottom of the rounded box).
+			var top = textBlock.TextOrigin.Y;
+			Assert.IsTrue(top >= 10 && top < 11, $"the text's top {top} is Padding.Top, plus less than a pixel");
 			for (var i = 0; i <= textBlock.Text.Length; i++)
 			{
 				var e = engine.GetRectForIndex(i);
-				AssertRect(new Rect(e.X + 40, e.Y + 10, e.Width, e.Height), view.GetRectForIndex(i), 0.001, $"rect of {i}");
+				AssertRect(new Rect(e.X + 40, e.Y + top, e.Width, e.Height), view.GetRectForIndex(i), 0.001, $"rect of {i}");
 				Assert.AreEqual(e.Left + 40, view.GetIndexX(i), 0.001, $"x of {i}");
 				var p = new Point(e.X + e.Width / 2, e.Y + e.Height / 2);
-				Assert.AreEqual(engine.GetIndexAt(p, false, true), view.GetIndexAt(new Point(p.X + 40, p.Y + 10), false, true), $"hit-test in {i}");
+				Assert.AreEqual(engine.GetIndexAt(p, false, true), view.GetIndexAt(new Point(p.X + 40, p.Y + top), false, true), $"hit-test in {i}");
 			}
 
 			var line = engine.GetVisualLine(0);
 			var viewLine = view.GetVisualLine(0);
-			AssertRect(new Rect(line.Bounds.X + 40, line.Bounds.Y + 10, line.Bounds.Width, line.Bounds.Height), viewLine.Bounds, 0.001, "line bounds");
-			Assert.AreEqual(line.Baseline + 10, viewLine.Baseline, 0.001, "baseline");
-			Assert.AreEqual(engine.ClampYToLines(-100) + 10, view.ClampYToLines(-90), 0.001, "a y above the text clamps to the first line");
-			Assert.AreEqual(engine.GetBaselineForIndex(3) + 10, view.GetBaselineForIndex(3), 0.001, "baseline of an index");
+			AssertRect(new Rect(line.Bounds.X + 40, line.Bounds.Y + top, line.Bounds.Width, line.Bounds.Height), viewLine.Bounds, 0.001, "line bounds");
+			Assert.AreEqual(line.Baseline + top, viewLine.Baseline, 0.001, "baseline");
+			Assert.AreEqual(engine.ClampYToLines(-100) + top, view.ClampYToLines(-100 + top), 0.001, "a y above the text clamps to the first line");
+			Assert.AreEqual(engine.GetBaselineForIndex(3) + top, view.GetBaselineForIndex(3), 0.001, "baseline of an index");
 			Assert.AreEqual(engine.GetRectForIndex(3).Left + 40, view.ToElementX(engine.GetRectForIndex(3).Left), 0.001, "an engine x in the element");
-			Assert.AreEqual(Matrix3x2.CreateTranslation(40, 10), view.ContentTransform, "content transform");
+			Assert.AreEqual(Matrix3x2.CreateTranslation(40, (float)top), view.ContentTransform, "content transform");
 		}
 		finally
 		{
