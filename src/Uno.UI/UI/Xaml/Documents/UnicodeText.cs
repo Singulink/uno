@@ -50,6 +50,38 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 	// line reordering below. Tests use it to disturb the managed heap and the shared array pool in that window.
 	internal static Action<int>? ParagraphBidiResolvedForTests;
 
+	// GetContentDirection over the text ICU gets, up to a U+001C-U+001E, where WinUI's search stops for Text and inlines alike:
+	// the LRM or RLM before a run whose direction the app set (ParagraphBiDi.Create) is strong too, as on WinUI
+	// (ParagraphTextSource::GetDirectionalControl).
+	private static bool ReadContentRightToLeft(string text, List<RunBreak> runBreaks, FlowDirection flowDirection, bool allAscii)
+	{
+		var separator = text.AsSpan().IndexOfAnyInRange('\u001C', '\u001E');
+		var (end, fallback, runStart) = (separator < 0 ? text.Length : separator, flowDirection, 0);
+		foreach (var run in runBreaks)
+		{
+			if (runStart > end)
+			{
+				break;
+			}
+
+			if (run.directionMark)
+			{
+				(end, fallback) = (runStart, run.direction);
+				break;
+			}
+			runStart = run.end;
+		}
+
+		if (allAscii || end == 0)
+		{
+			var before = text.AsSpan(0, end);
+			return before.IndexOfAnyInRange('A', 'Z') < 0 && before.IndexOfAnyInRange('a', 'z') < 0 && fallback is FlowDirection.RightToLeft;
+		}
+
+		// One paragraph here: an isolate left open on a line hides the lines after it, where ICU would close it at the break.
+		return GetContentDirection(end == text.Length ? text : text[..end], fallback) is FlowDirection.RightToLeft;
+	}
+
 	// Unicode rules P2-P3: the first strong character sets the paragraph level, otherwise the flow direction does.
 	internal static bool IsRightToLeftParagraph(string text, FlowDirection flowDirection)
 	{
@@ -506,12 +538,12 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 		// The size of an InlineUIContainer is measured when shaping, so a shaping that holds one isn't reused.
 		if (previousLayout is not null && inlines is Inline[] inlineArray && inlineContainers is null)
 		{
-			shaped = ShapedText.GetOrCreate(previousLayout is UnicodeText previous ? previous._shapedText : null, inlineArray, flowDirection, options.ParagraphDirectionFromRuns, options.ParagraphDirection, lineFollowsDrawnFonts, fontListener, shapingCache, out fresh);
+			shaped = ShapedText.GetOrCreate(previousLayout is UnicodeText previous ? previous._shapedText : null, inlineArray, flowDirection, options.ParagraphDirectionFromRuns, options.ParagraphDirection, lineFollowsDrawnFonts, fontListener, shapingCache, options.DetectDirectionOnce, out fresh);
 			_shapedText = shaped.IsReusable ? shaped : null;
 		}
 		else
 		{
-			shaped = ShapedText.CreateOnce(inlines, flowDirection, options.ParagraphDirectionFromRuns, options.ParagraphDirection, lineFollowsDrawnFonts, fontListener, shapingCache, inlineContainers, resumeIndex, out fresh);
+			shaped = ShapedText.CreateOnce(inlines, flowDirection, options.ParagraphDirectionFromRuns, options.ParagraphDirection, lineFollowsDrawnFonts, fontListener, shapingCache, options.DetectDirectionOnce, inlineContainers, resumeIndex, out fresh);
 			_shapedText = null;
 		}
 		using var freshBiDi = fresh?.BiDi ?? default;
@@ -601,7 +633,7 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 		}
 		// The per-line reordering below reads the paragraph bidi, which isn't kept with the shaping (it's native): a fresh
 		// shaping has just opened one, otherwise it is opened again here.
-		using var reusedShapingBiDi = trivialLtr || fresh is not null ? default : ParagraphBiDi.Create(_text, _runBreaks, flowDirection, options.ParagraphDirectionFromRuns, options.ParagraphDirection);
+		using var reusedShapingBiDi = trivialLtr || fresh is not null ? default : ParagraphBiDi.Create(_text, _runBreaks, flowDirection, options.ParagraphDirectionFromRuns, shaped.BiDiParagraphDirection);
 		var bidi = fresh is not null ? freshBiDi.Handle : reusedShapingBiDi.Handle;
 		// Null when ICU reads _text itself; otherwise the index in ICU's text of each index in _text (see ParagraphBiDi.Create).
 		var textToBidi = fresh is not null ? freshBiDi.TextToBidi : reusedShapingBiDi.TextToBidi;
@@ -1626,9 +1658,9 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 
 	// Whether this layout kept its shaping and the inlines still read as they did for it, by the shaping's own comparison: it
 	// sees what changes without invalidating the block (a Run's rich formatting, the UI culture, the symbols font).
-	// A TextBlock's layout: its paragraphs take their direction from the text.
+	// A TextBlock's layout: its paragraphs take their direction from the text, read once for all of it unless forced.
 	internal bool IsShapingCurrentFor(Inline[] inlines, FlowDirection flowDirection, FlowDirection? paragraphDirection, bool lineFollowsDrawnFonts)
-		=> _shapedText is { } shaped && shaped.Matches(inlines, flowDirection, paragraphDirectionFromRuns: false, paragraphDirection, lineFollowsDrawnFonts);
+		=> _shapedText is { } shaped && shaped.Matches(inlines, flowDirection, paragraphDirectionFromRuns: false, paragraphDirection, lineFollowsDrawnFonts, detectDirectionOnce: paragraphDirection is null);
 
 	// Printable ASCII (plus tab) has no mandatory line breaks and needs no ICU break analysis for NoWrap text.
 	private static bool IsAsciiWithoutLineBreaks(string text)

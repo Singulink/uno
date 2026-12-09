@@ -2322,7 +2322,11 @@ namespace Microsoft.UI.Xaml.Controls
 					includeLineGap: !isTextBoxOwned && !ExcludeLineGap,
 					defaultLineMetricsFont: lineFollowsDrawnFonts ? null : GetDefaultLineMetricsFont(),
 					lineFollowsDrawnFonts: lineFollowsDrawnFonts,
-					options: ForcedParagraphDirection is { } paragraphDirection ? new UnicodeTextOptions { ParagraphDirection = paragraphDirection } : default,
+					// A TextBlock is one paragraph in one direction, read from its whole text as WinUI reads inlines
+					// (TextStore::DetermineParagraphTextReadingOrder). A TextBox's display reads each of its lines on its own.
+					options: ForcedParagraphDirection is { } paragraphDirection
+						? new UnicodeTextOptions { ParagraphDirection = paragraphDirection }
+						: new UnicodeTextOptions { DetectDirectionOnce = !isTextBoxOwned },
 					// The text of a TextBox or RichEditBox changes with each edit, so its display block shapes it for each layout.
 					previousLayout: isTextBoxOwned ? null : ParsedText);
 
