@@ -1745,7 +1745,7 @@ namespace Microsoft.UI.Xaml.Controls
 
 		// The width the text was last laid out at, which an input change keeps (it empties the size above).
 		private double _lastTextLayoutWidth = double.NaN;
-		private IParsedText _parsedText = Microsoft.UI.Xaml.Documents.ParsedText.Empty;
+		private IParsedText _parsedText = EmptyParsedText.Instance;
 
 		// Draw replays the parsed text, so a new parse (in measure or arrange) is what calls for a repaint; an arrange
 		// that only moves the block keeps its recording.
