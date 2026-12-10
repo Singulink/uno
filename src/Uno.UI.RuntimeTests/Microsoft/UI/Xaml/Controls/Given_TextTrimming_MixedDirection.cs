@@ -383,6 +383,8 @@ public partial class Given_TextTrimming_MixedDirection
 	// After a hard line break, the second line is Hebrew then Latin in a left-to-right text. Cut inside the Hebrew: the
 	// ellipsis ends the Hebrew, on its left.
 	[DataRow(90, ".K")]
+	// Cut inside the Latin: the line reads left to right with the whole text, so the ellipsis ends it on its right.
+	[DataRow(150, "K.")]
 	public async Task When_Later_Paragraph_Trimmed(int width, string expected)
 	{
 		var sut = TextBlockOf("break-he-latin", useText: true, FlowDirection.LeftToRight, TextReadingOrder.DetectFromContent, TextTrimming.CharacterEllipsis, width);
