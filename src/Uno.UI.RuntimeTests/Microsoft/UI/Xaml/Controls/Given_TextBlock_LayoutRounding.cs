@@ -183,7 +183,9 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 			await WindowHelper.WaitForIdle();
 			Assert.AreEqual(0, clicks, "Click on the row above the text");
 
-			mouse.MoveTo(new Point(x, textTop + textHeight / 2));
+			// A link clicks on Tapped: the second press must not pair with the first as a double-tap. Injected input carries its
+			// own clock, so the move that gets there carries the delay.
+			mouse.MoveTo(new Point(x, textTop + textHeight / 2), steps: 1, stepOffsetInMilliseconds: 600);
 			await WindowHelper.WaitForIdle();
 			mouse.Press();
 			mouse.Release();
