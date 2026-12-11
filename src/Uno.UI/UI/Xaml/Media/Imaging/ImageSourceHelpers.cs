@@ -39,6 +39,9 @@ internal static partial class ImageSourceHelpers
 	}
 
 #if __SKIA__
+	// Set once the page turns out not to allow the decoding worker: from then on images skip the round trip to JS.
+	internal static bool BrowserDecodeWorkersUnavailable;
+
 	public static async Task<ImageData> ReadFromStreamAsCompositionSurface(Stream imageStream, CancellationToken ct, int? targetWidth = null, int? targetHeight = null)
 		=> await DecodeAsCompositionSurface(await ReadAllAsync(imageStream, ct), targetWidth, targetHeight);
 
@@ -61,7 +64,7 @@ internal static partial class ImageSourceHelpers
 			return codecData.Value;
 		}
 
-		if (OperatingSystem.IsBrowser() && !hasTargetSize)
+		if (OperatingSystem.IsBrowser() && !hasTargetSize && !BrowserDecodeWorkersUnavailable)
 		{
 			// The JS object holds the decoded pixels until it is released, and its finalizer only runs when the GC
 			// happens to collect: allocations outside the managed heap don't prompt one.
@@ -69,7 +72,22 @@ internal static partial class ImageSourceHelpers
 
 			if (decodedBufferObject.GetPropertyAsString("error") is { } errorMessage)
 			{
-				typeof(ImageSourceHelpers).LogError()?.Error($"Failed to load image with the browser Canvas API: {errorMessage}");
+				if (decodedBufferObject.HasProperty("workersUnavailable"))
+				{
+					// The page doesn't allow the decoding worker (e.g. its Content-Security-Policy blocks blob: workers):
+					// every image is decoded on the .NET side from now on, so say it once rather than per image.
+					if (!BrowserDecodeWorkersUnavailable)
+					{
+						BrowserDecodeWorkersUnavailable = true;
+						typeof(ImageSourceHelpers).LogWarn()?.Warn(
+							$"{errorMessage} Images are decoded by .NET instead of in a worker, which can make the app less responsive while they load. "
+							+ "If the page has a Content-Security-Policy, add worker-src 'self' blob: to decode them in workers.");
+					}
+				}
+				else
+				{
+					typeof(ImageSourceHelpers).LogError()?.Error($"Failed to load image with the browser Canvas API: {errorMessage}");
+				}
 			}
 			else
 			{
