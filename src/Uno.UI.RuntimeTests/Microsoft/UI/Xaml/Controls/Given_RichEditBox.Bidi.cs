@@ -104,7 +104,7 @@ public partial class Given_RichEditBox
 	[DataRow(FlowDirection.RightToLeft, true, false)]
 	[DataRow(FlowDirection.RightToLeft, true, true)]
 	// Needs a font with Hebrew letters: Segoe UI has them, other platforms depend on their fallback fonts.
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWin32 | RuntimeTestPlatforms.NativeWinUI)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Win32 | RuntimeTestPlatforms.WinAppSDK)]
 	public async Task When_Hebrew_Paragraph_Base_Is_Its_Flag(FlowDirection flowDirection, bool rightToLeftParagraph, bool afterLatinParagraph)
 	{
 		try
@@ -153,7 +153,7 @@ public partial class Given_RichEditBox
 	[DataRow(FlowDirection.LeftToRight, true)]
 	[DataRow(FlowDirection.RightToLeft, false)]
 	[DataRow(FlowDirection.RightToLeft, true)]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWin32 | RuntimeTestPlatforms.NativeWinUI)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Win32 | RuntimeTestPlatforms.WinAppSDK)]
 	public async Task When_Hebrew_First_Paragraph_Base_Is_Its_Flag(FlowDirection flowDirection, bool rightToLeftParagraph)
 	{
 		// The base isn't detected from the first strong character: a paragraph that starts with Hebrew is left to right
@@ -202,7 +202,7 @@ public partial class Given_RichEditBox
 	[DataRow("R:1|N:......", "NR")]
 	[DataRow("N:......|R:1", "RN")]
 	[DataRow("L:Hello |R:1|N:......", "NRL")]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWin32 | RuntimeTestPlatforms.NativeWinUI)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Win32 | RuntimeTestPlatforms.WinAppSDK)]
 	public async Task When_Rtl_Paragraph_Resolves_Neutrals(string segments, string expectedOrder)
 	{
 		try
@@ -277,7 +277,7 @@ public partial class Given_RichEditBox
 	[DataRow(FlowDirection.RightToLeft, TextAlignment.Left, "right")]
 	[DataRow(FlowDirection.RightToLeft, TextAlignment.Right, "left")]
 	[DataRow(FlowDirection.RightToLeft, TextAlignment.DetectFromContent, "left")]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWin32 | RuntimeTestPlatforms.NativeWinUI)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Win32 | RuntimeTestPlatforms.WinAppSDK)]
 	public async Task When_Hebrew_Paragraph_Follows_TextAlignment(FlowDirection flowDirection, TextAlignment textAlignment, string side)
 	{
 		// The control's TextAlignment is relative to its FlowDirection; the paragraph's content doesn't change it.
@@ -425,7 +425,7 @@ public partial class Given_RichEditBox
 	[TestMethod]
 	[DataRow(false)]
 	[DataRow(true)]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWin32 | RuntimeTestPlatforms.NativeWinUI)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Win32 | RuntimeTestPlatforms.WinAppSDK)]
 	public async Task When_Rtl_Paragraph_Geometry_Follows_Ink(bool hebrew)
 	{
 		try
@@ -509,7 +509,7 @@ public partial class Given_RichEditBox
 	[DataRow("wrapped", true, ParagraphAlignment.Undefined, 5.0, 12.0, 0)]
 	[DataRow("wrapped", true, ParagraphAlignment.Undefined, 10.0, 12.0, 0)]
 	[DataRow("wrapped", true, ParagraphAlignment.Undefined, 20.0, 40.0, 57)]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWin32 | RuntimeTestPlatforms.NativeWinUI)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Win32 | RuntimeTestPlatforms.WinAppSDK)]
 	public async Task When_Clicking_Beside_A_Line(string content, bool rightToLeftParagraph, ParagraphAlignment alignment, double x, double y, int expected)
 	{
 		try
@@ -543,7 +543,7 @@ public partial class Given_RichEditBox
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWin32 | RuntimeTestPlatforms.NativeWinUI)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Win32 | RuntimeTestPlatforms.WinAppSDK)]
 	public async Task When_Other_Rtl_Paragraph_Holds_An_Isolate()
 	{
 		// A bidi isolate in one flagged paragraph leaves the other flagged paragraphs as RichEdit resolves them.
@@ -581,7 +581,7 @@ public partial class Given_RichEditBox
 	[TestMethod]
 	[DataRow(ParagraphAlignment.Left)]
 	[DataRow(ParagraphAlignment.Right)]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWin32 | RuntimeTestPlatforms.NativeWinUI)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Win32 | RuntimeTestPlatforms.WinAppSDK)]
 	public async Task When_Ltr_Paragraph_Starts_With_Hebrew_Caret_At_Line_Start(ParagraphAlignment alignment)
 	{
 		try
@@ -639,7 +639,7 @@ public partial class Given_RichEditBox
 	// Undo restores a paragraph's flag and alignment, as a word processor's undo does. WinUI's Document.Undo leaves the
 	// flag on (measured), so this is Uno's own behavior.
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
+	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
 	public async Task When_Undo_After_RightToLeft_Restores_Alignment()
 	{
 		try

@@ -445,7 +445,7 @@ public class Given_TextMirror
 	// (measured), so the RichEditBox rows run on Uno only.
 	[TestMethod]
 	[RequiresScaling(1f)]
-	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
+	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
 	[DataRow("RichEditBox", FlowDirection.RightToLeft, LongLatin, false)]
 	[DataRow("RichEditBox", FlowDirection.RightToLeft, LongLatin, true)]
 	[DataRow("RichEditBox", FlowDirection.RightToLeft, LongHebrew, false)]
@@ -469,7 +469,7 @@ public class Given_TextMirror
 	// a selection set through its document (measured).
 	[TestMethod]
 	[RequiresScaling(1f)]
-	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
+	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
 	[DataRow("RichEditBox", FlowDirection.RightToLeft, LongLatin)]
 	[DataRow("RichEditBox", FlowDirection.RightToLeft, LongHebrew)]
 	[DataRow("RichEditBox", FlowDirection.LeftToRight, LongLatin)]
@@ -481,7 +481,7 @@ public class Given_TextMirror
 	// the box and the text run.
 	[TestMethod]
 	[RequiresScaling(1f)]
-	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
+	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
 	[DataRow(FlowDirection.LeftToRight, "Hello world", false)]
 	[DataRow(FlowDirection.LeftToRight, "Hello world", true)]
 	[DataRow(FlowDirection.RightToLeft, "Hello world", false)]
@@ -501,7 +501,7 @@ public class Given_TextMirror
 	// wrap. Each line's part of the highlight is in the bounds.
 	[TestMethod]
 	[RequiresScaling(1f)]
-	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
+	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
 	[DataRow(FlowDirection.LeftToRight, "hardBreak")]
 	[DataRow(FlowDirection.RightToLeft, "hardBreak")]
 	[DataRow(FlowDirection.LeftToRight, "afterNewline")]
@@ -768,7 +768,7 @@ public class Given_TextMirror
 	// run; its text and caret never differ.
 	[TestMethod]
 	[RequiresScaling(1f)]
-	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
+	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
 	[DataRow("TextBox", false, FlowDirection.LeftToRight)]
 	[DataRow("TextBox", false, FlowDirection.RightToLeft)]
 	[DataRow("TextBox", true, FlowDirection.LeftToRight)]

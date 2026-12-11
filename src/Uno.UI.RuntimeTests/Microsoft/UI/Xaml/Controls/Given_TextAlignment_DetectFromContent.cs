@@ -401,7 +401,7 @@ public partial class Given_TextAlignment_DetectFromContent
 	[DataRow("a Run, then the same Text", NeutralFirstLine, FlowDirection.LeftToRight, "right,right")]
 	[DataRow("Text", DateFirstLine, FlowDirection.RightToLeft, "left,left")]
 	[DataRow("a Run", DateFirstLine, FlowDirection.RightToLeft, "left,left")]
-	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)] // microsoft/microsoft-ui-xaml#13074
+	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)] // microsoft/microsoft-ui-xaml#13074
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/26958")]
 	public async Task When_TextBlock_Whole_Text(string content, string text, FlowDirection flowDirection, string sides)
 	{
@@ -426,7 +426,7 @@ public partial class Given_TextAlignment_DetectFromContent
 	[DataRow("a Run, then the same Text", NeutralFirstLine, FlowDirection.LeftToRight, "left,left")]
 	[DataRow("Text", DateFirstLine, FlowDirection.RightToLeft, "right,right")]
 	[DataRow("a Run", DateFirstLine, FlowDirection.RightToLeft, "left,left")]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.NativeWinUI)] // microsoft/microsoft-ui-xaml#13074
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.WinAppSDK)] // microsoft/microsoft-ui-xaml#13074
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/26958")]
 	public async Task When_TextBlock_Text_Mode_On_WinUI(string content, string text, FlowDirection flowDirection, string sides)
 	{

@@ -957,7 +957,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25128")]
 	public async Task When_Shared_Load_Requesters_All_Cancelled_Then_Result_Released()
 	{
@@ -990,7 +990,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaWasm)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Wasm)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25128")]
 	public async Task When_Source_Collected_While_Subscribed_Then_Shared_Decode_Not_Kept()
 	{
@@ -1008,7 +1008,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaWasm)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Wasm)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25128")]
 	public async Task When_Source_Collected_While_Sharing_With_Live_One_Then_Decode_Still_Released()
 	{
@@ -1045,7 +1045,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaWasm)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Wasm)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25128")]
 	public async Task When_Last_Sharing_Source_Collected_While_Other_Idles_Then_Decode_Released()
 	{
@@ -1081,7 +1081,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaWasm)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Wasm)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25128")]
 	public async Task When_Shared_Decode_Released_Then_Decoded_Again_Without_Download()
 	{
@@ -1120,7 +1120,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaWasm)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Wasm)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25128")]
 	[DataRow("Cache-Control: no-store", "200 OK", 2)]
 	[DataRow("Cache-Control: no-cache", "200 OK", 2)]
@@ -1163,7 +1163,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25128")]
 	public async Task When_Response_Redirected_Then_Downloaded_Again()
 	{
@@ -1197,7 +1197,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaWasm)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Wasm)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25128")]
 	[DataRow(false)]
 	[DataRow(true)]
@@ -1240,7 +1240,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaWasm)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Wasm)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25128")]
 	public async Task When_Encoded_Bytes_Unused_Past_Expiry_Then_Downloaded_Again()
 	{
@@ -1272,7 +1272,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaWasm)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Wasm)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25128")]
 	public async Task When_Encoded_Cache_Full_Then_Least_Recently_Used_Dropped()
 	{
@@ -1319,7 +1319,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaWasm)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Wasm)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25128")]
 	[DataRow("Cache-Control: no-store", false, false)]
 	[DataRow("", true, false)]
@@ -1358,7 +1358,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaWasm)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Wasm)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25128")]
 	public async Task When_Encoded_Bytes_Unused_Past_Expiry_Then_Dropped_Without_Cache_Use()
 	{
@@ -1385,7 +1385,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaWasm)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Wasm)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25128")]
 	public async Task When_Memory_Pressure_Rises_Then_Encoded_Bytes_Dropped_Sooner()
 	{
@@ -1416,7 +1416,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaWasm)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Wasm)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25128")]
 	[DataRow("Cache-Control: max-age=1", 2)]
 	[DataRow("Cache-Control: max-age=60", 1)]
@@ -1447,7 +1447,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaWasm)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Wasm)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25128")]
 	public async Task When_Equal_UriSource_Assigned_Then_Downloaded_Again()
 	{
@@ -1473,7 +1473,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)] // The download must fail while in flight
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)] // The download must fail while in flight
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25128")]
 	public async Task When_Shared_Load_Joined_Fails_Then_Source_Decodes_Its_Own_Bytes()
 	{
@@ -2277,7 +2277,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25128")]
 	public async Task When_Source_Changed_During_Notification_Then_Skipped_Subscriber_Keeps_Shared_Decode()
 	{
@@ -2371,7 +2371,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25128")]
 	public async Task When_PixelWidth_Handler_Switches_To_Cached_Source_Then_Superseded_Shared_Decode_Released()
 	{
@@ -2896,7 +2896,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25128")]
 	public async Task When_Shared_Decode_Given_But_Not_Drawn_Then_Kept()
 	{
@@ -2938,7 +2938,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25128")]
 	public async Task When_Image_Returns_While_Replacement_Downloads_Then_Shared_Pixels_Kept()
 	{

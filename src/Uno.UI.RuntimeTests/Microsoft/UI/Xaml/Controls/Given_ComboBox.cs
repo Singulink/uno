@@ -1172,7 +1172,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 
 		[TestMethod]
 		[CombinatorialData]
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
 		public async Task When_ComboBox_Backspace_Then_Selection_Unchanged(bool isDropDownOpen)
 		{
 			var comboBox = new ComboBox();

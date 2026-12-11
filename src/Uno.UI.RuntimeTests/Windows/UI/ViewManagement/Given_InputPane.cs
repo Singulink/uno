@@ -922,7 +922,7 @@ public class Given_InputPane
 	[TestMethod]
 	[RunsOnUIThread]
 	[RequiresFullWindow]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaAndroid)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Android)]
 	public async Task When_Soft_Keyboard_Shown_Then_OccludedRect_Ends_At_Window_Bottom()
 	{
 		var textBox = new TextBox { PlaceholderText = "soft keyboard" };
@@ -1078,7 +1078,7 @@ public class Given_InputPane
 	[TestMethod]
 	[RunsOnUIThread]
 	[RequiresFullWindow]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Wasm)]
 	public async Task When_Browser_Keyboard_Shrinks_Layout_Viewport_Then_Flyout_Stays_Open()
 	{
 		var (button, flyout, flyoutField, _) = BuildTopFlyoutPage();
@@ -1122,7 +1122,7 @@ public class Given_InputPane
 	[TestMethod]
 	[RunsOnUIThread]
 	[RequiresFullWindow]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Wasm)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25380")]
 	public async Task When_Viewport_Blips_As_Soft_Keyboard_Hides_Then_Flyout_Stays_Open()
 	{
@@ -1159,7 +1159,7 @@ public class Given_InputPane
 	[TestMethod]
 	[RunsOnUIThread]
 	[RequiresFullWindow]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Wasm)]
 	public async Task When_Viewport_Blips_After_Focus_Moves_Out_Then_Flyout_Stays_Open()
 	{
 		var (button, flyout, flyoutField, flyoutButton) = BuildTopFlyoutPage();
@@ -1202,7 +1202,7 @@ public class Given_InputPane
 	[TestMethod]
 	[RunsOnUIThread]
 	[RequiresFullWindow]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Wasm)]
 	public async Task When_Browser_Toolbar_Hides_Under_Keyboard_Then_Window_Keeps_Size()
 	{
 		var (button, flyout, flyoutField, _) = BuildTopFlyoutPage();
@@ -1246,7 +1246,7 @@ public class Given_InputPane
 	[TestMethod]
 	[RunsOnUIThread]
 	[RequiresFullWindow]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Wasm)]
 	public async Task When_Viewport_Grows_During_Text_Entry_Then_Window_Resized_Once_Settled()
 	{
 		var textBox = new TextBox { VerticalAlignment = VerticalAlignment.Top };
@@ -1283,7 +1283,7 @@ public class Given_InputPane
 	[TestMethod]
 	[RunsOnUIThread]
 	[RequiresFullWindow]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Wasm)]
 	public async Task When_Text_Entry_Ends_With_Viewport_Still_Shrunk_Then_Window_Resized()
 	{
 		var (button, flyout, flyoutField, flyoutButton) = BuildTopFlyoutPage();
@@ -1318,7 +1318,7 @@ public class Given_InputPane
 	[TestMethod]
 	[RunsOnUIThread]
 	[RequiresFullWindow]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Wasm)]
 	public async Task When_Browser_Layout_Height_Changes_During_Mouse_Text_Entry_Then_Window_Resized()
 	{
 		var textBox = new TextBox { VerticalAlignment = VerticalAlignment.Top };

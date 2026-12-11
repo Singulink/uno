@@ -680,7 +680,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// as a block with the new trimming is: a Clip block at the measured 60, any other at the arranged 300. Uno only: native
 		// WinUI keeps reporting the previous trimming's layout after such a change.
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
 		[DataRow(TextTrimming.Clip, TextTrimming.None)]
 		[DataRow(TextTrimming.None, TextTrimming.Clip)]
 		public async Task When_Trimming_Changes_After_Clipped_Arrange_ActualSize_Is_A_Fresh_Blocks(TextTrimming from, TextTrimming to)
@@ -2560,7 +2560,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		[TestMethod]
 		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/26743")]
 		// Injects touch, which would take over the real pointer on WinUI.
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
 		public async Task When_IsTextSelectionEnabled_Touch_Tap_On_Selection_Toggles_Flyout()
 		{
 			var flyout = new Flyout { Content = new Border { Width = 60, Height = 20 } };
@@ -2612,7 +2612,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		[TestMethod]
 		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/26743")]
 		// Injects touch, which would take over the real pointer on WinUI.
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
 		public async Task When_IsTextSelectionEnabled_Touch_Tap_On_Selection_Slips_Past_Edge_Closes_Flyout()
 		{
 			var flyout = new Flyout { Content = new Border { Width = 60, Height = 20 } };
@@ -2666,7 +2666,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		[TestMethod]
 		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/26743")]
 		// Injects touch, which would take over the real pointer on WinUI.
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
 		public async Task When_IsTextSelectionEnabled_Touch_Press_On_Selection_Pans_Then_Gripper_Tap_Shows_Flyout()
 		{
 #if !__SKIA__
@@ -2745,7 +2745,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		[TestMethod]
 		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/26743")]
 		// Injects touch, which would take over the real pointer on WinUI.
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
 		public async Task When_IsTextSelectionEnabled_Touch_Press_On_Selection_Pans_Within_Text_Then_Gripper_Tap_Shows_Flyout()
 		{
 #if !__SKIA__

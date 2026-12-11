@@ -18,7 +18,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 	// reason to take pointer input is its links. SkiaWasm is excluded (mouse injection), as in Given_RichTextBlock_Input.
 	[TestClass]
 	[RunsOnUIThread]
-	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.SkiaWasm)]
+	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.Wasm)]
 	public class Given_RichTextBlock_Hyperlinks_Input
 	{
 		private static async Task ClickAt(Point point)

@@ -132,7 +132,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWin32)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Win32)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25866")]
 	public async Task When_Clipboard_Bitmap_Reopened_After_Dispose_Then_Reads_All_Of_It()
 	{
@@ -242,7 +242,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	public async Task When_GetSet_Clipboard_Text_And_Html()
 	{
 		const string html = "<b>bold</b>";
@@ -265,7 +265,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	public async Task When_Clear_Contains_Nothing()
 	{
 		var package = new DataPackage();
@@ -289,7 +289,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	public async Task When_GetSet_Clipboard_CustomFormat()
 	{
 		const string customFormat = "application/x-uno-test";
@@ -311,7 +311,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	public async Task When_GetSet_Clipboard_WebLink()
 	{
 		var package = new DataPackage();
@@ -331,7 +331,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	[DataRow("uno-test://open/item")]
 	[DataRow("httpx://open/item")]
 	public async Task When_GetSet_Clipboard_ApplicationLink(string address)
@@ -354,7 +354,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	public async Task When_Paste_Event_With_Malformed_Uri_List()
 	{
 #if HAS_UNO
@@ -378,7 +378,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	public async Task When_Paste_Shortcut_Precedes_Paste_Event()
 	{
 #if HAS_UNO
@@ -415,7 +415,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	public async Task When_Paste_Event_With_Files()
 	{
 #if HAS_UNO
@@ -455,7 +455,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	public async Task When_Paste_Event_With_Image()
 	{
 #if HAS_UNO
@@ -482,7 +482,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/10032")]
 	public async Task When_Paste_Event_With_Svg_File()
 	{
@@ -508,7 +508,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	public async Task When_SetContent_After_Paste()
 	{
 #if HAS_UNO
@@ -537,7 +537,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	public async Task When_View_Outlives_Clipboard_Change()
 	{
 #if HAS_UNO
@@ -572,7 +572,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	public async Task When_Paste_Supersedes_Own_Content()
 	{
 #if HAS_UNO
@@ -606,7 +606,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	public async Task When_Empty_Paste_Follows_Visible_Content()
 	{
 #if HAS_UNO
@@ -638,7 +638,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/10032")]
 	public async Task When_Empty_Paste_Without_Shortcut()
 	{
@@ -671,7 +671,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/10032")]
 	public async Task When_Clipboard_Read_Returns_Non_Raster_Image()
 	{
@@ -711,7 +711,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	public async Task When_Empty_Paste_Follows_Own_Custom_Format()
 	{
 #if HAS_UNO
@@ -742,7 +742,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	public async Task When_Copy_Event_Invalidates_Paste()
 	{
 #if HAS_UNO
@@ -767,7 +767,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	public async Task When_SetContent_Superseded_Before_Write()
 	{
 #if HAS_UNO
@@ -822,7 +822,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	public async Task When_ContentChanged_Handler_Clears_During_SetContent()
 	{
 #if HAS_UNO
@@ -863,7 +863,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/10032")]
 	public async Task When_Clipboard_Api_Is_Unavailable()
 	{
@@ -917,7 +917,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	public async Task When_Clear_While_Write_Pending()
 	{
 #if HAS_UNO
@@ -950,7 +950,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	public async Task When_SetContent_Write_Is_Issued_Before_Data_Is_Ready()
 	{
 #if HAS_UNO
@@ -991,7 +991,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	public async Task When_Paste_Shortcut_Follows_Fresh_Paste()
 	{
 #if HAS_UNO
@@ -1022,7 +1022,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/10032")]
 	public async Task When_Paste_Shortcut_Gets_Empty_Paste()
 	{
@@ -1060,7 +1060,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/10032")]
 	public async Task When_Paste_Shortcut_Gets_Empty_Paste_Over_Own_Custom_Format()
 	{
@@ -1105,7 +1105,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/10032")]
 	public async Task When_Paste_Shortcut_Gets_No_Paste()
 	{
@@ -1143,7 +1143,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	public async Task When_Custom_Format_Is_Standard_Mime_Type()
 	{
 #if HAS_UNO
@@ -1176,7 +1176,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	public async Task When_Bitmap_Transcoded_Without_OffscreenCanvas()
 	{
 #if HAS_UNO
@@ -1212,7 +1212,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	public async Task When_Clipboard_Representation_Fails_To_Read()
 	{
 #if HAS_UNO
@@ -1245,7 +1245,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/10032")]
 	[DataRow("DataError")]
 	[DataRow("SecurityError")]
@@ -1281,7 +1281,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/10032")]
 	public async Task When_Clipboard_Read_Is_Denied()
 	{
@@ -1320,7 +1320,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	public async Task When_Paste_Handled_By_Target_Raises_ContentChanged()
 	{
 #if HAS_UNO
@@ -1358,7 +1358,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	public async Task When_SetContent_Empty_Package()
 	{
 #if HAS_UNO
@@ -1389,7 +1389,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	public async Task When_GetSet_Clipboard_Custom_Image_Format()
 	{
 		const string svgFormat = "image/svg+xml";
@@ -1411,7 +1411,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	public async Task When_Clipboard_Files_Are_Released()
 	{
 #if HAS_UNO
@@ -1661,7 +1661,7 @@ partial class Given_Clipboard
 		// On Android/iOS, SetContent dispatches the write asynchronously
 		// via CoreDispatcher.Main.RunAsync. On Wasm, clipboard access is also async.
 		var platform = RuntimeTestsPlatformHelper.CurrentPlatform;
-		if ((RuntimeTestPlatforms.SkiaWasm | RuntimeTestPlatforms.SkiaAndroid | RuntimeTestPlatforms.SkiaIOS).HasFlag(platform))
+		if ((RuntimeTestPlatforms.Wasm | RuntimeTestPlatforms.Android | RuntimeTestPlatforms.IOS).HasFlag(platform))
 		{
 			await Task.Delay(1000);
 		}

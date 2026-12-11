@@ -55,7 +55,7 @@ public class Given_BrowserPointerInputSource
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Wasm)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/24703")]
 	public void When_WheelDeltaIsFractional_Then_AccumulatesAcrossEvents()
 	{
@@ -71,7 +71,7 @@ public class Given_BrowserPointerInputSource
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Wasm)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/24703")]
 	public void When_HorizontalWheelDeltaIsFractional_Then_AccumulatesAcrossEvents()
 	{
@@ -203,7 +203,7 @@ public class Given_BrowserPointerInputSource
 
 #if HAS_UNO
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Wasm)]
 	public async Task When_Thumb_Released_Outside_Page_Then_Drag_Completes()
 	{
 		var thumb = new Thumb

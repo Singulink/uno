@@ -70,7 +70,7 @@ public class Given_ApplicationLanguages
 
 #if HAS_UNO // ApplyCulture is what the Uno Application constructor calls.
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
+	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/24761")]
 	[DataRow(false)]
 	[DataRow(true)]
@@ -116,7 +116,7 @@ public class Given_ApplicationLanguages
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
+	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/24761")]
 	public void When_ApplyCulture_With_Runtime_Culture_Then_Culture_Follows_System_Locale_On_Android_Only()
 	{
@@ -166,7 +166,7 @@ public class Given_ApplicationLanguages
 	// The device's 12/24-hour setting reaches CurrentCulture as a customized time format does on Windows; .NET leaves it
 	// out on Android, iOS and macOS. At least one row differs from the culture's own clock.
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
+	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25573")]
 	[DataRow(true)]
 	[DataRow(false)]
@@ -216,7 +216,7 @@ public class Given_ApplicationLanguages
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
+	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25573")]
 	[DataRow(true)]
 	[DataRow(false)]
@@ -253,7 +253,7 @@ public class Given_ApplicationLanguages
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI | RuntimeTestPlatforms.SkiaAndroid)]
+	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK | RuntimeTestPlatforms.Android)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/24761")]
 	public void When_ApplyCulture_Without_User_Locale_Then_Culture_Follows_Language()
 	{
@@ -273,7 +273,7 @@ public class Given_ApplicationLanguages
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
+	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/24761")]
 	[DataRow(false)]
 	[DataRow(true)]
@@ -313,7 +313,7 @@ public class Given_ApplicationLanguages
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
+	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/24761")]
 	public void When_App_Set_Invariant_Culture_Then_Culture_Kept()
 	{
