@@ -2115,7 +2115,7 @@ namespace Microsoft.UI.Xaml.Controls
 			{
 				if (ParsedText is MathParsedText)
 				{
-					ParsedText = Microsoft.UI.Xaml.Documents.ParsedText.Empty;
+					ParsedText = EmptyParsedText.Instance;
 				}
 				// Unwrapped, untrimmed text breaks into the same lines and has the same size at any width, which only places the
 				// lines (alignment, right-to-left). An unbounded measure, as a horizontally scrolling viewer gives, lays it out at the

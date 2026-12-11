@@ -1532,7 +1532,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 			{
 				Layouts++;
 				size = default;
-				return Microsoft.UI.Xaml.Documents.ParsedText.Empty;
+				return Microsoft.UI.Xaml.Documents.EmptyParsedText.Instance;
 			}
 		}
 
