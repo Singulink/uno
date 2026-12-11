@@ -122,6 +122,7 @@ public partial class Given_RichEditBox
 
 	[TestMethod]
 	[RunsOnUIThread]
+	[PlatformSensitive]
 	public async Task When_Local_Edit_In_Fragment_Heavy_Story_Then_Only_Its_Block_Is_Laid_Out()
 	{
 		const int paragraphCount = 200;
