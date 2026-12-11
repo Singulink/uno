@@ -2264,9 +2264,10 @@ namespace Microsoft.UI.Xaml.Controls
 					lineFollowsDrawnFonts: lineFollowsDrawnFonts,
 					// A TextBlock is one paragraph in one direction, read from its whole text as WinUI reads inlines
 					// (TextStore::DetermineParagraphTextReadingOrder). A TextBox's display reads each of its lines on its own.
+					// An editor spaces its text as RichEdit does, after every character.
 					options: ForcedParagraphDirection is { } paragraphDirection
-						? new UnicodeTextOptions { ParagraphDirection = paragraphDirection }
-						: new UnicodeTextOptions { DetectDirectionOnce = !isTextBoxOwned },
+						? new UnicodeTextOptions { ParagraphDirection = paragraphDirection, SpaceAsTextBlock = !isTextBoxOwned }
+						: new UnicodeTextOptions { DetectDirectionOnce = !isTextBoxOwned, SpaceAsTextBlock = !isTextBoxOwned },
 					// The text of a TextBox or RichEditBox changes with each edit, so its display block shapes it for each layout.
 					previousLayout: isTextBoxOwned ? null : ParsedText);
 
