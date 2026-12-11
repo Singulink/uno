@@ -24,7 +24,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml;
 /// (CInputServices::IsInteractionSupported), and the second press of a double-tap raises DoubleTapped only, never a Tapped.
 /// </summary>
 [TestClass]
-[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)] // Input injection only
+[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)] // Input injection only
 public class Given_UIElement_DoubleTapAncestor
 {
 	[Flags]
