@@ -27,8 +27,8 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 			Collapsed,
 		}
 
-		// Uno gives the placeholder's one default line; WinUI gives 0 (CTextBlock::GetBaselineOffset: no text layout yet and
-		// m_hasBeenMeasured false). The row pins Uno's current value.
+		// Uno gives the placeholder's one default line below the top padding; WinUI gives 0 (CTextBlock::GetBaselineOffset: no
+		// text layout yet and m_hasBeenMeasured false). The row pins Uno's current value.
 		[TestMethod]
 		[DataRow(NeverMeasured.Detached)]
 		[DataRow(NeverMeasured.Collapsed)]
@@ -37,8 +37,8 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 			var sut = await Create(state);
 			try
 			{
-				// Whatever the font size and padding.
-				Assert.AreEqual(20d, sut.BaselineOffset);
+				// Whatever the font size; BaselineOffset counts the top padding.
+				Assert.AreEqual(20d + sut.Padding.Top, sut.BaselineOffset);
 				Assert.AreEqual(20d, new TextBlock().BaselineOffset, "An empty block");
 			}
 			finally
