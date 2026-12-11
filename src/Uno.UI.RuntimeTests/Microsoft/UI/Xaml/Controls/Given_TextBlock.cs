@@ -1508,7 +1508,15 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 				}
 			}
 
-			Assert.IsGreaterThan(version, SUT.TextLayoutVersion, "Measure laid the text out again.");
+			if (input is "Foreground" or "RunForeground")
+			{
+				// A brush change keeps a current layout: the runs take the new brush in place, and only the drawing is invalidated.
+				Assert.AreEqual(version, SUT.TextLayoutVersion, "A brush change kept the layout.");
+			}
+			else
+			{
+				Assert.IsGreaterThan(version, SUT.TextLayoutVersion, "Measure laid the text out again.");
+			}
 			if (input == "CustomTextLayout")
 			{
 				Assert.IsGreaterThan(0, customLayout.Layouts, "The custom layout laid the text out.");
