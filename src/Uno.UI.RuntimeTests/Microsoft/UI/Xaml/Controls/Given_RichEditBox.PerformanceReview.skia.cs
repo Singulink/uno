@@ -24,7 +24,7 @@ public partial class Given_RichEditBox
 {
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.SkiaWasm)]
+	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.Wasm)]
 	public async Task When_Loaded_Large_Story_Local_Key_Edit_Stays_Range_Based()
 	{
 		using var imeDisposable = RichEditBox.SetImeExtensionForTesting(new FakeImeTextBoxExtension());
@@ -73,7 +73,7 @@ public partial class Given_RichEditBox
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaAndroid)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Android)]
 	public async Task When_Android_Accessibility_Listens_Large_Story_Key_Edit_Stays_Range_Based()
 	{
 		using var imeDisposable = RichEditBox.SetImeExtensionForTesting(new FakeImeTextBoxExtension());
@@ -349,7 +349,7 @@ public partial class Given_RichEditBox
 	[DataRow(false)]
 	[DataRow(true)]
 	// Mono's conservative GC does not deterministically reclaim weakly referenced strings.
-	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.SkiaAndroid | RuntimeTestPlatforms.SkiaUIKit)]
+	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.Android | RuntimeTestPlatforms.UIKit)]
 	public async Task When_Large_Initial_Story_Is_Replaced_Or_Deleted_Original_Source_Is_Collectible(bool delete)
 	{
 		var document = new RichEditBox().Document;

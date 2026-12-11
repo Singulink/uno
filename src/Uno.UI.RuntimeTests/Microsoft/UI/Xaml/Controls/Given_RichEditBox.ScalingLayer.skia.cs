@@ -603,7 +603,7 @@ public partial class Given_RichEditBox
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.SkiaWasm)] // Takes minutes on WASM https://github.com/unoplatform/uno/issues/26683
+	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.Wasm)] // Takes minutes on WASM https://github.com/unoplatform/uno/issues/26683
 	public async Task When_Local_Paragraph_Format_Changes_Retain_Distant_Paragraph_Inlines()
 	{
 		// The count below is of blocks of the default length: at one paragraph per block, the paragraph's neighbours are blocks too.

@@ -44,6 +44,8 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
+		// Crashes WinAppSDK on text-control focus: https://github.com/unoplatform/uno/issues/27020
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
 		public async Task When_TextBox_HasSelection_Commands_Available()
 		{
 			try
@@ -91,6 +93,8 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
+		// Crashes WinAppSDK on text-control focus: https://github.com/unoplatform/uno/issues/27020
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
 		public async Task When_TextBox_NoSelection_Commands_Available()
 		{
 			try
@@ -138,6 +142,8 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
+		// Crashes WinAppSDK on text-control focus: https://github.com/unoplatform/uno/issues/27020
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
 		public async Task When_TextBox_Clipboard_Empty()
 		{
 #if __SKIA__
@@ -171,6 +177,8 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
+		// Crashes WinAppSDK on text-control focus: https://github.com/unoplatform/uno/issues/27020
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
 		public async Task When_TextBox_IsReadOnly_CutPaste_NotAvailable()
 		{
 			try
@@ -213,6 +221,8 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
+		// Crashes WinAppSDK on text-control focus: https://github.com/unoplatform/uno/issues/27020
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
 		public async Task When_TextBox_Full_Text_Selected_Commands_Available()
 		{
 			try
@@ -259,7 +269,8 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.SkiaTvOS)] // tvOS: see uno-private#2337
+		// Crashes WinAppSDK on text-control focus: https://github.com/unoplatform/uno/issues/27020
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.TvOS | RuntimeTestPlatforms.WinAppSDK)] // tvOS: see uno-private#2337
 		public async Task When_CanPasteClipboardContent_WithText()
 		{
 #if __SKIA__
@@ -289,6 +300,8 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
+		// Crashes WinAppSDK on text-control focus: https://github.com/unoplatform/uno/issues/27020
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
 		public async Task When_CanPasteClipboardContent_EmptyClipboard()
 		{
 #if __SKIA__
@@ -312,6 +325,8 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
+		// Crashes WinAppSDK on text-control focus: https://github.com/unoplatform/uno/issues/27020
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
 		public async Task When_CanPasteClipboardContent_ReadOnly()
 		{
 #if __SKIA__

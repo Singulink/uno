@@ -31,7 +31,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls;
 
 [TestClass]
 [RunsOnUIThread]
-[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Skia)]
+[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.UnoPlatform)]
 [PlatformSensitive]
 public class Given_Image_Release
 {
@@ -73,7 +73,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25114")]
 	public async Task When_Failed_Image_Reloaded_Then_Source_Not_Retried()
 	{
@@ -287,7 +287,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25114")]
 	public async Task When_Requester_Cancelled_After_Decode_Then_Abandoned_Surface_Released()
 	{
@@ -491,7 +491,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25596")]
 	public async Task When_Collections_Run_While_Brush_Painted_Then_Brush_Still_Notified()
 	{
@@ -532,7 +532,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25596")]
 	public async Task When_Only_App_Waits_For_Brush_While_Source_Downloads_Then_ImageOpened_Raised()
 	{
@@ -571,7 +571,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25596")]
 	public async Task When_Brush_Leaves_Source_While_It_Downloads_Then_Brush_Collected()
 	{
@@ -599,7 +599,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25596")]
 	public async Task When_Open_Handler_Switches_Brush_Source_Then_Brush_Told_Of_Replacement_Changes()
 	{
@@ -695,7 +695,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25114")]
 	public async Task When_Stream_Load_Superseded_After_Decode_Then_Abandoned_Surface_Released()
 	{
@@ -1552,7 +1552,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25114")]
 	public async Task When_Disposed_While_Downloading_Then_Subscriber_Still_Opened()
 	{
@@ -1734,7 +1734,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25114")]
 	public void When_Many_Images_Wait_Then_Each_Starts_Its_Wait_At_Once()
 	{
@@ -1762,7 +1762,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25114")]
 	public async Task When_Over_Limit_Behind_A_Download_Then_Undisplayed_Image_Still_Released()
 	{
@@ -1804,7 +1804,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25114")]
 	public async Task When_Images_Leave_With_The_Same_Pixels_Then_Each_Can_Come_Back_With_Them()
 	{
@@ -1971,7 +1971,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25114")]
 	public async Task When_RenderTargetBitmap_Open_Superseded_Then_Abandoned_Surface_Released()
 	{
@@ -2051,7 +2051,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25114")]
 	public async Task When_Source_Changed_During_Notification_Then_Skipped_Subscriber_Keeps_Its_Pixels()
 	{
@@ -2330,7 +2330,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25114")]
 	public async Task When_PixelWidth_Handler_Switches_To_Cached_Source_Then_Size_Is_The_Replacement()
 	{
@@ -2414,7 +2414,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25114")]
 	public async Task When_Source_Changed_By_Last_Subscriber_Then_Previous_Pixels_Released()
 	{
@@ -2458,7 +2458,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25114")]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25128")]
 	[DataRow(false)]
@@ -2519,7 +2519,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25114")]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25128")]
 	[DataRow(false)]
@@ -2569,7 +2569,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25114")]
 	public async Task When_Cached_Open_Handler_Changes_Source_Then_Image_Releases_Replacement_On_Unload()
 	{
@@ -2630,7 +2630,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25114")]
 	public async Task When_Cached_Open_Handler_Unloads_And_Disposes_Then_Image_Opens_On_Reload()
 	{
@@ -2678,7 +2678,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25114")]
 	public async Task When_Cached_Open_Handler_Changes_Brush_Source_Then_Brush_Draws_Replacement()
 	{
@@ -2815,7 +2815,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25114")]
 	public async Task When_Image_Showing_Replaced_Pixels_Leaves_Then_They_Wait_Like_Undisplayed_Ones()
 	{
@@ -2982,7 +2982,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25114")]
 	public async Task When_Image_Returns_After_Replacement_Arrived_Then_Replaced_Pixels_Released()
 	{
@@ -3027,7 +3027,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25114")]
 	public async Task When_Image_Returns_After_Source_Cleared_Then_Replaced_Pixels_Not_Kept()
 	{
@@ -3133,7 +3133,7 @@ public class Given_Image_Release
 	[TestMethod]
 	[DataRow(false)]
 	[DataRow(true)]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25114")]
 	public async Task When_Moved_Between_Delivery_And_Measure_Then_Image_Keeps_Drawing_Its_Pixels(bool cacheEnabled)
 	{
@@ -3209,7 +3209,7 @@ public class Given_Image_Release
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25114")]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25128")]
 	[DataRow(false)]

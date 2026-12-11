@@ -54,7 +54,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// runtime tests run in whichever browser hosts them, so assert the invariant of the reported policy.
 		[TestMethod]
 		[RunsOnUIThread]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Wasm)]
 		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/24526")]
 		public async Task When_Focused_In_Browser_Then_Hidden_Input_Placement_Matches_Host()
 		{
@@ -127,7 +127,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// compositionend, so the space is its own input event and must not be mistaken for the commit's echo.
 		[TestMethod]
 		[RunsOnUIThread]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Wasm)]
 		public async Task When_Browser_Ime_Commits_Words_And_Spaces_Separately()
 		{
 			var SUT = await LoadFocusedForBrowserIme("");
@@ -157,7 +157,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// replaces it as the user types. Only the replacement is composition text.
 		[TestMethod]
 		[RunsOnUIThread]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Wasm)]
 		public async Task When_Browser_Ime_Recomposes_Existing_Word()
 		{
 			var SUT = await LoadFocusedForBrowserIme("hello world ");
@@ -199,7 +199,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// with that composition open and must still move the browser's caret.
 		[TestMethod]
 		[RunsOnUIThread]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Wasm)]
 		public async Task When_Browser_Ime_Marks_Word_Then_Caret_Moves()
 		{
 			var SUT = await LoadFocusedForBrowserIme("hello world");
@@ -224,7 +224,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// must still reach the input once the composition ends.
 		[TestMethod]
 		[RunsOnUIThread]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Wasm)]
 		public async Task When_Browser_Ime_Composes_And_TextBox_Changes_Text()
 		{
 			var SUT = await LoadFocusedForBrowserIme("");
@@ -249,7 +249,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 
 		[TestMethod]
 		[RunsOnUIThread]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Wasm)]
 		public async Task When_Browser_Ime_Composes_Past_MaxLength()
 		{
 			var SUT = await LoadFocusedForBrowserIme("", maxLength: 3);
@@ -313,7 +313,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 
 		[TestMethod]
 		[RunsOnUIThread]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Wasm)]
 		public async Task When_Browser_Ime_Composes_With_TextChanging_Filter()
 		{
 			var SUT = await LoadFocusedForBrowserIme("");
@@ -2126,7 +2126,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// input, and the candidate lands with the input event that follows. TextCompositionEnded sees the candidate.
 		[TestMethod]
 		[RunsOnUIThread]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Wasm)]
 		public async Task When_Browser_Ime_WebKit_Candidate_Committed_Before_Input_Event()
 		{
 			var SUT = await LoadFocusedForBrowserIme("ab ");
@@ -2153,7 +2153,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// removes it. TextCompositionEnded sees the text without it.
 		[TestMethod]
 		[RunsOnUIThread]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Wasm)]
 		public async Task When_Browser_Ime_WebKit_Composition_Cancelled_Before_Input_Event()
 		{
 			var SUT = await LoadFocusedForBrowserIme("ab ");
@@ -2180,7 +2180,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// candidate in place: the removal is reported with the insertion, not as an emptied composition.
 		[TestMethod]
 		[RunsOnUIThread]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Wasm)]
 		public async Task When_Browser_Ime_WebKit_Preedit_Removed_Before_Candidate_Committed()
 		{
 			var SUT = await LoadFocusedForBrowserIme("ab ");
@@ -2208,7 +2208,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// commit, not a keystroke that ends the wait.
 		[TestMethod]
 		[RunsOnUIThread]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Wasm)]
 		public async Task When_Browser_Ime_WebKit_Preedit_Removed_After_Candidate_Committed()
 		{
 			var SUT = await LoadFocusedForBrowserIme("ab ");
@@ -2237,7 +2237,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// its own and no compositionupdate, then compositionend. The insertion's data is what the composition holds.
 		[TestMethod]
 		[RunsOnUIThread]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Wasm)]
 		public async Task When_Browser_Ime_WebKit_Candidate_Committed_Before_Compositionend()
 		{
 			var SUT = await LoadFocusedForBrowserIme("ab ");
@@ -2270,7 +2270,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// putting it back before compositionend. Handlers don't see the composition emptied and refilled.
 		[TestMethod]
 		[RunsOnUIThread]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Wasm)]
 		public async Task When_Browser_Ime_WebKit_Candidate_Applied_Then_Committed()
 		{
 			var SUT = await LoadFocusedForBrowserIme("");
@@ -2301,7 +2301,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// says it is gone. Put back by the commit, the text reads as unchanged.
 		[TestMethod]
 		[RunsOnUIThread]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Wasm)]
 		public async Task When_Browser_Ime_WebKit_Repeated_Preedit_Removed_Before_Commit()
 		{
 			var SUT = await LoadFocusedForBrowserIme("aa");
@@ -2329,7 +2329,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// input event: the composition still ends.
 		[TestMethod]
 		[RunsOnUIThread]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Wasm)]
 		public async Task When_Browser_Ime_Selected_Composition_Cancelled_Without_Input_Event()
 		{
 			var SUT = await LoadFocusedForBrowserIme("ab ");
@@ -2355,7 +2355,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// its place: the composition ends as cancelled, once the text without the preedit is synced.
 		[TestMethod]
 		[RunsOnUIThread]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Wasm)]
 		public async Task When_Browser_Ime_Announced_Commit_Then_Preedit_Removed_Only()
 		{
 			var SUT = await LoadFocusedForBrowserIme("ab ");
@@ -2382,7 +2382,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// the same task: the composition ends as it would have at compositionend, then the keystroke is a plain edit.
 		[TestMethod]
 		[RunsOnUIThread]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Wasm)]
 		public async Task When_Browser_Ime_Announced_Commit_Never_Applied_Then_Key()
 		{
 			var SUT = await LoadFocusedForBrowserIme("ab ");
@@ -2408,7 +2408,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// The same, with the next keystroke starting a new composition: the first one ends before the second starts.
 		[TestMethod]
 		[RunsOnUIThread]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Wasm)]
 		public async Task When_Browser_Ime_Announced_Commit_Never_Applied_Then_Composition()
 		{
 			var SUT = await LoadFocusedForBrowserIme("ab ");
@@ -3137,10 +3137,10 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
-		// SkiaWasm excluded: real WASM-specific TextBox bug — Ctrl+Delete leaves the wrong caret/selection
+		// Wasm excluded: real WASM-specific TextBox bug — Ctrl+Delete leaves the wrong caret/selection
 		// (passes on all other Skia targets). Tracked for a proper fix, not flakiness. #23525
 		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/23525")]
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.SkiaWasm)]
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.Wasm)]
 		public async Task When_Ctrl_Delete()
 		{
 			using var _ = new TextBoxFeatureConfigDisposable();
@@ -3707,7 +3707,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.SkiaTvOS)] // tvOS: see uno-private#2337
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.TvOS)] // tvOS: see uno-private#2337
 		public async Task When_Scrolling_Updates_With_Movement()
 		{
 			if (OperatingSystem.IsLinux() || OperatingSystem.IsBrowser())
@@ -3766,7 +3766,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.SkiaWasm | RuntimeTestPlatforms.SkiaTvOS)]
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.Wasm | RuntimeTestPlatforms.TvOS)]
 		public async Task When_Scrolling_Updates_After_Backspace()
 		{
 			using var _ = new TextBoxFeatureConfigDisposable();
@@ -3814,7 +3814,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 
 		// Clipboard is currently not available on skia-WASM
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.SkiaWasm)]
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.Wasm)]
 		public async Task When_Scrolling_Updates_After_Pasting_Long_Text()
 		{
 			if (!ApiExtensibility.IsRegistered<IClipboardExtension>())
@@ -3864,7 +3864,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.SkiaTvOS)] // tvOS: see uno-private#2337
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.TvOS)] // tvOS: see uno-private#2337
 		public async Task When_Pointer_Tap()
 		{
 			if (OperatingSystem.IsBrowser())
@@ -4017,7 +4017,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.SkiaTvOS)] // tvOS: see uno-private#2337
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.TvOS)] // tvOS: see uno-private#2337
 		public async Task When_Pointer_RightClick_No_Selection()
 		{
 			if (OperatingSystem.IsBrowser())
@@ -4061,7 +4061,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.SkiaUIKit)] // Fails in Skia UIKit CI - https://github.com/unoplatform/uno-private/issues/808
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.UIKit)] // Fails in Skia UIKit CI - https://github.com/unoplatform/uno-private/issues/808
 		public async Task When_Pointer_RightClick_Selection()
 		{
 			using var _ = new TextBoxFeatureConfigDisposable();
@@ -4110,7 +4110,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.SkiaTvOS)] // tvOS: see uno-private#2337
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.TvOS)] // tvOS: see uno-private#2337
 		public async Task When_Pointer_Hold_Drag()
 		{
 			if (OperatingSystem.IsBrowser())
@@ -4206,7 +4206,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.SkiaTvOS)] // tvOS: see uno-private#2337
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.TvOS)] // tvOS: see uno-private#2337
 		public async Task When_LongText_Pointer_Hold_Drag_OutOfBounds()
 		{
 			if (OperatingSystem.IsBrowser())
@@ -4307,7 +4307,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.SkiaWasm)] // Flaky on Skia WASM #9080
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.Wasm)] // Flaky on Skia WASM #9080
 		public async Task When_Chunk_DoubleTapHeld()
 		{
 			using var _ = new TextBoxFeatureConfigDisposable();
@@ -4402,7 +4402,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.SkiaTvOS)] // tvOS: see uno-private#2337
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.TvOS)] // tvOS: see uno-private#2337
 		public async Task When_Typing_While_Pointer_Held()
 		{
 			if (OperatingSystem.IsBrowser())
@@ -4473,7 +4473,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		[DataRow(VirtualKey.Back, VirtualKeyModifiers.None)]
 		[DataRow(VirtualKey.Delete, VirtualKeyModifiers.None)]
 		[DataRow(VirtualKey.A, VirtualKeyModifiers.Control)]
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.SkiaTvOS)] // tvOS: see uno-private#2337
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.TvOS)] // tvOS: see uno-private#2337
 		public async Task When_Move_Caret_While_Pointer_Held(VirtualKey key, VirtualKeyModifiers modifiers)
 		{
 			if (OperatingSystem.IsBrowser())
@@ -4669,7 +4669,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.SkiaTvOS)] // tvOS: see uno-private#2337
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.TvOS)] // tvOS: see uno-private#2337
 		public async Task When_Escape_While_Pointer_Held()
 		{
 			if (OperatingSystem.IsBrowser())
@@ -4932,7 +4932,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 
 		// Clipboard is currently not available on skia-WASM
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.SkiaWasm)]
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.Wasm)]
 		public async Task When_Paste_History_Remains_Intact()
 		{
 			if (!ApiExtensibility.IsRegistered<IClipboardExtension>())
@@ -4988,7 +4988,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// Clipboard is currently not available on skia-WASM
 		// Newline handling is different on Skia.UIKit targets due to native input sync #788
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.SkiaWasm)]
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.Wasm)]
 		public async Task When_Paste_The_Same_Text()
 		{
 			if (!ApiExtensibility.IsRegistered<IClipboardExtension>())
@@ -5139,7 +5139,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.SkiaWasm)]
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.Wasm)]
 		public async Task When_Multiline_NewLine_UpDown()
 		{
 			using var _ = new TextBoxFeatureConfigDisposable();
@@ -5238,7 +5238,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.SkiaWasm | RuntimeTestPlatforms.SkiaTvOS)]
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.Wasm | RuntimeTestPlatforms.TvOS)]
 		public async Task When_Multiline_Wrapping_UpDown()
 		{
 			using var _ = new TextBoxFeatureConfigDisposable();
@@ -5466,7 +5466,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.SkiaTvOS)] // tvOS: see uno-private#2337
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.TvOS)] // tvOS: see uno-private#2337
 		public async Task When_Multiline_Wrapping_Text_Ends_In_Too_Many_Spaces()
 		{
 			using var _ = new TextBoxFeatureConfigDisposable();
@@ -5651,7 +5651,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 
 		[TestMethod]
 		[RunsOnUIThread]
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.SkiaTvOS)] // tvOS has no clipboard
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.TvOS)] // tvOS has no clipboard
 		public async Task When_CanPasteClipboardContent_Changes_Without_Peer_Then_No_Peer_Is_Created()
 		{
 			using var _ = new TextBoxFeatureConfigDisposable();
@@ -5690,7 +5690,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 
 		[TestMethod]
 		[RunsOnUIThread]
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.SkiaTvOS)] // tvOS has no clipboard
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.TvOS)] // tvOS has no clipboard
 		public async Task When_CanPasteClipboardContent_Changes_With_Peer_Then_Peer_Is_Invalidated()
 		{
 			using var _ = new TextBoxFeatureConfigDisposable();
@@ -5746,7 +5746,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 
 		[TestMethod]
 		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/18371")]
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.SkiaWasm)] // Flaky on Skia WASM #9080
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.Wasm)] // Flaky on Skia WASM #9080
 		public async Task When_BeforeTextChanging_Resets_Selection_Direction()
 		{
 			using var _ = new TextBoxFeatureConfigDisposable();
@@ -5800,7 +5800,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.SkiaUIKit)] // Fails in Skia UIKit CI - https://github.com/unoplatform/uno-private/issues/808
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.UIKit)] // Fails in Skia UIKit CI - https://github.com/unoplatform/uno-private/issues/808
 		public async Task When_Multiline_Pointer_Tap()
 		{
 			if (OperatingSystem.IsBrowser())
@@ -5971,7 +5971,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 
 		// Clipboard is currently not available on skia-WASM
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.SkiaWasm)]
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.Wasm)]
 		public async Task When_SurrogatePair_Copy()
 		{
 			if (OperatingSystem.IsBrowser())
@@ -6012,7 +6012,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.SkiaTvOS)] // tvOS: see uno-private#2337
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.TvOS)] // tvOS: see uno-private#2337
 		public async Task When_Multiline_Pointer_TripleTap()
 		{
 			using var _ = new TextBoxFeatureConfigDisposable();
@@ -6067,7 +6067,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.SkiaTvOS)] // tvOS: see uno-private#2337
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.TvOS)] // tvOS: see uno-private#2337
 		public async Task When_Multiline_Pointer_TripleTap_With_Wrapping()
 		{
 			using var _ = new TextBoxFeatureConfigDisposable();
@@ -6170,7 +6170,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		[DataRow(true, TextAlignment.Left, true)]
 		[DataRow(false, TextAlignment.Right, false)]
 		[DataRow(true, TextAlignment.Right, false)]
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.SkiaWasm)] // no arabic font support until https://github.com/unoplatform/uno/pull/22240
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.Wasm)] // no arabic font support until https://github.com/unoplatform/uno/pull/22240
 		public async Task When_TextAlignment(bool rtlText, TextAlignment? alignment, bool textShouldEndUpOnTheLeft)
 		{
 			using var _ = new TextBoxFeatureConfigDisposable();
@@ -6484,7 +6484,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.SkiaTvOS)] // tvOS: see uno-private#2337
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.TvOS)] // tvOS: see uno-private#2337
 		public async Task When_Right_Tap_Selection_Persists()
 		{
 			if (OperatingSystem.IsIOS())
@@ -7172,10 +7172,10 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
-		// SkiaWasm excluded: real WASM-specific TextBox bug — repeated Delete + Undo coalesces to the
+		// Wasm excluded: real WASM-specific TextBox bug — repeated Delete + Undo coalesces to the
 		// wrong undo granularity (passes on all other Skia targets). Tracked for a proper fix. #23525
 		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/23525")]
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.SkiaWasm)]
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.Wasm)]
 		public async Task When_Repeated_Delete_Undo_Redo()
 		{
 			using var _ = new TextBoxFeatureConfigDisposable();
@@ -7310,7 +7310,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 
 		[TestMethod]
 		[PlatformSensitive]
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.SkiaTvOS)] // tvOS: see uno-private#2337
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.TvOS)] // tvOS: see uno-private#2337
 		public async Task When_Variable_Width_Tab()
 		{
 			using var _ = new TextBoxFeatureConfigDisposable();
@@ -7603,7 +7603,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)] // Desktop touch-selection convention; mobile conventions tested separately
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)] // Desktop touch-selection convention; mobile conventions tested separately
 		[GitHubWorkItem("https://github.com/unoplatform/uno-private/issues/753")]
 		public async Task When_TextBox_Touch_Tapped_At_End()
 		{
@@ -7626,7 +7626,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)] // Desktop touch-selection convention; mobile conventions tested separately
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)] // Desktop touch-selection convention; mobile conventions tested separately
 		public async Task When_First_Second_Tap_Caret_Thumb_Shows()
 		{
 			var SUT = new TextBox
@@ -7662,7 +7662,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)] // Desktop touch-selection convention; mobile conventions tested separately
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)] // Desktop touch-selection convention; mobile conventions tested separately
 		public async Task When_Touch_Gripper_Drag_Readjusts_Selection_Keeps_Thumbs()
 		{
 			var SUT = new TextBox
@@ -7717,12 +7717,12 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaAndroid)] // Android convention: run on Desktop (dev) + real Android only
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Android)] // Android convention: run on Desktop (dev) + real Android only
 		public Task When_Touch_Gripper_Drag_Readjusts_Selection_Keeps_Thumbs_Android()
 			=> AssertGripperDragReadjustsWordSelection(TextBoxCore.TouchTextSelectionConvention.Android);
 
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaUIKit)] // iOS convention: run on Desktop (dev) + real iOS only
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.UIKit)] // iOS convention: run on Desktop (dev) + real iOS only
 		public Task When_Touch_Gripper_Drag_Readjusts_Selection_Keeps_Thumbs_iOS()
 			=> AssertGripperDragReadjustsWordSelection(TextBoxCore.TouchTextSelectionConvention.iOS);
 
@@ -9690,7 +9690,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// unavailable: Select All alone must keep the flyout open, since a transient flyout with no primary command
 		// self-hides (see TextCommandBarFlyout's Opened handler).
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaAndroid)] // Android convention: run on Desktop (dev) + real Android only
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Android)] // Android convention: run on Desktop (dev) + real Android only
 		public async Task When_Touch_Tap_Insertion_Handle_Opens_Flyout_Android()
 		{
 			if (!Uno.Foundation.Extensibility.ApiExtensibility.IsRegistered<Uno.ApplicationModel.DataTransfer.IClipboardExtension>())
@@ -9813,7 +9813,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// icon — the same primary-bar label miss that hit a lone Select All. A PasswordBox is used because a TextBox
 		// always offers Select All on touch, so it can no longer reach a lone-primary bar.
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaAndroid)] // touch flyout path: run on Desktop (dev) + real Android only
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Android)] // touch flyout path: run on Desktop (dev) + real Android only
 		public async Task When_Touch_Paste_Only_PasswordBox_Flyout_Shows_Label()
 		{
 			if (!Uno.Foundation.Extensibility.ApiExtensibility.IsRegistered<Uno.ApplicationModel.DataTransfer.IClipboardExtension>())
@@ -9888,12 +9888,12 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaAndroid)] // mobile conventions: run on Desktop (dev) + real Android only
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Android)] // mobile conventions: run on Desktop (dev) + real Android only
 		public Task When_Touch_Tap_Empty_Places_Caret_Android()
 			=> AssertTouchTapOnEmptyBoxPlacesCaret(TextBoxCore.TouchTextSelectionConvention.Android, TextBoxCore.CaretDisplayMode.CaretWithThumbsOnlyEndShowing);
 
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaAndroid)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Android)]
 		public Task When_Touch_Tap_Empty_Places_Caret_iOS()
 			=> AssertTouchTapOnEmptyBoxPlacesCaret(TextBoxCore.TouchTextSelectionConvention.iOS, TextBoxCore.CaretDisplayMode.ThumblessCaretShowing);
 
@@ -10025,7 +10025,11 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 				await WindowHelper.WaitFor(() => SUT.SelectionFlyout?.IsOpen == true, message: "the double-tap should open the selection toolbar");
 			}
 			SUT.SelectionFlyout?.Hide();
+			// Hide only starts the toolbar's close animation: its popup (and the focus bookkeeping done when it
+			// closes) would otherwise still be running during the drag.
+			await WindowHelper.WaitFor(() => SUT.SelectionFlyout?.IsOpen != true, message: "the selection toolbar should have closed");
 			await WindowHelper.WaitForIdle();
+			Assert.AreEqual(expectedCaret, SUT.CaretMode, $"closing the selection toolbar must not disturb the touch caret (focus: {SUT.FocusState})");
 
 			await WaitForAndroidInputPanePositioning();
 
@@ -10061,7 +10065,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 			Assert.IsTrue(
 				boxBounds.Bottom <= viewport.Top || boxBounds.Top >= viewport.Bottom,
 				$"the ScrollViewer must not scroll back to the focused TextBox (box {boxBounds}, viewport {viewport})");
-			Assert.AreEqual(expectedCaret, SUT.CaretMode, "scrolling away must not disturb the touch caret");
+			Assert.AreEqual(expectedCaret, SUT.CaretMode, $"scrolling away must not disturb the touch caret (focus: {SUT.FocusState}, toolbar open: {SUT.SelectionFlyout?.IsOpen})");
 		}
 
 		// Replacing content under a focused TextBox, as a page navigation does, hands focus to the next one a frame
@@ -10069,7 +10073,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// restart raises InputPane.Showing again, bringing the focused element back into view.
 		[TestMethod]
 		[RunsOnUIThread]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaAndroid)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Android)]
 		[System.Diagnostics.CodeAnalysis.DynamicDependency(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.NonPublicProperties, "Uno.UI.Runtime.Android.TextInputPlugin", "Uno.UI.Runtime.Android")]
 		[System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2035", Justification = "The assembly only exists on Android, the only platform this test runs on.")]
 		public async Task When_Focused_TextBox_Replaced_By_Another_Then_Keyboard_Is_Not_Hidden()
@@ -10097,7 +10101,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 
 		[TestMethod]
 		[RunsOnUIThread]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaAndroid)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Android)]
 		[System.Diagnostics.CodeAnalysis.DynamicDependency(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.NonPublicProperties, "Uno.UI.Runtime.Android.TextInputPlugin", "Uno.UI.Runtime.Android")]
 		[System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2035", Justification = "The assembly only exists on Android, the only platform this test runs on.")]
 		public async Task When_Focused_TextBox_Removed_Then_Keyboard_Is_Hidden()
@@ -10120,7 +10124,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// Focus moving to a TextBox that won't show the keyboard must still hide it, deferred or not.
 		[TestMethod]
 		[RunsOnUIThread]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaAndroid)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Android)]
 		[System.Diagnostics.CodeAnalysis.DynamicDependency(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.NonPublicProperties, "Uno.UI.Runtime.Android.TextInputPlugin", "Uno.UI.Runtime.Android")]
 		[System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2035", Justification = "The assembly only exists on Android, the only platform this test runs on.")]
 		public async Task When_Focus_Moves_To_ReadOnly_TextBox_Then_Keyboard_Is_Hidden()
@@ -10143,7 +10147,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 
 		[TestMethod]
 		[RunsOnUIThread]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaAndroid)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Android)]
 		[System.Diagnostics.CodeAnalysis.DynamicDependency(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.NonPublicProperties, "Uno.UI.Runtime.Android.TextInputPlugin", "Uno.UI.Runtime.Android")]
 		[System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2035", Justification = "The assembly only exists on Android, the only platform this test runs on.")]
 		public async Task When_Focused_TextBox_Replaced_By_One_With_Suppressed_Keyboard_Then_Keyboard_Is_Hidden()
@@ -10172,7 +10176,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 
 		private static async Task WaitForAndroidInputPanePositioning()
 		{
-			if (RuntimeTestsPlatformHelper.CurrentPlatform == RuntimeTestPlatforms.SkiaAndroid)
+			if (RuntimeTestsPlatformHelper.CurrentPlatform == RuntimeTestPlatforms.Android)
 			{
 				// InputPane can finish opening after a touch and queue its own StartBringIntoView.
 				// Complete that setup before testing a subsequent user pan.
@@ -10204,7 +10208,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaAndroid)] // mobile conventions: run on Desktop (dev) + real Android only
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Android)] // mobile conventions: run on Desktop (dev) + real Android only
 		public Task When_Touch_Tap_Does_Not_Lock_ScrollViewer_Android()
 			=> AssertTouchCaretDoesNotLockScrollViewer(
 				"Some Text",
@@ -10217,7 +10221,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// now places the Android insertion handle like a filled one, which is what used to arm the clamp.
 		[TestMethod]
 		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/3848")]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaAndroid)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Android)]
 		public Task When_Touch_Tap_Empty_Does_Not_Lock_ScrollViewer_Android()
 			=> AssertTouchCaretDoesNotLockScrollViewer(
 				"",
@@ -10228,7 +10232,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 
 		// Both conventions reach the two-thumb mode through double-tap-to-select-word, so this is the iOS repro too.
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaAndroid)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Android)]
 		public Task When_Touch_Selection_Does_Not_Lock_ScrollViewer_Android()
 			=> AssertTouchCaretDoesNotLockScrollViewer(
 				"Some Text",
@@ -10238,7 +10242,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 				flick: false);
 
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaAndroid)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Android)]
 		public Task When_Touch_Selection_Does_Not_Lock_ScrollViewer_iOS()
 			=> AssertTouchCaretDoesNotLockScrollViewer(
 				"Some Text",
@@ -10250,7 +10254,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// Guards the ScrollContentPresenter half of the lock: the timer test alone would still pass if inertia
 		// stayed hijacked.
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaAndroid)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Android)]
 		public Task When_Touch_Selection_Flick_Does_Not_Lock_ScrollViewer_Android()
 			=> AssertTouchCaretDoesNotLockScrollViewer(
 				"Some Text",
@@ -10264,7 +10268,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// against the TextBox's ancestor-clipped bounds. This is what made removing the scroll lock safe, so it has
 		// to stay covered.
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaAndroid)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Android)]
 		public async Task When_Scrolled_Out_Of_View_Grippers_Are_Hidden()
 		{
 			using var _ = new TextBoxFeatureConfigDisposable();
@@ -10297,7 +10301,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// still (fractionally) visible, but its thumb - a full thumb-height below the line - paints entirely outside.
 		[TestMethod]
 		[PlatformSensitive]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaAndroid)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Android)]
 		public async Task When_Caret_Line_Straddles_Viewport_Edge_Grippers_Are_Hidden()
 		{
 			using var _ = new TextBoxFeatureConfigDisposable();
@@ -10395,7 +10399,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// pointer captures, so culling mid-drag used to abort the gesture - the caret froze on the last line that
 		// was still inside the viewport and the remaining finger movement went nowhere.
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaAndroid)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Android)]
 		public async Task When_Gripper_Dragged_Past_Viewport_Edge_Drag_Keeps_Tracking()
 		{
 			using var _ = new TextBoxFeatureConfigDisposable();
@@ -10476,22 +10480,22 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		#endregion
 
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaAndroid)] // mobile conventions: run on Desktop (dev) + real Android only
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Android)] // mobile conventions: run on Desktop (dev) + real Android only
 		public Task When_Touch_DoubleTap_Empty_Opens_Flyout_Android()
 			=> AssertTouchGestureOnEmptyBoxOpensFlyout(TextBoxCore.TouchTextSelectionConvention.Android, longPress: false);
 
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaAndroid)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Android)]
 		public Task When_Touch_DoubleTap_Empty_Opens_Flyout_iOS()
 			=> AssertTouchGestureOnEmptyBoxOpensFlyout(TextBoxCore.TouchTextSelectionConvention.iOS, longPress: false);
 
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaAndroid)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Android)]
 		public Task When_Touch_LongPress_Empty_Opens_Flyout_Android()
 			=> AssertTouchGestureOnEmptyBoxOpensFlyout(TextBoxCore.TouchTextSelectionConvention.Android, longPress: true);
 
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaAndroid)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Android)]
 		public Task When_Touch_LongPress_Empty_Opens_Flyout_iOS()
 			=> AssertTouchGestureOnEmptyBoxOpensFlyout(TextBoxCore.TouchTextSelectionConvention.iOS, longPress: true);
 
@@ -10581,7 +10585,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// On touch, Select All is available even over an empty box, so a double-tap opens the flyout with Select All
 		// alone - no Paste (empty clipboard), no Copy/Cut (nothing selected).
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaAndroid)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Android)]
 		public async Task When_Touch_DoubleTap_Empty_Without_Clipboard_Opens_Flyout_Android()
 		{
 			if (!Uno.Foundation.Extensibility.ApiExtensibility.IsRegistered<Uno.ApplicationModel.DataTransfer.IClipboardExtension>())
@@ -10642,7 +10646,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// the remaining case with genuinely no primary command (its Select All needs Password.Length > 0 and routes to
 		// the overflow anyway), so the gesture must not open a flyout at all there.
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaAndroid)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Android)]
 		public async Task When_Touch_DoubleTap_Empty_PasswordBox_Without_Clipboard_Shows_No_Flyout()
 		{
 			if (!Uno.Foundation.Extensibility.ApiExtensibility.IsRegistered<Uno.ApplicationModel.DataTransfer.IClipboardExtension>())
@@ -10694,7 +10698,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// PasswordBox derives from TextBox and shares the touch gesture path, so the empty-field flyout runs there too:
 		// it must open with Paste over the masked (here empty) display text rather than throw or show nothing.
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaAndroid)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Android)]
 		public async Task When_Touch_LongPress_Empty_PasswordBox_Opens_Flyout_Android()
 		{
 			if (!Uno.Foundation.Extensibility.ApiExtensibility.IsRegistered<Uno.ApplicationModel.DataTransfer.IClipboardExtension>())
@@ -10753,17 +10757,17 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaAndroid)] // mobile conventions: run on Desktop (dev) + real Android only
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Android)] // mobile conventions: run on Desktop (dev) + real Android only
 		public Task When_Touch_Tap_Selection_Thumb_Keeps_Selection_Android()
 			=> AssertTouchTapSelectionThumbKeepsSelection(TextBoxCore.TouchTextSelectionConvention.Android, tapStartThumb: false);
 
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaAndroid)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Android)]
 		public Task When_Touch_Tap_Start_Selection_Thumb_Keeps_Selection_Android()
 			=> AssertTouchTapSelectionThumbKeepsSelection(TextBoxCore.TouchTextSelectionConvention.Android, tapStartThumb: true);
 
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaAndroid)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Android)]
 		public Task When_Touch_Tap_Selection_Thumb_Keeps_Selection_iOS()
 			=> AssertTouchTapSelectionThumbKeepsSelection(TextBoxCore.TouchTextSelectionConvention.iOS, tapStartThumb: false);
 
@@ -10836,7 +10840,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// creation-time style workaround misses, distinct from When_Touch_Tap_Insertion_Handle_Opens_Flyout_Android
 		// (which never realizes Select All in the overflow first).
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaAndroid)] // Android convention: run on Desktop (dev) + real Android only
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Android)] // Android convention: run on Desktop (dev) + real Android only
 		public async Task When_Touch_SelectAll_Overflow_Then_Collapse_Flyout_Shows_SelectAll_Label()
 		{
 			if (!Uno.Foundation.Extensibility.ApiExtensibility.IsRegistered<Uno.ApplicationModel.DataTransfer.IClipboardExtension>())
@@ -10984,7 +10988,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// selection flyout the proofing button only loads once the user taps the overflow, and auto-opening there
 		// hijacks that tap.
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaAndroid)] // Android convention: run on Desktop (dev) + real Android only
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Android)] // Android convention: run on Desktop (dev) + real Android only
 		public async Task When_Touch_Flyout_Overflow_Does_Not_AutoOpen_Proofing()
 		{
 			using var _ = new TextBoxFeatureConfigDisposable();
@@ -11121,7 +11125,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// must focus it when the hold starts: otherwise the word is selected while unfocused (selection not rendered) and
 		// the focus taken on release resets the caret mode, wiping Android's selection handles.
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaAndroid)] // Android convention: run on Desktop (dev) + real Android only
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Android)] // Android convention: run on Desktop (dev) + real Android only
 		public async Task When_Touch_LongPress_Unfocused_Selects_Word_Android()
 		{
 			using var _ = new TextBoxFeatureConfigDisposable();
@@ -11164,7 +11168,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// No selection flyout: with one open, the release doesn't reach the text box.
 		[TestMethod]
 		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/22229")]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaAndroid)] // Android convention: run on Desktop (dev) + real Android only
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Android)] // Android convention: run on Desktop (dev) + real Android only
 		public async Task When_Touch_LongPress_Keyboard_Focused_Keeps_Handles_Android()
 		{
 			using var _ = new TextBoxFeatureConfigDisposable();
@@ -11205,14 +11209,14 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// than a cancelled GettingFocus, which Focus() reports as a success (UpdateFocus, as in WinUI).
 		[TestMethod]
 		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/22229")]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaAndroid)] // Android convention: run on Desktop (dev) + real Android only
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Android)] // Android convention: run on Desktop (dev) + real Android only
 		public Task When_Touch_LongPress_Not_Focusable_Does_Nothing_Android()
 			=> AssertTouchLongPressNotFocusableDoesNothing(TextBoxCore.TouchTextSelectionConvention.Android);
 
 		// Same for the iOS hold timer (0.5 s), which acts before the Holding: it must not start a caret drag unfocused.
 		[TestMethod]
 		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/22229")]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaIOS)] // iOS convention: run on Desktop (dev) + real iOS only
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.IOS)] // iOS convention: run on Desktop (dev) + real iOS only
 		public Task When_Touch_LongPress_Not_Focusable_Does_Nothing_iOS()
 			=> AssertTouchLongPressNotFocusableDoesNothing(TextBoxCore.TouchTextSelectionConvention.iOS);
 
@@ -11271,7 +11275,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// open the ContextFlyout with an empty selection (Cut/Copy omitted) before OnContextRequestedImpl
 		// selected the word. Driven with a real injected hold so the whole bubbling path is exercised.
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaAndroid)] // Android convention: run on Desktop (dev) + real Android only
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Android)] // Android convention: run on Desktop (dev) + real Android only
 		public async Task When_Touch_LongPress_Flyout_Includes_Copy_Android()
 		{
 			using var _ = new TextBoxFeatureConfigDisposable();
@@ -11318,7 +11322,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// invoke (it only wires that up for secondary commands). Copy is what exposes it: unlike Cut/Paste it leaves
 		// the text untouched, so nothing else closed the flyout and it lingered over the text after copying.
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaAndroid)] // Android convention: run on Desktop (dev) + real Android only
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Android)] // Android convention: run on Desktop (dev) + real Android only
 		public async Task When_Touch_Flyout_Copy_Closes_Flyout_Android()
 		{
 			using var _ = new TextBoxFeatureConfigDisposable();
@@ -11383,7 +11387,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// Sister of When_Touch_LongPress_Flyout_Includes_Copy_Android, which only checks the flyout commands
 		// and so would pass even if the flyout-focus path hid the thumbs.
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaAndroid)] // Android convention: run on Desktop (dev) + real Android only
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Android)] // Android convention: run on Desktop (dev) + real Android only
 		public async Task When_Touch_LongPress_Shows_Grippers_Android()
 		{
 			using var _ = new TextBoxFeatureConfigDisposable();
@@ -11429,7 +11433,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// originates on the inner DisplayBlock and bubbles to the TextBox) must still open the ContextFlyout,
 		// reflecting the current selection. Guards the OnContextRequestedCore DisplayBlock deferral.
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaAndroid)] // mouse path: run on Desktop (dev) + real Android only
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Android)] // mouse path: run on Desktop (dev) + real Android only
 		public async Task When_RightClick_Over_Selection_Flyout_Includes_Copy()
 		{
 			using var _ = new TextBoxFeatureConfigDisposable();
@@ -11472,7 +11476,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		[TestMethod]
 		// Skia-iOS is excluded: there a mouse is not the real device, and the selection collapses when the flyout
 		// closes - pre-existing behavior this mouse path does not change.
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaAndroid)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.Android)]
 		public async Task When_RightClick_Flyout_Copy_Closes_Flyout()
 		{
 			using var _ = new TextBoxFeatureConfigDisposable();
@@ -11644,7 +11648,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// The release of the hold is then a touch right-tap at the press point, which must not move the caret back either.
 		[TestMethod]
 		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/22229")]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop | RuntimeTestPlatforms.SkiaIOS)] // iOS convention: run on Desktop (dev) + real iOS only
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop | RuntimeTestPlatforms.IOS)] // iOS convention: run on Desktop (dev) + real iOS only
 		public async Task When_Touch_Held_Past_Delayed_ContextRequested_No_Flyout_iOS()
 		{
 			using var _ = new DisposableAction(() =>
@@ -11741,7 +11745,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		[GitHubWorkItem("https://github.com/unoplatform/uno-private/issues/753")]
 		// Flaky on Android Skia: the injected drag only partly reaches the ScrollViewer (37px of a 200px drag), so
 		// it runs on Desktop only for now. https://github.com/unoplatform/uno/issues/24480
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)] // mobile conventions: run on Desktop (dev)
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)] // mobile conventions: run on Desktop (dev)
 		public async Task When_Touch_Focused_Then_Scrolled_Away_The_Scroll_Sticks()
 		{
 			var SUT = new TextBox
@@ -11912,7 +11916,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.SkiaWasm)] // needs paste permission
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.Wasm)] // needs paste permission
 		public async Task When_MaxLine_Paste()
 		{
 			if (!ApiExtensibility.IsRegistered<IClipboardExtension>())
@@ -12002,7 +12006,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaDesktop)] // Desktop touch-selection convention; mobile conventions tested separately
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Desktop)] // Desktop touch-selection convention; mobile conventions tested separately
 		[RequiresFullWindow]
 		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/21961")]
 		public async Task When_Caret_Positioning_With_Complex_Transformations()
@@ -12794,7 +12798,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 
 		[TestMethod]
 		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/22254")]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWin32)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Win32)]
 		public async Task When_Win32_AltCode_Char_Arrives_On_KeyUp()
 		{
 			using var _ = new TextBoxFeatureConfigDisposable();
@@ -13965,7 +13969,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		/// </summary>
 		[TestMethod]
 		[RunsOnUIThread]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Wasm)]
 		public async Task When_Typing_Then_Invisible_Input_Tracks_ContentElement_Not_Text()
 		{
 			using var _ = new TextBoxFeatureConfigDisposable();
@@ -14031,7 +14035,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		/// </summary>
 		[TestMethod]
 		[RunsOnUIThread]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.SkiaWasm)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Wasm)]
 		public async Task When_Focused_Then_Invisible_Input_Is_Positioned_Over_The_Field()
 		{
 			using var _ = new TextBoxFeatureConfigDisposable();

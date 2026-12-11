@@ -633,7 +633,7 @@ public class Given_DateTimeFormatter
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
+	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
 	public void When_SettingNumeralSystem_ShouldUpdateProperty()
 	{
 		var formatter = new DateTimeFormatter("longdate");
@@ -651,7 +651,7 @@ public class Given_DateTimeFormatter
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
+	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
 	public void When_CallingFormatWithTimeZone_ShouldThrowNotSupportedException()
 	{
 		var formatter = new DateTimeFormatter("longdate");
@@ -670,7 +670,7 @@ public class Given_DateTimeFormatter
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
+	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
 	public void When_FormattingDateVariants_ShouldProduceExpectedFormats()
 	{
 		var expectedResults = new Dictionary<string, string>
@@ -731,7 +731,7 @@ public class Given_DateTimeFormatter
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
+	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/23718")]
 	public void When_CreatingWithHourPattern_ShouldNotThrowFirstChanceException()
 	{
@@ -776,7 +776,7 @@ public class Given_DateTimeFormatter
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
+	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/23718")]
 	public void When_CreatingWithHourPattern_ShouldFormatCorrectly()
 	{
@@ -790,7 +790,7 @@ public class Given_DateTimeFormatter
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
+	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/23718")]
 	public void When_TimeThenSpecificDate_ShouldKeepDatePortion()
 	{
@@ -802,7 +802,7 @@ public class Given_DateTimeFormatter
 	}
 
 	[TestMethod]
-	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
+	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/23718")]
 	public void When_LongTimeTemplate_ShouldNormalizeTemplate()
 	{

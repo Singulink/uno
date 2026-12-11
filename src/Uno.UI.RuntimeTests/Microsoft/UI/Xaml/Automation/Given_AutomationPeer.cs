@@ -62,7 +62,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Automation
 
 		[TestMethod]
 		[RunsOnUIThread]
-		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.NativeWinUI)]
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
 		public void When_Uno_Detached_CalendarViewDayItem_Patterns_Are_Queried()
 		{
 			var item = new CalendarViewDayItem();
@@ -148,7 +148,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Automation
 
 		[TestMethod]
 		[RunsOnUIThread]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Skia | RuntimeTestPlatforms.NativeWinUI)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.UnoPlatform | RuntimeTestPlatforms.WinAppSDK)]
 		public async Task When_FrameworkElementAutomationPeer_GetClickablePoint()
 		{
 			var button = new Button
@@ -187,7 +187,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Automation
 
 		[TestMethod]
 		[RunsOnUIThread]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Skia)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.UnoPlatform)]
 		public async Task When_PartiallyClipped_FrameworkElementAutomationPeer_GetClickablePoint()
 		{
 			var button = new Button
@@ -230,7 +230,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Automation
 
 		[TestMethod]
 		[RunsOnUIThread]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Skia)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.UnoPlatform)]
 		public async Task When_SelfClipped_FrameworkElementAutomationPeer_GetClickablePoint()
 		{
 			var button = new Button
@@ -264,7 +264,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Automation
 
 		[TestMethod]
 		[RunsOnUIThread]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Skia | RuntimeTestPlatforms.NativeWinUI)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.UnoPlatform | RuntimeTestPlatforms.WinAppSDK)]
 		public async Task When_ToggleSwitchAutomationPeer_GetClickablePoint()
 		{
 			var toggleSwitch = new ToggleSwitch
@@ -308,7 +308,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Automation
 
 		[TestMethod]
 		[RunsOnUIThread]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Skia)]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.UnoPlatform)]
 		public async Task When_ColorSpectrumAutomationPeer_GetClickablePoint()
 		{
 			var colorSpectrum = new ColorSpectrum
@@ -470,7 +470,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Automation
 
 		[TestMethod]
 		[RunsOnUIThread]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Skia)] // IsOffscreen clipping is Skia-only.
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.UnoPlatform)] // IsOffscreen clipping is Skia-only.
 		public async Task When_Element_Scrolled_Out_Of_ScrollViewer_IsOffscreen()
 		{
 			var target = new Button { Content = "Subject", Width = 120, Height = 40 };
@@ -513,7 +513,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Automation
 
 		[TestMethod]
 		[RunsOnUIThread]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Skia)] // IsOffscreen clipping is Skia-only.
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.UnoPlatform)] // IsOffscreen clipping is Skia-only.
 		public async Task When_Popup_Content_InWindow_IsOffscreen()
 		{
 			var target = new Button { Content = "Subject", Width = 120, Height = 40 };
@@ -544,7 +544,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Automation
 
 		[TestMethod]
 		[RunsOnUIThread]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Skia)] // IsOffscreen clipping is Skia-only.
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.UnoPlatform)] // IsOffscreen clipping is Skia-only.
 		public async Task When_Popup_Content_Outside_Window_IsOffscreen()
 		{
 			var target = new Button { Content = "Subject", Width = 120, Height = 40 };
@@ -575,7 +575,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Automation
 
 		[TestMethod]
 		[RunsOnUIThread]
-		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Skia)] // IsOffscreen clipping is Skia-only.
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.UnoPlatform)] // IsOffscreen clipping is Skia-only.
 		public async Task When_Element_Scrolled_Out_Inside_Popup_IsOffscreen()
 		{
 			var target = new Button { Content = "Subject", Width = 120, Height = 40 };

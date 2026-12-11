@@ -15,7 +15,6 @@ using Windows.ApplicationModel.Resources;
 using Windows.ApplicationModel.Resources.Core;
 using Windows.Storage.Streams;
 using static Microsoft.VisualStudio.TestTools.UnitTesting.ConditionMode;
-using static Microsoft.VisualStudio.TestTools.UnitTesting.RuntimeTestPlatforms;
 
 namespace Uno.UI.RuntimeTests.Tests;
 
@@ -46,7 +45,7 @@ partial class Given_Clipboard
 	[TestMethod]
 	[RunsOnUIThread]
 	// On wasm the read is served from the last-write cache, so no clipboard-read permission is needed.
-	[PlatformCondition(Include, SkiaWin32 | SkiaIOS | SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Win32 | RuntimeTestPlatforms.IOS | RuntimeTestPlatforms.Wasm)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/23962")]
 	public async Task When_GetSet_Clipboard_Text()
 	{
@@ -68,7 +67,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWin32)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Win32)]
 	public async Task When_GetSet_Clipboard_ByteArray()
 	{
 		var package = new DataPackage();
@@ -86,7 +85,7 @@ partial class Given_Clipboard
 #if __SKIA__
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWin32 | SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Win32 | RuntimeTestPlatforms.Wasm)]
 	public async Task When_GetSet_Clipboard_Bitmap_With_Png()
 	{
 		var package = new DataPackage();
@@ -110,7 +109,7 @@ partial class Given_Clipboard
 	[TestMethod]
 	[RunsOnUIThread]
 	// On wasm the image is transcoded to PNG for the browser clipboard; pixel equality still holds.
-	[PlatformCondition(Include, SkiaWin32 | SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Win32 | RuntimeTestPlatforms.Wasm)]
 	public async Task When_GetSet_Clipboard_Bitmap_With_Bmp()
 	{
 		var package = new DataPackage();
@@ -159,13 +158,13 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	public void When_SetContent_Null()
 		=> Assert.ThrowsExactly<ArgumentNullException>(() => Clipboard.SetContent(null));
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaWasm)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
 	public async Task When_SetContent_ContentChanged()
 	{
 		var raised = 0;
@@ -190,7 +189,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaAndroid)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Android)]
 	public async Task When_SetContent_Then_ContentChanged_Raised_Once()
 	{
 		await DelayForClipboard();
@@ -219,7 +218,7 @@ partial class Given_Clipboard
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(Include, SkiaAndroid)]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Android)]
 	public async Task When_Clear_Then_ContentChanged_Raised_Once()
 	{
 		await ClipboardHelper.SeedDummyData();
