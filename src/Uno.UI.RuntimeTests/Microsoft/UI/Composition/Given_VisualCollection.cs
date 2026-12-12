@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using Microsoft.UI;
 using Microsoft.UI.Composition;
@@ -230,8 +231,8 @@ public class Given_VisualCollection
 		ItemOfAnotherItemsControl,
 	}
 
-	// Uno's element collections list such an element as before (WinUI throws), and its visual moves to where it was put
-	// last, so the stricter visual collection never sees a visual that still has a parent.
+	// Both outcomes are valid: once the collections refuse an element that already has a parent (as WinUI does), nothing
+	// moves; until then the element moves to where it was put last. Either way no visual collection sees a parented visual.
 	[TestMethod]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/26955")]
 	[DataRow(ElementReuse.InsertedFromAnotherPanel)]
@@ -252,7 +253,11 @@ public class Given_VisualCollection
 					var q = new StackPanel { Children = { a, x } };
 					panel = new StackPanel();
 					await UITestHelper.Load(new StackPanel { Children = { q, panel } });
-					panel.Children.Insert(0, x);
+					if (IsRefusedWithNothingMoved(() => panel.Children.Insert(0, x), q, panel))
+					{
+						return;
+					}
+
 					CollectionAssert.AreEqual(new UIElement[] { a, x }, q.Children.ToArray());
 					// The first panel still lists the element, without its visual.
 					q.Children.Move(1, 0);
@@ -263,14 +268,22 @@ public class Given_VisualCollection
 			case ElementReuse.IndexerSetToSibling:
 				panel = new StackPanel { Children = { a, x } };
 				await UITestHelper.Load(panel);
-				panel.Children[0] = x;
+				if (IsRefusedWithNothingMoved(() => panel.Children[0] = x, panel))
+				{
+					return;
+				}
+
 				Assert.IsNull(a.Parent);
 				expected = new UIElement[] { x, x };
 				break;
 			case ElementReuse.AddedTwice:
 				panel = new StackPanel { Children = { x, a } };
 				await UITestHelper.Load(panel);
-				panel.Children.Add(x);
+				if (IsRefusedWithNothingMoved(() => panel.Children.Add(x), panel))
+				{
+					return;
+				}
+
 				expected = new UIElement[] { x, a, x };
 				break;
 			default:
@@ -278,7 +291,11 @@ public class Given_VisualCollection
 					var first = new ItemsControl { Items = { a, x } };
 					var second = new ItemsControl();
 					await UITestHelper.Load(new StackPanel { Children = { first, second } });
-					second.Items.Add(x);
+					if (IsRefusedWithNothingMoved(() => second.Items.Add(x), first.ItemsPanelRoot, second.ItemsPanelRoot))
+					{
+						return;
+					}
+
 					await UITestHelper.WaitForIdle();
 					panel = second.ItemsPanelRoot;
 					CollectionAssert.AreEqual(new UIElement[] { a, x }, first.ItemsPanelRoot.Children.ToArray());
@@ -290,6 +307,28 @@ public class Given_VisualCollection
 		CollectionAssert.AreEqual(expected, panel.Children.ToArray());
 		Assert.AreSame(panel, x.Parent);
 		Assert.AreSame(panel.Visual, x.Visual.Parent);
+	}
+
+	// Runs the step; when the collection refuses the element (COMException 0x800F1000), checks that the parents list the same
+	// children and visuals as before and returns true. Any other exception fails the test.
+	private static bool IsRefusedWithNothingMoved(Action step, params Panel[] parents)
+	{
+		var before = parents.Select(p => (children: p.Children.ToArray(), visuals: p.Visual.Children.ToArray())).ToArray();
+		try
+		{
+			step();
+			return false;
+		}
+		catch (COMException e) when (e.HResult == unchecked((int)0x800F1000))
+		{
+			for (var i = 0; i < parents.Length; i++)
+			{
+				CollectionAssert.AreEqual(before[i].children, parents[i].Children.ToArray());
+				CollectionAssert.AreEqual(before[i].visuals, parents[i].Visual.Children.ToArray());
+			}
+
+			return true;
+		}
 	}
 
 	// An index past the end throws before the element's visual leaves the panel that still lists it.
