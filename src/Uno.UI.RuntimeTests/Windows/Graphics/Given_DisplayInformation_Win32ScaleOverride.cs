@@ -96,7 +96,7 @@ public class Given_DisplayInformation_Win32ScaleOverride
 	[TestMethod]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/26789")]
 	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Win32)]
-	public async Task When_Started_With_Override_Then_Window_Keeps_Its_Size_At_Another_Dpi()
+	public async Task When_Started_With_Override_Then_Client_Area_Keeps_Its_Size_At_Another_Dpi()
 	{
 		var scale = GetOverrideOrInconclusive();
 
@@ -104,29 +104,44 @@ public class Given_DisplayInformation_Win32ScaleOverride
 		var hwnd = ((Uno.UI.NativeElementHosting.Win32NativeWindow)window.NativeWindow!).Hwnd;
 		await TestServices.WindowHelper.WaitForIdle();
 		GetWindowRect(hwnd, out var before).Should().BeTrue();
-		var otherDpi = GetDpiForWindow(hwnd) == 96 ? 144u : 96u;
+		var dpi = GetDpiForWindow(hwnd);
+		var otherDpi = dpi == 96 ? 144u : 96u;
 
 		// Windows asks this before moving the window to a monitor with another DPI, and sizes a window dragged
-		// there from the answer. It passes the linearly scaled size, which the window replaces with its own.
+		// there from the answer. It passes the linearly scaled size, which the window replaces with the size that
+		// keeps its client area, the frame being drawn at the new DPI.
+		var style = (uint)GetWindowLong(hwnd, GWL_STYLE);
+		RECT frame = default, otherFrame = default;
+		AdjustWindowRectExForDpi(ref frame, style, false, 0, dpi).Should().BeTrue();
+		AdjustWindowRectExForDpi(ref otherFrame, style, false, 0, otherDpi).Should().BeTrue();
 		var size = new SIZE { cx = (before.Right - before.Left) * 3 / 2, cy = (before.Bottom - before.Top) * 3 / 2 };
 		var handled = SendMessage(hwnd, WM_GETDPISCALEDSIZE, otherDpi, ref size);
 		handled.Should().NotBe(0, "the window should give its size at another DPI");
-		size.cx.Should().Be(before.Right - before.Left);
-		size.cy.Should().Be(before.Bottom - before.Top);
+		size.cx.Should().Be(before.Right - before.Left + (otherFrame.Right - otherFrame.Left) - (frame.Right - frame.Left));
+		size.cy.Should().Be(before.Bottom - before.Top + (otherFrame.Bottom - otherFrame.Top) - (frame.Bottom - frame.Top));
 
-		// The rectangle that comes with WM_DPICHANGED is sized and placed for that DPI: the window stays as it is.
+		// The rectangle that comes with WM_DPICHANGED is placed for that DPI, with that size: the window takes it.
 		var suggested = new RECT
 		{
 			Left = before.Left + 40,
 			Top = before.Top + 40,
-			Right = before.Left + 40 + size.cx * 3 / 2,
-			Bottom = before.Top + 40 + size.cy * 3 / 2,
+			Right = before.Left + 40 + size.cx,
+			Bottom = before.Top + 40 + size.cy,
 		};
-		SendMessage(hwnd, WM_DPICHANGED, (otherDpi << 16) | otherDpi, ref suggested);
-		await TestServices.WindowHelper.WaitForIdle();
-		GetWindowRect(hwnd, out var after).Should().BeTrue();
-		after.Should().Be(before);
-		window.Content!.XamlRoot!.RasterizationScale.Should().BeApproximately(scale, 1e-6);
+		try
+		{
+			SendMessage(hwnd, WM_DPICHANGED, (otherDpi << 16) | otherDpi, ref suggested);
+			await TestServices.WindowHelper.WaitForIdle();
+			GetWindowRect(hwnd, out var after).Should().BeTrue();
+			after.Should().Be(suggested);
+			window.Content!.XamlRoot!.RasterizationScale.Should().BeApproximately(scale, 1e-6);
+		}
+		finally
+		{
+			var restore = before;
+			SendMessage(hwnd, WM_DPICHANGED, (dpi << 16) | dpi, ref restore);
+			await TestServices.WindowHelper.WaitForIdle();
+		}
 	}
 
 	private static double GetOverrideOrInconclusive()
@@ -225,6 +240,15 @@ public class Given_DisplayInformation_Win32ScaleOverride
 
 	[DllImport("user32.dll")]
 	private static extern uint GetDpiForWindow(nint hwnd);
+
+	private const int GWL_STYLE = -16;
+
+	[DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+	private static extern int GetWindowLong(nint hWnd, int nIndex);
+
+	[DllImport("user32.dll")]
+	[return: MarshalAs(UnmanagedType.Bool)]
+	private static extern bool AdjustWindowRectExForDpi(ref RECT lpRect, uint dwStyle, [MarshalAs(UnmanagedType.Bool)] bool bMenu, uint dwExStyle, uint dpi);
 
 	[DllImport("user32.dll", EntryPoint = "SendMessageW")]
 	private static extern nint SendMessage(nint hWnd, uint msg, nuint wParam, ref SIZE lParam);

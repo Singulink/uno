@@ -332,7 +332,7 @@ internal partial class Win32WindowWrapper : NativeWindowWrapperBase, IXamlRootHo
 				OnWmDpiChanged(wParam, lParam);
 				return new LRESULT(0);
 			case PInvoke.WM_GETDPISCALEDSIZE when Win32DisplayScale.Override is not null:
-				if (OnWmGetDpiScaledSize(lParam))
+				if (OnWmGetDpiScaledSize(wParam, lParam))
 				{
 					return new LRESULT(1);
 				}
@@ -559,13 +559,9 @@ internal partial class Win32WindowWrapper : NativeWindowWrapperBase, IXamlRootHo
 		this.LogTrace()?.Trace($"WndProc received a {nameof(PInvoke.WM_DPICHANGED)} message with LOWORD(wParam) == {Win32Helper.LOWORD(wParam)} and lParam = RECT {rect.ToRect()}");
 		// the order of the next lines matters or else the canvas might not be resized correctly
 		var dpiChanged = UpdateDisplayInfo();
-		// Under a display scale override Uno's scale didn't change: the window keeps its size in pixels (see
-		// OnWmGetDpiScaledSize) and stays where Windows put it, so the suggested rect isn't applied.
-		if (Win32DisplayScale.Override is null)
-		{
-			var success = PInvoke.SetWindowPos(_hwnd, HWND.Null, rect.X, rect.Y, rect.Width, rect.Height, SET_WINDOW_POS_FLAGS.SWP_NOZORDER);
-			if (!success) { this.LogError()?.Error($"{nameof(PInvoke.SetWindowPos)} failed: {Win32Helper.GetErrorMessage()}"); }
-		}
+		// Under a display scale override, the suggested rect has the size OnWmGetDpiScaledSize gave.
+		var success = PInvoke.SetWindowPos(_hwnd, HWND.Null, rect.X, rect.Y, rect.Width, rect.Height, SET_WINDOW_POS_FLAGS.SWP_NOZORDER);
+		if (!success) { this.LogError()?.Error($"{nameof(PInvoke.SetWindowPos)} failed: {Win32Helper.GetErrorMessage()}"); }
 		// The WM_SIZE sent by SetWindowPos publishes the new scale with the new size; a DPI change that keeps the size
 		// publishes it here.
 		PublishChanges();
@@ -577,14 +573,15 @@ internal partial class Win32WindowWrapper : NativeWindowWrapperBase, IXamlRootHo
 	}
 
 	/// <summary>
-	/// Under a display scale override, gives the window's current size as its size at another DPI.
+	/// Under a display scale override, gives the window's size at another DPI: the size that keeps its client area.
 	/// </summary>
 	/// <remarks>
 	/// Windows asks before moving a per-monitor aware window to a monitor with another DPI, and sizes a window
 	/// dragged there from the answer, scaling it linearly when the window doesn't answer. Uno's scale doesn't change
-	/// with the monitor under the override, so the window keeps its size in pixels.
+	/// with the monitor under the override, so the client area keeps its size in pixels and the content isn't laid out
+	/// again; only the frame, which Windows draws at the new DPI, changes.
 	/// </remarks>
-	private unsafe bool OnWmGetDpiScaledSize(LPARAM lParam)
+	private unsafe bool OnWmGetDpiScaledSize(WPARAM wParam, LPARAM lParam)
 	{
 		if (!PInvoke.GetWindowRect(_hwnd, out var rect))
 		{
@@ -592,10 +589,27 @@ internal partial class Win32WindowWrapper : NativeWindowWrapperBase, IXamlRootHo
 			return false;
 		}
 
+		var (width, height) = (rect.Width, rect.Height);
+
+		// A custom-chrome window has no system frame (see WM_NCCALCSIZE): its client area is the whole window.
+		if (_hasBorder && _hasTitleBar)
+		{
+			RECT frame = default, newFrame = default;
+			if (!PInvoke.AdjustWindowRectExForDpi(ref frame, GetStyle(), false, 0, PInvoke.GetDpiForWindow(_hwnd))
+				|| !PInvoke.AdjustWindowRectExForDpi(ref newFrame, GetStyle(), false, 0, (uint)wParam.Value))
+			{
+				this.LogError()?.Error($"{nameof(PInvoke.AdjustWindowRectExForDpi)} failed: {Win32Helper.GetErrorMessage()}");
+				return false;
+			}
+
+			width += newFrame.Width - frame.Width;
+			height += newFrame.Height - frame.Height;
+		}
+
 		// lParam points to a SIZE, two 32-bit integers.
 		var size = (int*)lParam.Value;
-		size[0] = rect.Width;
-		size[1] = rect.Height;
+		size[0] = width;
+		size[1] = height;
 		return true;
 	}
 

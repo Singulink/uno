@@ -134,7 +134,7 @@ On X11 and Windows, setting the `UNO_DISPLAY_SCALE_OVERRIDE` environment variabl
 - On X11, the value is used as given.
 - On Windows, a value that isn't a positive number is ignored, and a value outside 0.25 to 8 is brought into that range, each with a warning in the log.
 
-On Windows, the app stays per-monitor DPI aware: only Uno Platform's own scale changes. A window on a 125% monitor with the override set to `1` draws its content smaller than other apps do. When the window moves to a monitor with another scale, it keeps its size in pixels. The window frame, title bar and icons still follow the monitor's scale, so the client area changes by a few pixels. The content of a native element such as a `WebView2` also keeps the monitor's scale. This is mostly useful to run tests written for a given scale on any monitor.
+On Windows, the app stays per-monitor DPI aware: only Uno Platform's own scale changes. A window on a 125% monitor with the override set to `1` draws its content smaller than other apps do. When the window moves to a monitor with another scale, its client area keeps its size in pixels, so the content isn't laid out again. The window frame, title bar and icons still follow the monitor's scale, so the window's outer size changes by a few pixels. The content of a native element such as a `WebView2` also keeps the monitor's scale. This is mostly useful to run tests written for a given scale on any monitor.
 
 ## X11 Specifics
 
