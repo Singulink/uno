@@ -134,9 +134,7 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
 
 	TextAlignment ITextBoxViewHost.TextAlignment => TextAlignment;
 
-	// WinUI's TextBox.TextReadingOrder defaults to DetectFromContent, which CTextBoxView applies: a TextBox lays its text
-	// out by content.
-	TextReadingOrder ITextBoxViewHost.TextReadingOrder => TextReadingOrder.DetectFromContent;
+	TextReadingOrder ITextBoxViewHost.TextReadingOrder => _host.TextReadingOrder;
 
 	void ITextBoxViewHost.UpdateLayout() => Owner.UpdateLayout();
 
@@ -603,6 +601,8 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
 			UpdateCaretParagraphDirection();
 		}
 	}
+
+	partial void OnTextReadingOrderChangedPartial() => TextBoxView?.SetReadingOrder();
 
 	partial void SetInputReturnTypePlatform(InputReturnType inputReturnType)
 	{

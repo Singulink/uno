@@ -767,6 +767,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 				(new[] { "LineStackingStrategy", "lineStackingStrategy" }, () => block.LineStackingStrategy = LineStackingStrategy.BlockLineHeight, () => block.LineStackingStrategy = LineStackingStrategy.MaxHeight),
 				(new[] { "TextLineBounds", "textLineBounds" }, () => block.TextLineBounds = TextLineBounds.Tight, () => block.TextLineBounds = TextLineBounds.Full),
 				(new[] { "FlowDirection", "flowDirection" }, () => box.FlowDirection = FlowDirection.RightToLeft, () => box.FlowDirection = FlowDirection.LeftToRight),
+				(new[] { "TextReadingOrder" }, () => box.TextReadingOrder = TextReadingOrder.UseFlowDirection, () => box.ClearValue(TextBox.TextReadingOrderProperty)),
 				(new[] { "TextAlignment", "textAlignment" }, () => box.TextAlignment = TextAlignment.Right, () => box.ClearValue(TextBox.TextAlignmentProperty)),
 				// Block 0's layout sets the kept direction from its text, so the change back sets the opposite of what the change laid
 				// out with, whatever that layout left.
