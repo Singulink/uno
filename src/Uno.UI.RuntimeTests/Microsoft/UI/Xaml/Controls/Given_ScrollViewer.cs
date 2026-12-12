@@ -3814,6 +3814,14 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// once, without the animation whose pending target these tests are about.
 		private static async Task<(ScrollViewer sv, Border near, Border middle, Border far)> LoadRetargetScroller()
 		{
+#if WINAPPSDK
+			// WinUI never animates a ChangeView while Windows has animations turned off (ScrollViewer::ChangeViewInternal).
+			if (!new Windows.UI.ViewManagement.UISettings().AnimationsEnabled)
+			{
+				Assert.Inconclusive("Windows has animations turned off: WinUI doesn't animate a ChangeView.");
+			}
+#endif
+
 			var panel = new Canvas { Width = 3000, Height = 100, Background = new SolidColorBrush(Microsoft.UI.Colors.LightGray) };
 			var near = new Border { Width = 50, Height = 50, Background = new SolidColorBrush(Microsoft.UI.Colors.Red) };
 			var middle = new Border { Width = 50, Height = 50, Background = new SolidColorBrush(Microsoft.UI.Colors.Blue) };
