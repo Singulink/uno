@@ -37,6 +37,7 @@ public class Given_ApplicationActivity_Keys
 	private const int MotionEventActionCancel = 3;
 
 	[TestMethod]
+	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/26644")]
 	public async Task When_Back_With_Nothing_Open_Then_BackRequested()
 	{
 		using var resetWindowContent = UITestHelper.ResetWindowContent();
@@ -49,6 +50,7 @@ public class Given_ApplicationActivity_Keys
 	}
 
 	[TestMethod]
+	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/26644")]
 	public async Task When_Back_KeyDown_Handled_Then_No_BackRequested()
 	{
 		if (IsPredictiveBack)
@@ -70,6 +72,7 @@ public class Given_ApplicationActivity_Keys
 	}
 
 	[TestMethod]
+	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/26644")]
 	public async Task When_Back_With_ComboBox_Open_Then_Only_DropDown_Closes()
 	{
 		using var resetWindowContent = UITestHelper.ResetWindowContent();
@@ -84,6 +87,7 @@ public class Given_ApplicationActivity_Keys
 	}
 
 	[TestMethod]
+	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/26644")]
 	public async Task When_Back_With_ComboBox_Open_That_Closes_On_SelectionChanged_Then_No_BackRequested()
 	{
 		using var resetWindowContent = UITestHelper.ResetWindowContent();
@@ -102,6 +106,7 @@ public class Given_ApplicationActivity_Keys
 	}
 
 	[TestMethod]
+	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/26644")]
 	public async Task When_Back_Swipe_Touch_Closed_ComboBox_Then_Its_Back_Does_Nothing_More()
 	{
 		using var resetWindowContent = UITestHelper.ResetWindowContent();
@@ -123,6 +128,7 @@ public class Given_ApplicationActivity_Keys
 	}
 
 	[TestMethod]
+	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/26644")]
 	public async Task When_Tap_Closed_ComboBox_Then_Back_Raises_BackRequested()
 	{
 		using var resetWindowContent = UITestHelper.ResetWindowContent();
@@ -140,6 +146,7 @@ public class Given_ApplicationActivity_Keys
 	}
 
 	[TestMethod]
+	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/26644")]
 	public async Task When_Back_Swipe_Touch_Closed_Last_Back_Handler_Then_Its_Back_Still_Comes_To_App()
 	{
 		using var resetWindowContent = UITestHelper.ResetWindowContent();
@@ -159,6 +166,7 @@ public class Given_ApplicationActivity_Keys
 	}
 
 	[TestMethod]
+	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/26644")]
 	public async Task When_Touch_Outside_Back_Gesture_Area_Canceled_Then_Back_Raises_BackRequested()
 	{
 		using var resetWindowContent = UITestHelper.ResetWindowContent();
@@ -178,6 +186,7 @@ public class Given_ApplicationActivity_Keys
 	}
 
 	[TestMethod]
+	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/26644")]
 	public async Task When_Back_Comes_Long_After_Swipe_Touch_Closed_ComboBox_Then_Back_Raises_BackRequested()
 	{
 		using var resetWindowContent = UITestHelper.ResetWindowContent();
@@ -196,6 +205,7 @@ public class Given_ApplicationActivity_Keys
 	}
 
 	[TestMethod]
+	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/26644")]
 	public async Task When_BackRequested_Handler_Unsubscribes_Without_Handling_Then_Activity_Stays()
 	{
 		if (!IsPredictiveBack)
@@ -229,6 +239,7 @@ public class Given_ApplicationActivity_Keys
 	}
 
 	[TestMethod]
+	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/26644")]
 	public async Task When_Back_Swipe_That_Closed_ComboBox_Is_Held_Then_Its_Back_Does_Nothing_More()
 	{
 		if (!IsPredictiveBack)
@@ -253,6 +264,7 @@ public class Given_ApplicationActivity_Keys
 	}
 
 	[TestMethod]
+	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/26644")]
 	public async Task When_Back_Swipe_That_Closed_ComboBox_Is_Cancelled_Then_Next_Back_Raises_BackRequested()
 	{
 		if (!IsPredictiveBack)
@@ -276,6 +288,7 @@ public class Given_ApplicationActivity_Keys
 	}
 
 	[TestMethod]
+	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/26644")]
 	public async Task When_Back_With_ComboBox_Open_In_ContentDialog_Then_Only_DropDown_Closes()
 	{
 		using var resetWindowContent = UITestHelper.ResetWindowContent();
@@ -319,6 +332,7 @@ public class Given_ApplicationActivity_Keys
 	}
 
 	[TestMethod]
+	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/26644")]
 	[DataRow("Flyout")]
 	[DataRow("MenuFlyout")]
 	[DataRow("DatePickerFlyout")]
@@ -361,6 +375,7 @@ public class Given_ApplicationActivity_Keys
 	}
 
 	[TestMethod]
+	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/26644")]
 	[DataRow(KeycodeBack)]
 	[DataRow(KeycodeF5)]
 	public async Task When_Key_Types_Nothing_Then_TextBox_Text_Unchanged(int keycode)
