@@ -172,6 +172,33 @@ public partial class Given_TextBox
 		Assert.AreEqual(MacKeys.Escape(expected), MacKeys.Escape(received), key);
 	}
 
+	// With Control held, a real key press carries the key's control code, which Windows sends in WM_CHAR too (0x03 for
+	// Ctrl+C): CharacterReceived carries it, and the TextBox types nothing. Ctrl+P's 0x10 is also what macOS gives the
+	// function keys, which send none.
+	[TestMethod]
+	[RunsOnUIThread]
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.MacOS)]
+	[DataRow("Ctrl+A", (ushort)0, '\u0001')]
+	[DataRow("Ctrl+C", (ushort)8, '\u0003')]
+	[DataRow("Ctrl+P", (ushort)35, '\u0010')]
+	public async Task When_MacOS_Control_Key_Raises_CharacterReceived_With_Its_Control_Code(string key, ushort keyCode, char controlCode)
+	{
+		var first = new TextBox { Width = 300, Text = "abc" };
+		var panel = new StackPanel { Children = { first, new TextBox { Width = 300 } } };
+		var received = "";
+		panel.AddHandler(UIElement.CharacterReceivedEvent, new TypedEventHandler<UIElement, CharacterReceivedRoutedEventArgs>((_, e) => received += e.Character), handledEventsToo: true);
+		await UITestHelper.Load(panel);
+		first.Focus(FocusState.Programmatic);
+		await WindowHelper.WaitForIdle();
+
+		using var keyboard = new MacKeys(WindowHelper.CurrentTestWindow);
+		keyboard.Press(keyCode, MacKeys.Control, controlCode);
+		await WindowHelper.WaitForIdle();
+
+		Assert.AreEqual(MacKeys.Escape(controlCode.ToString()), MacKeys.Escape(received), key);
+		Assert.AreEqual("abc", first.Text, key);
+	}
+
 	// A sign-in form: Return in the PasswordBox moves focus on, without marking the key handled.
 	[TestMethod]
 	[RunsOnUIThread]
@@ -290,6 +317,8 @@ public partial class Given_TextBox
 	/// AppKit answers with the error sound. AppKit plays it from three places: -[NSWindow noResponderFor:] for a
 	/// keyDown: no responder handled, and NSResponder's own doCommandBySelector: and insertText: for a command or text a
 	/// view passed on (they call NSBeep themselves when no responder takes it; none does here).
+	/// A key whose key down AppKit doesn't hand to the window at all (it keeps some, like the PC menu key, in some
+	/// session states) makes the test inconclusive: the host never saw it, so nothing about the host can be checked.
 	/// </summary>
 	private sealed unsafe class MacKeys : IDisposable
 	{
@@ -313,6 +342,9 @@ public partial class Given_TextBox
 		private static delegate* unmanaged<nint, nint, nint, void> _noResponderFor;
 		private static delegate* unmanaged<nint, nint, nint, void> _doCommandBySelector;
 		private static delegate* unmanaged<nint, nint, nint, void> _insertText;
+		private static delegate* unmanaged<nint, nint, nint, void> _sendEvent;
+		private static ushort _pressedKeyCode;
+		private static int _keyDownsDelivered;
 
 		private readonly nint _app = objc_msgSend(objc_getClass("NSApplication"), Sel("sharedApplication"));
 		private readonly nint _applicationClass = objc_getClass("NSApplication");
@@ -320,6 +352,7 @@ public partial class Given_TextBox
 		private readonly nint _responderClass = objc_getClass("NSResponder");
 		private readonly nint _isActive;
 		private readonly nint _handle;
+		private readonly nint _hostWindowClass;
 
 		public MacKeys(Window window)
 		{
@@ -344,6 +377,12 @@ public partial class Given_TextBox
 			var insertText = class_getInstanceMethod(_responderClass, Sel("insertText:"));
 			_insertText = (delegate* unmanaged<nint, nint, nint, void>)method_getImplementation(insertText);
 			method_setImplementation(insertText, (nint)(delegate* unmanaged<nint, nint, nint, void>)&InsertText);
+
+			// The host window's own sendEvent: is where the host first sees a key: count the key downs that reach it.
+			_hostWindowClass = object_getClass(handle);
+			var sendEvent = class_getInstanceMethod(_hostWindowClass, Sel("sendEvent:"));
+			_sendEvent = (delegate* unmanaged<nint, nint, nint, void>)method_getImplementation(sendEvent);
+			method_setImplementation(sendEvent, (nint)(delegate* unmanaged<nint, nint, nint, void>)&SendEvent);
 		}
 
 		public void Reset() => (_keyDownSounds, _commandSounds) = (0, 0);
@@ -352,7 +391,11 @@ public partial class Given_TextBox
 
 		public string ErrorSoundSources => $"{_keyDownSounds} unhandled keyDown:, {_commandSounds} passed-on command or text";
 
-		public void Press(ushort keyCode, ulong flags)
+		/// <param name="characters">
+		/// The character the event carries, when the keyboard layout gives another one than a real press would: an event
+		/// created here takes its characters from the layout before its flags are set, so Ctrl+C would carry 'c'.
+		/// </param>
+		public void Press(ushort keyCode, ulong flags, char? characters = null)
 		{
 			// AppKit activates the input context of the view a key window's keys go to when the app becomes active,
 			// which doesn't happen here either.
@@ -362,14 +405,26 @@ public partial class Given_TextBox
 				objc_msgSend(context, Sel("activate"));
 			}
 
+			_pressedKeyCode = keyCode;
+			_keyDownsDelivered = 0;
 			foreach (var down in new[] { true, false })
 			{
 				// The keyboard layout gives the event its characters, as for a real key press.
 				var cgEvent = CGEventCreateKeyboardEvent(0, keyCode, down);
 				CGEventSetFlags(cgEvent, flags);
+				if (characters is { } c)
+				{
+					var unicode = (ushort)c;
+					CGEventKeyboardSetUnicodeString(cgEvent, 1, ref unicode);
+				}
 				var nsEvent = objc_msgSend(objc_getClass("NSEvent"), Sel("eventWithCGEvent:"), cgEvent);
 				objc_msgSend(_app, Sel("sendEvent:"), nsEvent);
 				CFRelease(cgEvent);
+			}
+
+			if (_keyDownsDelivered == 0)
+			{
+				Assert.Inconclusive($"AppKit didn't deliver the key down of key code {keyCode} to the window: the host never saw the key.");
 			}
 		}
 
@@ -379,6 +434,7 @@ public partial class Given_TextBox
 			method_setImplementation(class_getInstanceMethod(_responderClass, Sel("doCommandBySelector:")), (nint)_doCommandBySelector);
 			method_setImplementation(class_getInstanceMethod(_responderClass, Sel("insertText:")), (nint)_insertText);
 			method_setImplementation(class_getInstanceMethod(_applicationClass, Sel("isActive")), _isActive);
+			method_setImplementation(class_getInstanceMethod(_hostWindowClass, Sel("sendEvent:")), (nint)_sendEvent);
 		}
 
 		public static string Escape(string s)
@@ -409,6 +465,18 @@ public partial class Given_TextBox
 		}
 
 		[UnmanagedCallersOnly]
+		private static void SendEvent(nint self, nint cmd, nint nsEvent)
+		{
+			const nint NSEventTypeKeyDown = 10;
+			if (objc_msgSend(nsEvent, Sel("type")) == NSEventTypeKeyDown && (ushort)objc_msgSend(nsEvent, Sel("keyCode")) == _pressedKeyCode)
+			{
+				_keyDownsDelivered++;
+			}
+
+			_sendEvent(self, cmd, nsEvent);
+		}
+
+		[UnmanagedCallersOnly]
 		private static void NoResponderFor(nint self, nint cmd, nint selector)
 		{
 			// NSWindow beeps here for an unhandled keyDown:, and stays silent for every other selector.
@@ -428,6 +496,9 @@ public partial class Given_TextBox
 		[DllImport(CoreGraphics)]
 		private static extern void CGEventSetFlags(nint cgEvent, ulong flags);
 
+		[DllImport(CoreGraphics)]
+		private static extern void CGEventKeyboardSetUnicodeString(nint cgEvent, nuint length, ref ushort unicodeString);
+
 		[DllImport(CoreFoundation)]
 		private static extern void CFRelease(nint obj);
 
@@ -436,6 +507,9 @@ public partial class Given_TextBox
 
 		[DllImport(LibObjC)]
 		private static extern nint sel_registerName(string name);
+
+		[DllImport(LibObjC)]
+		private static extern nint object_getClass(nint obj);
 
 		[DllImport(LibObjC)]
 		private static extern nint class_getInstanceMethod(nint cls, nint selector);

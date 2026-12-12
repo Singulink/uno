@@ -578,17 +578,19 @@ internal class MacOSWindowHost : IXamlRootHost, IUnoKeyboardInputSource, IUnoCor
 		{
 			ScanCode = scanCode,
 		};
-		return new KeyEventArgs("keyboard", key, mods, status, GetCharacter(key, unicode));
+		return new KeyEventArgs("keyboard", key, mods, status, GetCharacter(key, mods, unicode));
 	}
 
 	// macOS gives a character to keys Windows sends no WM_CHAR for, and a TextBox typed it: 0x10 for every function
 	// key, 0x1C-0x1F for the arrows, 0x0B for Page Up. Keep the characters Windows sends, Backspace, Tab, Escape and
-	// Return included, as WinUI raises CharacterReceived for them. Other control codes come from keys the host doesn't
-	// map (0x10 for the JIS Eisu and Kana keys), which Windows sends none for either.
-	private static char? GetCharacter(VirtualKey key, ushort unicode)
+	// Return included, as WinUI raises CharacterReceived for them, and the control code of a key pressed with Control
+	// (0x03 for Ctrl+C). Other control codes come from keys the host doesn't map (0x10 for the JIS Eisu and Kana keys),
+	// which Windows sends none for either.
+	private static char? GetCharacter(VirtualKey key, VirtualKeyModifiers mods, ushort unicode)
 		=> unicode == 0 || IsKeyWithoutCharacter(key) ? null
-			// the keypad's Enter, for which Windows sends '\r'
-			: unicode == 0x03 ? '\r'
+			// the keypad's Enter gives 0x03, for which Windows sends '\r'
+			: key == VirtualKey.Enter && unicode == 0x03 ? '\r'
+			: mods.HasFlag(VirtualKeyModifiers.Control) ? (char)unicode
 			: char.IsControl((char)unicode) && unicode is not ('\b' or '\t' or '\r' or 0x1B) ? null
 			: (char)unicode;
 
