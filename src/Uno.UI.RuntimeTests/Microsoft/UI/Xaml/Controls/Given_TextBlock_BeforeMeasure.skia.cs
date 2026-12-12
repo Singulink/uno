@@ -15,8 +15,8 @@ using static Private.Infrastructure.TestServices;
 namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 {
 	// A TextBlock that has never been measured, detached or collapsed in a loaded tree (layout skips it), holds the empty
-	// placeholder layout. BaselineOffset and the selection read the placeholder; GetCharacterRect and the text pattern are
-	// answered by the text view, which has no position to give before a measure, without asking the layout.
+	// placeholder layout. BaselineOffset is 0 and the selection is null, as no layout exists yet; GetCharacterRect and the
+	// text pattern are answered by the text view, which has no position to give before a measure, without asking the layout.
 	[TestClass]
 	[RunsOnUIThread]
 	public class Given_TextBlock_BeforeMeasure
@@ -27,19 +27,67 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 			Collapsed,
 		}
 
-		// Uno gives the placeholder's one default line below the top padding; WinUI gives 0 (CTextBlock::GetBaselineOffset: no
-		// text layout yet and m_hasBeenMeasured false). The row pins Uno's current value.
+		// As WinUI (CTextBlock::GetBaselineOffset: no text layout yet and m_hasBeenMeasured false).
 		[TestMethod]
 		[DataRow(NeverMeasured.Detached)]
 		[DataRow(NeverMeasured.Collapsed)]
-		public async Task When_Never_Measured_BaselineOffset_Is_The_Placeholder_Line(NeverMeasured state)
+		public async Task When_Never_Measured_BaselineOffset_Is_Zero(NeverMeasured state)
 		{
 			var sut = await Create(state);
 			try
 			{
-				// Whatever the font size; BaselineOffset counts the top padding.
-				Assert.AreEqual(20d + sut.Padding.Top, sut.BaselineOffset);
-				Assert.AreEqual(20d, new TextBlock().BaselineOffset, "An empty block");
+				// Whatever the font size and padding.
+				Assert.AreEqual(0d, sut.BaselineOffset);
+				Assert.AreEqual(0d, new TextBlock().BaselineOffset, "An empty block");
+			}
+			finally
+			{
+				WindowHelper.WindowContent = null;
+			}
+		}
+
+		public enum MeasuredThen
+		{
+			Read,
+			Collapsed,
+			Detached,
+		}
+
+		// A measured block keeps its layout, so its first line's baseline (below the top padding, as BaselineOffset counts it),
+		// collapsed or detached, as WinUI keeps its text layout.
+		[TestMethod]
+		[DataRow(MeasuredThen.Read)]
+		[DataRow(MeasuredThen.Collapsed)]
+		[DataRow(MeasuredThen.Detached)]
+		public async Task When_Measured_BaselineOffset_Is_The_First_Line_Baseline(MeasuredThen then)
+		{
+			var sut = new TextBlock
+			{
+				Text = "Hello",
+				FontSize = 48,
+				Padding = new Thickness(10, 7, 0, 0),
+			};
+			var root = new StackPanel { Width = 300, Height = 100, Children = { sut } };
+			try
+			{
+				await UITestHelper.Load(root);
+
+				var measured = sut.BaselineOffset;
+				Assert.IsTrue(sut.HasTextLayout, "The block has a layout of its own.");
+				Assert.AreEqual(sut.LayoutView.FirstLineBaseline, measured, 0.001);
+				Assert.IsTrue(measured > 20, $"The 48 px line's baseline, not a default line's: {measured}");
+
+				if (then == MeasuredThen.Collapsed)
+				{
+					sut.Visibility = Visibility.Collapsed;
+				}
+				else if (then == MeasuredThen.Detached)
+				{
+					root.Children.Remove(sut);
+				}
+				await WindowHelper.WaitForIdle();
+
+				Assert.AreEqual(measured, sut.BaselineOffset);
 			}
 			finally
 			{
