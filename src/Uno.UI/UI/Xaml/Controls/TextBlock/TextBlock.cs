@@ -2150,6 +2150,14 @@ namespace Microsoft.UI.Xaml.Controls
 					layoutSize.Width = lastWidth;
 				}
 
+				// The kept recording may be cut at the arranged width (CutMayDependOnArrangedWidth), and this measure forgets the
+				// width it was cut by: a new layout that draws like the old one doesn't repaint, and the next arrange sees only the
+				// new widths.
+				if (CutMayDependOnArrangedWidth() && availableSizeWithoutPadding.Width != _textLayoutWidth)
+				{
+					Visual.Compositor.InvalidateRender(Visual);
+				}
+
 				ParsedText = ParseText(layoutSize, out desiredSize);
 				_textLayoutWidth = availableSizeWithoutPadding.Width;
 				_textLayoutVersion = TextLayoutVersion + 1;
@@ -2422,6 +2430,13 @@ namespace Microsoft.UI.Xaml.Controls
 			=> _lastParsedTextCreationValues.outSize.Width > textWidth
 				&& TextTrimming == TextTrimming.Clip
 				&& TextRules.ClipCutsLine(ParsedText, textWidth, this);
+
+		/// <summary>Whether an arrange at another width may change where the drawing cuts the line (<see cref="CutsLine"/>).</summary>
+		// A block is arranged at least at its desired width, the line's or the measure's if narrower: a line cut at an earlier
+		// arranged width is wider than the measure's width, and one cut at the new width is wider than that.
+		internal bool CutMayDependOnArrangedWidth()
+			=> TextTrimming == TextTrimming.Clip
+				&& _lastParsedTextCreationValues.outSize.Width > Math.Min(_textLayoutWidth, LayoutView.ContentWidth);
 
 		/// <summary>
 		/// Clips the drawing at the end of the text area, for a cut line (<see cref="CutsLine"/>). The session draws in the

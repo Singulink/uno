@@ -555,6 +555,196 @@ public class Given_TextBlock_IsTextTrimmed
 		}
 	}
 
+	// A block arranged at another width while its measure stays the same keeps its recording (TextVisual), and a Clip
+	// line laid out again there draws like the old one (UnicodeText.DrawsLike), so nothing repaints. A cut Clip line is
+	// clipped at the text area's end, so a block that cuts at its old or new arranged width must draw as a fresh one at the
+	// new width: widened, a cut line shows up to the new end; narrowed from fitting, it is cut. A block that cuts at
+	// neither, a plain label or a Clip line that fits, keeps its recording.
+	[TestMethod]
+	[RequiresScaling(1f)]
+	[DataRow("Clip", 170d, 270d, false, FlowDirection.LeftToRight)]
+	[DataRow("Clip", 520d, 170d, false, FlowDirection.LeftToRight)]
+	[DataRow("Clip", 170d, 270d, true, FlowDirection.LeftToRight)]
+	[DataRow("Clip", 520d, 170d, true, FlowDirection.LeftToRight)]
+	[DataRow("Clip", 170d, 270d, false, FlowDirection.RightToLeft)]
+	[DataRow("Clip", 520d, 170d, false, FlowDirection.RightToLeft)]
+	[DataRow("ClipFits", 170d, 270d, false, FlowDirection.LeftToRight)]
+	[DataRow("Plain", 170d, 270d, false, FlowDirection.LeftToRight)]
+	public async Task When_Clip_Arranged_At_Another_Width_It_Draws_As_A_Fresh_One(string @case, double from, double to, bool bands, FlowDirection flowDirection)
+	{
+		var rtl = flowDirection == FlowDirection.RightToLeft;
+		var text = @case == "Clip" ? LongText(rtl ? "Hebrew" : "Latin") : ShortText("Latin");
+		if (bands)
+		{
+			// Enough lines for the text to be drawn in bands.
+			text += string.Concat(Enumerable.Repeat("\nx", 140));
+		}
+
+		(TextBlock block, ArrangeWidthPanel panel, Border host) Build(double width)
+		{
+			var block = Create(text, useRun: false, flowDirection);
+			block.TextTrimming = @case == "Plain" ? TextTrimming.None : TextTrimming.Clip;
+			block.Foreground = new SolidColorBrush(Microsoft.UI.Colors.Black);
+			block.HorizontalAlignment = HorizontalAlignment.Stretch;
+			if (bands)
+			{
+				// Clip ends the layout at the slot's height: short line boxes keep every line in it.
+				block.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+				block.LineHeight = 2;
+			}
+			var panel = new ArrangeWidthPanel { ArrangeWidth = width, Children = { block } };
+			var host = new Border
+			{
+				Width = 600,
+				Height = bands ? 320 : 40,
+				Background = new SolidColorBrush(Microsoft.UI.Colors.White),
+				HorizontalAlignment = HorizontalAlignment.Left,
+				VerticalAlignment = VerticalAlignment.Top,
+				Child = panel,
+			};
+			return (block, panel, host);
+		}
+
+		var (SUT, panel, host) = Build(from);
+		// A block arranged at the new width from the start, to compare with.
+		var (_, _, freshHost) = Build(to);
+		await LoadAndSettle(new StackPanel { Children = { host, freshHost } });
+		await UITestHelper.WaitForRender();
+#if HAS_UNO
+		Assert.AreEqual(bands, TextBandHost.Find(SUT.Visual) is not null, "Drawn in bands");
+		Assert.AreEqual(from, SUT.RenderSize.Width, 0.5, "Arranged at the panel's width");
+		Assert.AreEqual(@case == "Clip" && from < 520, SUT.IsTextTrimmed, "Cut at the old width");
+		var draws = 0;
+		EventHandler onDrawingFinished = (_, _) => draws++;
+		SUT.DrawingFinished += onDrawingFinished;
+#endif
+		panel.ArrangeWidth = to;
+		panel.InvalidateArrange();
+		await Settle();
+		await UITestHelper.WaitForRender();
+#if HAS_UNO
+		SUT.DrawingFinished -= onDrawingFinished;
+		Assert.AreEqual(to, SUT.RenderSize.Width, 0.5, "Arranged at the panel's new width");
+		Assert.AreEqual(@case == "Clip", SUT.IsTextTrimmed, "Cut at the new width");
+		if (@case != "Clip")
+		{
+			Assert.AreEqual(0, draws, "A block that cuts at neither width keeps its recording");
+		}
+#endif
+
+		var ink = await Ink(host);
+		var freshInk = await Ink(freshHost);
+		var message = $"{@case} {flowDirection}{(bands ? " bands" : "")} {from} to {to}: ink {ink.Left:0.#}..{ink.Right:0.#}, a fresh block's {freshInk.Left:0.#}..{freshInk.Right:0.#}";
+		Assert.AreEqual(freshInk.Left, ink.Left, 2, message);
+		Assert.AreEqual(freshInk.Right, ink.Right, 2, message);
+	}
+
+	// A block measured again at another width gets a Clip layout that draws like the old one (UnicodeText.DrawsLike), so
+	// nothing repaints, and the measure forgets the width the kept recording was cut at. Widened until the line fits, it
+	// must still draw as a fresh one: the whole line, not the old cut. Narrowed, or cut at both widths, it is cut at the new
+	// end. A block that cuts at neither width keeps its recording.
+	[TestMethod]
+	[RequiresScaling(1f)]
+	[DataRow("Clip", 170d, 560d, HorizontalAlignment.Stretch, false, FlowDirection.LeftToRight)]
+	[DataRow("Clip", 170d, 560d, HorizontalAlignment.Left, false, FlowDirection.LeftToRight)]
+	[DataRow("Clip", 560d, 170d, HorizontalAlignment.Stretch, false, FlowDirection.LeftToRight)]
+	[DataRow("Clip", 170d, 270d, HorizontalAlignment.Left, false, FlowDirection.LeftToRight)]
+	[DataRow("Clip", 170d, 560d, HorizontalAlignment.Stretch, true, FlowDirection.LeftToRight)]
+	[DataRow("Clip", 170d, 560d, HorizontalAlignment.Left, false, FlowDirection.RightToLeft)]
+	[DataRow("ClipFits", 170d, 270d, HorizontalAlignment.Stretch, false, FlowDirection.LeftToRight)]
+	[DataRow("Plain", 170d, 270d, HorizontalAlignment.Stretch, false, FlowDirection.LeftToRight)]
+	public async Task When_Clip_Measured_At_Another_Width_It_Draws_As_A_Fresh_One(string @case, double from, double to, HorizontalAlignment alignment, bool bands, FlowDirection flowDirection)
+	{
+		var rtl = flowDirection == FlowDirection.RightToLeft;
+		var text = @case == "Clip" ? LongText(rtl ? "Hebrew" : "Latin") : ShortText("Latin");
+		if (bands)
+		{
+			// Enough lines for the text to be drawn in bands.
+			text += string.Concat(Enumerable.Repeat("\nx", 140));
+		}
+
+		(TextBlock block, Border slot, Border host) Build(double width)
+		{
+			var block = Create(text, useRun: false, flowDirection);
+			block.TextTrimming = @case == "Plain" ? TextTrimming.None : TextTrimming.Clip;
+			block.Foreground = new SolidColorBrush(Microsoft.UI.Colors.Black);
+			block.HorizontalAlignment = alignment;
+			if (bands)
+			{
+				// Clip ends the layout at the slot's height: short line boxes keep every line in it.
+				block.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+				block.LineHeight = 2;
+			}
+			var slot = new Border { Width = width, HorizontalAlignment = HorizontalAlignment.Left, Child = block };
+			var host = new Border
+			{
+				Width = 600,
+				Height = bands ? 320 : 40,
+				Background = new SolidColorBrush(Microsoft.UI.Colors.White),
+				HorizontalAlignment = HorizontalAlignment.Left,
+				VerticalAlignment = VerticalAlignment.Top,
+				Child = slot,
+			};
+			return (block, slot, host);
+		}
+
+		var (SUT, slot, host) = Build(from);
+		// A block measured at the new width from the start, to compare with.
+		var (_, _, freshHost) = Build(to);
+		await LoadAndSettle(new StackPanel { Children = { host, freshHost } });
+		await UITestHelper.WaitForRender();
+#if HAS_UNO
+		Assert.AreEqual(bands, TextBandHost.Find(SUT.Visual) is not null, "Drawn in bands");
+		Assert.AreEqual(@case == "Clip" && from < 520, SUT.IsTextTrimmed, "Cut at the old width");
+		var draws = 0;
+		EventHandler onDrawingFinished = (_, _) => draws++;
+		SUT.DrawingFinished += onDrawingFinished;
+#endif
+		slot.Width = to;
+		await Settle();
+		await UITestHelper.WaitForRender();
+#if HAS_UNO
+		SUT.DrawingFinished -= onDrawingFinished;
+		Assert.AreEqual(@case == "Clip" && to < 520, SUT.IsTextTrimmed, "Cut at the new width");
+		if (@case != "Clip")
+		{
+			Assert.AreEqual(0, draws, "A block that cuts at neither width keeps its recording");
+		}
+#endif
+
+		var ink = await Ink(host);
+		var freshInk = await Ink(freshHost);
+		var message = $"{@case} {alignment} {flowDirection}{(bands ? " bands" : "")} {from} to {to}: ink {ink.Left:0.#}..{ink.Right:0.#}, a fresh block's {freshInk.Left:0.#}..{freshInk.Right:0.#}";
+		Assert.AreEqual(freshInk.Left, ink.Left, 2, message);
+		Assert.AreEqual(freshInk.Right, ink.Right, 2, message);
+	}
+
+	// Measures its child 120 wide and arranges it at ArrangeWidth: an arrange at another width without a new measure.
+	private sealed partial class ArrangeWidthPanel : Panel
+	{
+		public double ArrangeWidth { get; set; }
+
+		protected override Size MeasureOverride(Size availableSize)
+		{
+			var height = 0d;
+			foreach (var child in Children)
+			{
+				child.Measure(new Size(SlotWidth, availableSize.Height));
+				height = Math.Max(height, child.DesiredSize.Height);
+			}
+			return new Size(SlotWidth, height);
+		}
+
+		protected override Size ArrangeOverride(Size finalSize)
+		{
+			foreach (var child in Children)
+			{
+				child.Arrange(new Rect(0, 0, ArrangeWidth, finalSize.Height));
+			}
+			return finalSize;
+		}
+	}
+
 	// A cut Clip block keeps its whole box hit-testable, padding included, as WinUI does (CTextBlock::HitTestLocalInternal
 	// tests the block's bounds): only the drawing of the line is cut.
 	[TestMethod]
