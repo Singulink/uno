@@ -12184,7 +12184,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		{
 			try
 			{
-				if (!Uno.Foundation.Extensibility.ApiExtensibility.IsRegistered<Uno.ApplicationModel.DataTransfer.IClipboardExtension>())
+				if (!ClipboardHelper.IsAvailable)
 				{
 					Assert.Inconclusive("Clipboard is not available on this platform.");
 				}

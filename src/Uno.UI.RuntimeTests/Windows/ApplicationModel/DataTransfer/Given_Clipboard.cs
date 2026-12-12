@@ -24,12 +24,31 @@ partial class Given_Clipboard // setup and cleanup
 {
 	// limit cross contamination, and (external pollution while running manually)
 	[TestInitialize]
-	public void Setup() => Clipboard.Clear();
-
-#if !DEBUG // when running in debug, we want to still be able to inspect the clipboard content after a test failure
-	[TestCleanup]
-	public void Cleanup() => Clipboard.Clear();
+	public void Setup()
+	{
+#if HAS_UNO
+		if (OperatingSystem.IsBrowser())
+		{
+			InstallBrowserClipboardStandIn();
+		}
 #endif
+		Clipboard.Clear();
+	}
+
+	[TestCleanup]
+	public async Task Cleanup()
+	{
+#if !DEBUG // when running in debug, we want to still be able to inspect the clipboard content after a test failure
+		Clipboard.Clear();
+#endif
+#if HAS_UNO
+		if (OperatingSystem.IsBrowser())
+		{
+			await RemoveBrowserClipboardStandInAsync();
+		}
+#endif
+		await Task.CompletedTask;
+	}
 }
 
 partial class Given_Clipboard
@@ -873,6 +892,7 @@ partial class Given_Clipboard
 		// raising the copy event as the browser does and recording what the handler wrote.
 		InvokeJs(
 			"""
+			window.__unoClipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
 			Object.defineProperty(navigator, 'clipboard', { get: () => undefined, configurable: true });
 			window.__unoCommandCopies = [];
 			window.__unoExecCommand = document.execCommand;
@@ -903,7 +923,12 @@ partial class Given_Clipboard
 		{
 			InvokeJs(
 				"""
-				delete navigator.clipboard;
+				if (window.__unoClipboardDescriptor) {
+					Object.defineProperty(navigator, 'clipboard', window.__unoClipboardDescriptor);
+				} else {
+					delete navigator.clipboard;
+				}
+				delete window.__unoClipboardDescriptor;
 				document.execCommand = window.__unoExecCommand;
 				delete window.__unoExecCommand;
 				delete window.__unoCommandCopies;
@@ -942,6 +967,234 @@ partial class Given_Clipboard
 		finally
 		{
 			RemoveClipboardWriteRecorder();
+		}
+#else
+		await Task.CompletedTask;
+#endif
+	}
+
+	[TestMethod]
+	[RunsOnUIThread]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
+	public async Task When_Write_Stalls_Then_Next_Write_Goes_Ahead()
+	{
+#if HAS_UNO
+		var previousTimeout = SetStalledWriteTimeout(200);
+		InstallControlledClipboardWrite(holdWrites: 1);
+		try
+		{
+			// The browser never settles the first write, as with a permission prompt nobody answers.
+			SetContentText("first");
+			await WaitForClipboardAsync(() => GetHeldClipboardWriteCount() == 1);
+
+			SetContentText("second");
+			await WaitForClipboardAsync(() => GetLandedClipboardWrites().Contains("item:second"));
+
+			CollectionAssert.AreEqual(new[] { "item:second" }, GetLandedClipboardWrites());
+			Assert.AreEqual("second", GetControlledClipboardText());
+			Assert.AreEqual("second", await Clipboard.GetContent().GetTextAsync());
+		}
+		finally
+		{
+			// The held write is never released: it would land after the stand-in is gone.
+			RemoveControlledClipboardWrite();
+			SetStalledWriteTimeout(previousTimeout);
+		}
+#else
+		await Task.CompletedTask;
+#endif
+	}
+
+	[TestMethod]
+	[RunsOnUIThread]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
+	public async Task When_Write_Is_Slow_Then_Next_Write_Waits_For_It()
+	{
+#if HAS_UNO
+		var previousTimeout = SetStalledWriteTimeout(2000);
+		InstallControlledClipboardWrite(firstWriteDelayMs: 500);
+		try
+		{
+			// A write settling within the wait is not overtaken: the writes land in call order.
+			SetContentText("first");
+			await WaitForClipboardAsync(() => GetIssuedClipboardWriteCount() == 1);
+			SetContentText("second");
+
+			await WaitForClipboardAsync(() => GetLandedClipboardWrites().Length == 2);
+			await Task.Delay(500);
+
+			CollectionAssert.AreEqual(new[] { "item:first", "item:second" }, GetLandedClipboardWrites());
+			Assert.AreEqual("second", GetControlledClipboardText());
+		}
+		finally
+		{
+			RemoveControlledClipboardWrite();
+			SetStalledWriteTimeout(previousTimeout);
+		}
+#else
+		await Task.CompletedTask;
+#endif
+	}
+
+	[TestMethod]
+	[RunsOnUIThread]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
+	public async Task When_Stalled_Write_Lands_Late_Then_Latest_Content_Is_Written_Again()
+	{
+#if HAS_UNO
+		var previousTimeout = SetStalledWriteTimeout(200);
+		InstallControlledClipboardWrite(holdWrites: 1);
+		try
+		{
+			SetContentText("first");
+			await WaitForClipboardAsync(() => GetHeldClipboardWriteCount() == 1);
+			SetContentText("second");
+			await WaitForClipboardAsync(() => GetLandedClipboardWrites().Contains("item:second"));
+
+			// The stalled write lands after all (the prompt was answered), over the newer content:
+			// the newer content is written again on top of it.
+			ReleaseHeldClipboardWrites();
+
+			await WaitForClipboardAsync(() => GetLandedClipboardWrites().Length == 3);
+			await Task.Delay(500);
+
+			CollectionAssert.AreEqual(new[] { "item:second", "item:first", "item:second" }, GetLandedClipboardWrites());
+			Assert.AreEqual("second", GetControlledClipboardText());
+		}
+		finally
+		{
+			RemoveControlledClipboardWrite();
+			SetStalledWriteTimeout(previousTimeout);
+		}
+#else
+		await Task.CompletedTask;
+#endif
+	}
+
+	[TestMethod]
+	[RunsOnUIThread]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
+	public async Task When_Write_Stalls_Then_Its_Caller_Is_Released()
+	{
+#if HAS_UNO
+		var previousTimeout = SetStalledWriteTimeout(200);
+		InstallControlledClipboardWrite(holdWrites: 1);
+		try
+		{
+			SetContentText("first");
+			await WaitForClipboardAsync(() => GetHeldClipboardWriteCount() == 1);
+			SetContentText("second");
+			await WaitForClipboardAsync(() => GetLandedClipboardWrites().Contains("item:second"));
+
+			// The managed write awaits these promises: the overtaken one completes although the
+			// browser still holds its write.
+			await WaitForClipboardAsync(() => GetClipboardWriteCallerStates().Length == 2 && GetClipboardWriteCallerStates().All(s => s == "resolved"));
+			Assert.AreEqual(1, GetHeldClipboardWriteCount());
+		}
+		finally
+		{
+			RemoveControlledClipboardWrite();
+			SetStalledWriteTimeout(previousTimeout);
+		}
+#else
+		await Task.CompletedTask;
+#endif
+	}
+
+	[TestMethod]
+	[RunsOnUIThread]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
+	public async Task When_Stalled_Write_Fails_Late_Then_Latest_Content_Stays()
+	{
+#if HAS_UNO
+		var previousTimeout = SetStalledWriteTimeout(200);
+		InstallControlledClipboardWrite(holdWrites: 1);
+		try
+		{
+			SetContentText("first");
+			await WaitForClipboardAsync(() => GetHeldClipboardWriteCount() == 1);
+			SetContentText("second");
+			await WaitForClipboardAsync(() => GetLandedClipboardWrites().Contains("item:second"));
+
+			// The browser refuses the stalled write after all: it was overtaken, so nothing is
+			// written again and nothing is reported.
+			RejectHeldClipboardWrites();
+			await WaitForClipboardAsync(() => GetHeldClipboardWriteCount() == 0);
+			await Task.Delay(500);
+
+			CollectionAssert.AreEqual(new[] { "item:second" }, GetLandedClipboardWrites());
+			Assert.AreEqual("second", GetControlledClipboardText());
+			Assert.AreEqual("second", await Clipboard.GetContent().GetTextAsync());
+			Assert.AreEqual("", GetControlledClipboardProblems());
+		}
+		finally
+		{
+			RemoveControlledClipboardWrite();
+			SetStalledWriteTimeout(previousTimeout);
+		}
+#else
+		await Task.CompletedTask;
+#endif
+	}
+
+	[TestMethod]
+	[RunsOnUIThread]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
+	public async Task When_Two_Stalled_Writes_Land_In_Order_Then_Nothing_Is_Written_Again()
+	{
+#if HAS_UNO
+		var previousTimeout = SetStalledWriteTimeout(200);
+		InstallControlledClipboardWrite(holdWrites: 2);
+		try
+		{
+			// A permission prompt holds both writes, then is allowed: they land in call order, the
+			// latest last, so it doesn't need writing again.
+			SetContentText("first");
+			await WaitForClipboardAsync(() => GetHeldClipboardWriteCount() == 1);
+			SetContentText("second");
+			await WaitForClipboardAsync(() => GetHeldClipboardWriteCount() == 2);
+
+			ReleaseHeldClipboardWrites();
+			await WaitForClipboardAsync(() => GetLandedClipboardWrites().Length >= 2);
+			await Task.Delay(500);
+
+			CollectionAssert.AreEqual(new[] { "item:first", "item:second" }, GetLandedClipboardWrites());
+			Assert.AreEqual("second", GetControlledClipboardText());
+		}
+		finally
+		{
+			RemoveControlledClipboardWrite();
+			SetStalledWriteTimeout(previousTimeout);
+		}
+#else
+		await Task.CompletedTask;
+#endif
+	}
+
+	[TestMethod]
+	[RunsOnUIThread]
+	[PlatformCondition(Include, RuntimeTestPlatforms.Wasm)]
+	public async Task When_Clear_Follows_Stalled_Write_Then_Clipboard_Is_Cleared()
+	{
+#if HAS_UNO
+		var previousTimeout = SetStalledWriteTimeout(200);
+		InstallControlledClipboardWrite(holdWrites: 1);
+		try
+		{
+			SetContentText("first");
+			await WaitForClipboardAsync(() => GetHeldClipboardWriteCount() == 1);
+
+			Clipboard.Clear();
+			await WaitForClipboardAsync(() => GetLandedClipboardWrites().Contains("text:"));
+
+			CollectionAssert.AreEqual(new[] { "text:" }, GetLandedClipboardWrites());
+			Assert.AreEqual("", GetControlledClipboardText());
+			Assert.IsFalse(Clipboard.GetContent().Contains(StandardDataFormats.Text));
+		}
+		finally
+		{
+			RemoveControlledClipboardWrite();
+			SetStalledWriteTimeout(previousTimeout);
 		}
 #else
 		await Task.CompletedTask;
@@ -1556,6 +1809,106 @@ partial class Given_Clipboard
 			return 'ok';
 			""");
 
+	private static void SetContentText(string text)
+	{
+		var package = new DataPackage();
+		package.SetText(text);
+		Clipboard.SetContent(package);
+	}
+
+	// Sets how long a write waits for one the browser hasn't settled, and returns the previous value.
+	private static int SetStalledWriteTimeout(int milliseconds)
+		=> int.Parse(
+			InvokeJs(
+				$"""
+				const previous = Uno.Utils.Clipboard.stalledWriteTimeoutMs;
+				Uno.Utils.Clipboard.stalledWriteTimeoutMs = {milliseconds};
+				return String(previous === undefined ? {milliseconds} : previous);
+				"""),
+			CultureInfo.InvariantCulture);
+
+	// Plays the browser clipboard: a write is issued once its data is ready, and lands (records its text
+	// and becomes the content) when it settles. The first holdWrites writes are held until released or
+	// rejected, the first one is delayed by firstWriteDelayMs. It also records how the promises the
+	// managed writes await end, and any unhandled rejection, console.warn or console.error meanwhile.
+	private static void InstallControlledClipboardWrite(int holdWrites = 0, int firstWriteDelayMs = 0)
+		=> InvokeJs(
+			$$"""
+			const state = window.__unoControlledClipboard = { text: null, issued: 0, landed: [], held: [], holdWrites: {{holdWrites}}, delayMs: {{firstWriteDelayMs}}, callers: [], problems: [] };
+			const clipboard = Uno.Utils.Clipboard;
+			state.commitWriteAsync = clipboard.commitWriteAsync;
+			clipboard.commitWriteAsync = function (generation, write) {
+				const caller = { state: 'pending' };
+				state.callers.push(caller);
+				const promise = state.commitWriteAsync.call(this, generation, write);
+				promise.then(() => caller.state = 'resolved', () => caller.state = 'rejected');
+				return promise;
+			};
+			state.onUnhandledRejection = e => state.problems.push('unhandledrejection: ' + e.reason);
+			window.addEventListener('unhandledrejection', state.onUnhandledRejection);
+			state.warn = console.warn;
+			state.error = console.error;
+			console.warn = (...args) => { state.problems.push('warn: ' + args.join(' ')); state.warn.apply(console, args); };
+			console.error = (...args) => { state.problems.push('error: ' + args.join(' ')); state.error.apply(console, args); };
+			const land = async (label, text) => {
+				state.issued++;
+				if (state.holdWrites > 0) {
+					state.holdWrites--;
+					await new Promise((resolve, reject) => state.held.push({ resolve: resolve, reject: reject }));
+				} else if (state.delayMs > 0) {
+					const delay = state.delayMs;
+					state.delayMs = 0;
+					await new Promise(resolve => setTimeout(resolve, delay));
+				}
+				state.landed.push(label);
+				state.text = text;
+			};
+			navigator.clipboard.write = async items => {
+				const text = await (await items[0].getType('text/plain')).text();
+				await land('item:' + text, text);
+			};
+			navigator.clipboard.writeText = text => land('text:' + text, text);
+			return 'ok';
+			""");
+
+	private static void RemoveControlledClipboardWrite()
+		=> InvokeJs(
+			"""
+			const state = window.__unoControlledClipboard;
+			Uno.Utils.Clipboard.commitWriteAsync = state.commitWriteAsync;
+			window.removeEventListener('unhandledrejection', state.onUnhandledRejection);
+			console.warn = state.warn;
+			console.error = state.error;
+			delete navigator.clipboard.write;
+			delete navigator.clipboard.writeText;
+			delete window.__unoControlledClipboard;
+			return 'ok';
+			""");
+
+	private static void ReleaseHeldClipboardWrites()
+		=> InvokeJs("window.__unoControlledClipboard.held.splice(0).forEach(held => held.resolve()); return 'ok';");
+
+	private static void RejectHeldClipboardWrites()
+		=> InvokeJs("window.__unoControlledClipboard.held.splice(0).forEach(held => held.reject(new DOMException('Write permission denied.', 'NotAllowedError'))); return 'ok';");
+
+	private static string[] GetClipboardWriteCallerStates()
+		=> InvokeJs("return window.__unoControlledClipboard.callers.map(c => c.state).join(',');").Split(',', StringSplitOptions.RemoveEmptyEntries);
+
+	private static string GetControlledClipboardProblems()
+		=> InvokeJs("return window.__unoControlledClipboard.problems.join('\\n');");
+
+	private static int GetIssuedClipboardWriteCount()
+		=> int.Parse(InvokeJs("return String(window.__unoControlledClipboard.issued);"), CultureInfo.InvariantCulture);
+
+	private static int GetHeldClipboardWriteCount()
+		=> int.Parse(InvokeJs("return String(window.__unoControlledClipboard.held.length);"), CultureInfo.InvariantCulture);
+
+	private static string[] GetLandedClipboardWrites()
+		=> InvokeJs("return window.__unoControlledClipboard.landed.join('\\n');").Split('\n', StringSplitOptions.RemoveEmptyEntries);
+
+	private static string GetControlledClipboardText()
+		=> InvokeJs("return String(window.__unoControlledClipboard.text);");
+
 	private static void RemoveClipboardWriteRecorder()
 		=> InvokeJs(
 			"""
@@ -1627,6 +1980,64 @@ partial class Given_Clipboard
 
 	private static string InvokeJs(string body)
 		=> Windows_UI_Xaml_Automation.WasmSemanticDomHelper.InvokeBrowserJs($"(function() {{ {body} }})()");
+
+	// Stands in for the browser clipboard. Without a user gesture, a real call can raise a permission prompt that
+	// never settles and takes focus from the page for the rest of the run. Writes succeed, reads are refused.
+	private static void InstallBrowserClipboardStandIn()
+		=> InvokeJs(
+			"""
+			if (window.__unoClipboardStandIn || !navigator.clipboard) {
+				return 'ok';
+			}
+			const refuse = () => Promise.reject(new DOMException('Read permission denied.', 'NotAllowedError'));
+			// Tests patch members of navigator.clipboard and delete them again, which falls back to these.
+			const standIn = Object.create({
+				// Like a browser, the write completes once every representation has resolved and fails if one rejects.
+				write: async items => {
+					for (const item of items) {
+						await Promise.all(Array.from(item.types).map(type => item.getType(type)));
+					}
+				},
+				writeText: () => Promise.resolve(),
+				read: refuse,
+				readText: refuse,
+			});
+			window.__unoClipboardStandIn = { previous: Object.getOwnPropertyDescriptor(navigator, 'clipboard') };
+			Object.defineProperty(navigator, 'clipboard', { get: () => standIn, configurable: true });
+			return 'ok';
+			""");
+
+	// Removes the stand-in once the writes queued for it have completed, so none of them reaches the browser clipboard.
+	private static async Task RemoveBrowserClipboardStandInAsync()
+	{
+		InvokeJs(
+			"""
+			window.__unoClipboardIdle = false;
+			const last = Uno.Utils.Clipboard.lastQueuedWrite;
+			Promise.resolve(last && last.settled).then(() => { window.__unoClipboardIdle = true; });
+			return 'ok';
+			""");
+		for (var i = 0; i < 100 && InvokeJs("return String(window.__unoClipboardIdle);") != "true"; i++)
+		{
+			await Task.Delay(50);
+		}
+
+		InvokeJs(
+			"""
+			const state = window.__unoClipboardStandIn;
+			delete window.__unoClipboardIdle;
+			if (!state) {
+				return 'ok';
+			}
+			if (state.previous) {
+				Object.defineProperty(navigator, 'clipboard', state.previous);
+			} else {
+				delete navigator.clipboard;
+			}
+			delete window.__unoClipboardStandIn;
+			return 'ok';
+			""");
+	}
 #endif
 
 #if HAS_UNO

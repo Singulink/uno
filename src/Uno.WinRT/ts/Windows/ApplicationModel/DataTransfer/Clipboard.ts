@@ -58,6 +58,16 @@ namespace Uno.Utils {
 		completion: Promise<void>;
 	}
 
+	// A system-clipboard write in the queue. A write the next one stopped waiting for is stalled.
+	interface QueuedWrite {
+		generation: number;
+		write: () => Promise<void>;
+		settled: Promise<void>;
+		isSettled: boolean;
+		isStalled: boolean;
+		releaseCaller: () => void;
+	}
+
 	interface PasteSnapshot {
 		time: number;
 		texts: ClipboardTextEntry[];
@@ -122,8 +132,15 @@ namespace Uno.Utils {
 		// preparing its data must neither write nor publish, or the clipboard would end up with
 		// content older than the last call's.
 		private static latestWriteGeneration = 0;
-		private static pendingWrite: Promise<void> = Promise.resolve();
+		private static lastQueuedWrite: QueuedWrite = null;
+		private static lastIssuedWrite: QueuedWrite = null;
 		private static deferredWrite: DeferredWrite = null;
+
+		// How long a write waits for the one before it. Browsers can hold a write without settling it
+		// (a permission prompt nobody answers); the clipboard must not stop working for good then. A
+		// normal write settles within milliseconds, and the write that goes ahead must still start
+		// well inside the user activation it was called in (five seconds in Chromium and Firefox).
+		private static stalledWriteTimeoutMs = 1000;
 
 		// Files handed to managed code are registered as native storage items; a registration is
 		// shared by every view built from the same content and counted per view, so it is only
@@ -565,20 +582,74 @@ namespace Uno.Utils {
 		// call even when an earlier write is still pending or a ContentChanged handler issued
 		// a newer call while this one was being published. A write failing after it was
 		// superseded is expected and not reported.
+		// A write still pending after stalledWriteTimeoutMs is stalled: the next one goes ahead and
+		// the stalled write's caller is released, as for a superseded write. The browser cannot
+		// cancel it, so if it lands after the latest write did, the latest write is issued again.
 		private static commitWriteAsync(generation: number, write: () => Promise<void>): Promise<void> {
-			const commit = Clipboard.pendingWrite.then(() => {
+			const queued: QueuedWrite = { generation: generation, write: write, settled: null, isSettled: false, isStalled: false, releaseCaller: null };
+			const outcome = Clipboard.waitForWrite(Clipboard.lastQueuedWrite).then(() => {
 				if (generation !== Clipboard.latestWriteGeneration) {
-					return;
+					return false;
 				}
-				return write().catch(e => {
+				Clipboard.lastIssuedWrite = queued;
+				return write().then(() => true);
+			});
+			// A rejected write (no user gesture) must not hold up the ones after it.
+			queued.settled = outcome.then(landed => {
+				queued.isSettled = true;
+				if (landed && queued.isStalled) {
+					Clipboard.reissueLatestWrite(queued);
+				}
+			}, () => {
+				queued.isSettled = true;
+			});
+			Clipboard.lastQueuedWrite = queued;
+
+			return new Promise<void>((resolve, reject) => {
+				queued.releaseCaller = resolve;
+				outcome.then(() => resolve(), e => {
 					if (generation === Clipboard.latestWriteGeneration) {
-						throw e;
+						reject(e);
+					} else {
+						resolve();
 					}
 				});
 			});
-			// A rejected write (no user gesture) must not hold up the ones after it.
-			Clipboard.pendingWrite = commit.catch(() => { });
-			return commit;
+		}
+
+		// No timer runs unless a write is still pending when the next one comes.
+		private static waitForWrite(previous: QueuedWrite): Promise<void> {
+			if (!previous || previous.isSettled) {
+				return Promise.resolve();
+			}
+
+			return new Promise<void>(resolve => {
+				const timer = setTimeout(() => {
+					previous.isStalled = true;
+					console.debug(`Clipboard: a write still pending after ${Clipboard.stalledWriteTimeoutMs} ms was overtaken by a later one.`);
+					previous.releaseCaller();
+					resolve();
+				}, Clipboard.stalledWriteTimeoutMs);
+				previous.settled.then(() => {
+					clearTimeout(timer);
+					resolve();
+				});
+			});
+		}
+
+		// A stalled write landed late. If the latest write had already landed, the stalled one
+		// overwrote it: the latest write is issued again. That can be refused, which leaves the older
+		// content. A latest write still pending lands on top anyway, or reports its own failure.
+		private static reissueLatestWrite(stalled: QueuedWrite) {
+			const latest = Clipboard.lastIssuedWrite;
+			if (!latest || latest === stalled || !latest.isSettled || latest.generation !== Clipboard.latestWriteGeneration) {
+				return;
+			}
+
+			console.debug("Clipboard: a stalled write completed late; the latest content is written again.");
+			Clipboard.commitWriteAsync(latest.generation, latest.write).catch(e => {
+				console.warn(`Clipboard: the latest content could not be written again after a stalled write completed late: ${e}`);
+			});
 		}
 
 		private static publishOwnContent(ownContent: OwnContent) {

@@ -61,8 +61,10 @@ declare namespace Uno.Utils {
         private static ownContent;
         private static blurredSinceKnownContent;
         private static latestWriteGeneration;
-        private static pendingWrite;
+        private static lastQueuedWrite;
+        private static lastIssuedWrite;
         private static deferredWrite;
+        private static stalledWriteTimeoutMs;
         private static handleReferences;
         private static readonly pasteFreshnessMs;
         private static readonly pasteRetentionMs;
@@ -95,6 +97,8 @@ declare namespace Uno.Utils {
         private static beginGeneration;
         private static failDeferredWrite;
         private static commitWriteAsync;
+        private static waitForWrite;
+        private static reissueLatestWrite;
         private static publishOwnContent;
         static beginWrite(generation: number, formatsJson: string): void;
         static resolveWriteAsync(generation: number, entriesJson: string, imageBytes: any, imageMimeType: string): Promise<void>;
