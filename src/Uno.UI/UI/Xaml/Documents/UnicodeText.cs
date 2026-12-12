@@ -1005,7 +1005,7 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 		var textEndsInLineBreak = IsLineBreak(_text, _text.Length);
 		// Counted before the loop below drops lines; the empty line after a final line break holds no text.
 		_droppedByMaxLines = maxLines > 0 && maxLines < lines.Count;
-		// Lines that do not fit the available height are dropped below, so the height only matters past one line.
+		// Lines past the available height are dropped below (see TextRules.KeepsCutLine), so the height only matters past one line.
 		_layoutUsesAvailableHeight = lines.Count + (textEndsInLineBreak ? 1 : 0) > 1;
 		var keepsCutLine = _keepsCutLine = TextRules.KeepsCutLine(textTrimming);
 		var (terminalNaturalHeight, terminalNaturalBaseline) = GetLineHeightAndBaselineOffset(lineStackingStrategy, lineHeight, defaultLineExtent, baselineRatio, false, true);
