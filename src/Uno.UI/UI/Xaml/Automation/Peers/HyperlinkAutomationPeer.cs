@@ -224,14 +224,14 @@ internal partial class HyperlinkAutomationPeer : AutomationPeer, IInvokeProvider
 		return textView.TextRangeToTextBounds((uint)contentStart.Offset, (uint)contentEnd.Offset);
 	}
 
+	// HyperlinkAutomationPeer::IsOffscreenCore: the containing element's answer, and off-screen without one. A link clipped
+	// out of view in an on-screen element (e.g. scrolled out of a ScrollViewer) is off-screen too, since an on-screen
+	// element must not have an empty BoundingRectangle.
 	protected override bool IsOffscreenCore()
-	{
-		// TODO Uno: Should delegate to containing TextBlock/RichTextBlock's
-		// automation peer IsOffscreenHelper first.
-		// As WinUI: an on-screen element must not have an empty BoundingRectangle, so a link clipped out of view
-		// (e.g. scrolled out of a ScrollViewer) is off-screen.
-		return GetBoundingRectangleCore() is { Width: <= 0 } or { Height: <= 0 };
-	}
+		=> GetOwner().GetContainingFrameworkElement() is not { } element
+			|| element.GetOrCreateAutomationPeer() is not { } peer
+			|| peer.IsOffscreenHelper(false /* ignoreClippingOnScrollContentPresenters */)
+			|| GetBoundingRectangleCore() is { Width: <= 0 } or { Height: <= 0 };
 
 	/// <summary>
 	/// Invokes the click action on the Hyperlink.
