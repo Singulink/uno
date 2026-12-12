@@ -927,6 +927,70 @@ public class Given_TextMirror
 		}
 	}
 
+	// A right-to-left block draws its text mirrored back across its arranged width. Widened by arrange only (a sibling widens
+	// its panel: it is measured the same, so a line that neither wraps nor aligns to its physical right keeps its layout), it
+	// draws as a fresh one at the new width. A left-to-right block's drawing doesn't depend on its width: it keeps its recording.
+	[TestMethod]
+	[RequiresScaling(1f)]
+	[DataRow(FlowDirection.RightToLeft, TextAlignment.Right)]
+	[DataRow(FlowDirection.RightToLeft, TextAlignment.Left)]
+	[DataRow(FlowDirection.LeftToRight, TextAlignment.Left)]
+	public async Task When_TextBlock_Arranged_Wider_It_Draws_As_A_Fresh_One(FlowDirection flowDirection, TextAlignment alignment)
+	{
+		(TextBlock textBlock, Border grow, StackPanel host) Build(double width)
+		{
+			var textBlock = new TextBlock { Text = Latin, FontSize = 20, TextAlignment = alignment, Foreground = new SolidColorBrush(Colors.Red) };
+			var grow = new Border { Width = width, Height = 4 };
+			return (textBlock, grow, new StackPanel { FlowDirection = flowDirection, HorizontalAlignment = HorizontalAlignment.Left, Background = new SolidColorBrush(Colors.White), Children = { textBlock, grow } });
+		}
+
+		var (SUT, grow, sutHost) = Build(250);
+		var panel = new StackPanel { Children = { sutHost } };
+		try
+		{
+			WindowHelper.WindowContent = panel;
+			await WindowHelper.WaitForLoaded(SUT);
+			await WindowHelper.WaitForIdle();
+			await UITestHelper.WaitForRender();
+#if HAS_UNO
+			var keepsLayout = (flowDirection == FlowDirection.RightToLeft) == (alignment == TextAlignment.Right);
+			var parsedText = SUT.ParsedText;
+			var draws = 0;
+			EventHandler onDrawingFinished = (_, _) => draws++;
+			SUT.DrawingFinished += onDrawingFinished;
+#endif
+			grow.Width = 350;
+			await WindowHelper.WaitForIdle();
+			await UITestHelper.WaitForRender();
+#if HAS_UNO
+			SUT.DrawingFinished -= onDrawingFinished;
+			Assert.AreEqual(350, SUT.RenderSize.Width, 0.5, "The sibling widens the block's slot");
+			if (keepsLayout)
+			{
+				Assert.AreSame(parsedText, SUT.ParsedText, "Only the arrange changed: the block keeps its layout");
+			}
+			if (flowDirection == FlowDirection.LeftToRight)
+			{
+				Assert.AreEqual(0, draws, "A left-to-right block's drawing doesn't depend on its width: its recording is kept");
+			}
+#endif
+
+			var (fresh, _, freshHost) = Build(350);
+			panel.Children.Add(freshHost);
+			await WindowHelper.WaitForLoaded(fresh);
+			await WindowHelper.WaitForIdle();
+			await UITestHelper.WaitForRender();
+			var (sutLeft, sutRight) = await RedInkOf(sutHost, "widened");
+			var (freshLeft, freshRight) = await RedInkOf(freshHost, "fresh");
+			Assert.AreEqual(freshLeft, sutLeft, 2, $"The widened block's text starts where a fresh one's does ({sutLeft}..{sutRight} vs {freshLeft}..{freshRight}).");
+			Assert.AreEqual(freshRight, sutRight, 2, $"The widened block's text ends where a fresh one's does ({sutLeft}..{sutRight} vs {freshLeft}..{freshRight}).");
+		}
+		finally
+		{
+			WindowHelper.WindowContent = null;
+		}
+	}
+
 	private static System.Collections.Generic.IEnumerable<T> FindDescendants<T>(DependencyObject root) where T : DependencyObject
 	{
 		for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
