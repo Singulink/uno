@@ -373,7 +373,7 @@ namespace Windows.UI.Input
 		/// Whether this recognizer would pair the given press on the given source with its last tap, for a source that allows double-taps.
 		/// </summary>
 		internal bool CanBeDoubleTap(global::Microsoft.UI.Input.PointerPoint value, object source)
-			=> GetPressSettings(isDoubleTapEnabled: true, source).HasFlag(GestureSettings.DoubleTap) && Gesture.IsMultiTapGesture(_lastSingleTap, value);
+			=> GetPressSettings(isDoubleTapEnabled: true, source).HasFlag(GestureSettings.DoubleTap) && IsMultiTapGesture(value);
 
 		/// <summary>
 		/// Whether this recognizer would pair the given press with its last tap as a double-tap of two presses on the given source.
@@ -382,7 +382,7 @@ namespace Windows.UI.Input
 			=> source is not null
 				&& ReferenceEquals(source, _lastSingleTapSource)
 				&& GetPressSettings(isDoubleTapEnabled: true, source).HasFlag(GestureSettings.DoubleTap)
-				&& Gesture.IsMultiTapGesture(_lastSingleTap, value);
+				&& IsMultiTapGesture(value);
 
 		/// <summary>
 		/// The gestures a press on the given source can raise.
