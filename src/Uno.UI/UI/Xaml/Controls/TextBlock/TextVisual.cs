@@ -40,6 +40,19 @@ namespace Microsoft.UI.Composition
 
 		internal override bool CanPaint() => true;
 
+		// Text is drawn from the parsed layout, which repaints when it changes (TextBlock.ParsedText), not from the
+		// arranged size: a block resized while its lines stay the same keeps its recording, as a move does.
+		private protected override void OnPropertyChangedCore(string? propertyName, bool isSubPropertyChange)
+		{
+			if (propertyName is nameof(Size))
+			{
+				Compositor.InvalidateRender(this, translationOnly: true);
+				return;
+			}
+
+			base.OnPropertyChangedCore(propertyName, isSubPropertyChange);
+		}
+
 		// As on WinUI, a wrapped line's trailing whitespace is highlighted past the block's width, and a line shorter than
 		// its glyphs highlights past its height: so it doesn't paint within its size. Damage and culling use these bounds,
 		// or such a highlight is never repainted away, or not painted at all when the block itself is outside a clip.

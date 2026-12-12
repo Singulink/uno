@@ -927,6 +927,9 @@ namespace Microsoft.UI.Xaml.Controls
 		{
 			OnPaddingChangedPartial();
 			InvalidateTextBlock();
+
+			// The text is drawn offset by the padding, which may leave the parsed layout drawing the same.
+			InvalidateInlineAndRequireRepaint();
 		}
 
 		partial void OnPaddingChangedPartial();
@@ -1762,10 +1765,12 @@ namespace Microsoft.UI.Xaml.Controls
 				if (!ReferenceEquals(_parsedText, value))
 				{
 					var previous = _parsedText;
+					var drawsTheSame = DrawsTheSame(previous, value);
 					_parsedText = value;
 					// A banded block stack's next view: the arrange that follows records again only the bands of the lines it
 					// changed (TextBandHost.Update), not every band.
-					if (value is not BlockStackParsedText || previous is not BlockStackParsedText || TextBandHost.Find(Visual) is null)
+					if (!drawsTheSame
+						&& (value is not BlockStackParsedText || previous is not BlockStackParsedText || TextBandHost.Find(Visual) is null))
 					{
 						InvalidateInlineAndRequireRepaint();
 					}
@@ -1773,6 +1778,16 @@ namespace Microsoft.UI.Xaml.Controls
 				}
 			}
 		}
+
+		// A block resized with its container (a card's title) is laid out again at each width, usually into the same lines.
+		// The new layout is always taken; only its recording is kept when it would draw exactly the same. A TextBox reads
+		// the layout's available width for its caret, so its display block always repaints.
+		private bool DrawsTheSame(IParsedText current, IParsedText next)
+			=> OwningTextBox is null
+				&& CustomTextLayout is null
+				&& current is UnicodeText currentText
+				&& next is UnicodeText nextText
+				&& currentText.DrawsLike(nextText);
 
 		/// <summary>
 		/// Whether this TextBlock's own coordinates are mirrored, as in WinUI: a right-to-left element is mirrored, and its
