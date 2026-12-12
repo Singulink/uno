@@ -1687,23 +1687,17 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 	/// its lines break the same way there (see <see cref="TryReuseForSize"/>), and none of them is placed by the width
 	/// (start-aligned left-to-right text).
 	/// </summary>
+	/// <remarks>
+	/// A line's own alignment needs no check: it comes only from paragraph alignments, which pin the reuse range to this
+	/// layout's width.
+	/// </remarks>
 	internal bool IsPlacedTheSameAt(Size availableSize)
-	{
-		if (_rtl || _flowRightToLeft || AlignmentDependsOnWidth(_textAlignment) || _endingParagraphAlignment is not null || !TryReuseForSize(availableSize, out _))
-		{
-			return false;
-		}
+		=> !_rtl
+		&& !_flowRightToLeft
+		&& !AlignmentDependsOnWidth(_textAlignment)
+		&& _endingParagraphAlignment is null
+		&& TryReuseForSize(availableSize, out _);
 
-		foreach (var line in _lines)
-		{
-			if (line.textAlignment is { } alignment && AlignmentDependsOnWidth(alignment))
-			{
-				return false;
-			}
-		}
-
-		return true;
-	}
 	// The option checks throw from these helpers, which keep the throws out of the constructor: as it grows, its loops
 	// get slower.
 	private static void ThrowResumeIndexOutsideText(int resumeIndex, int length)
