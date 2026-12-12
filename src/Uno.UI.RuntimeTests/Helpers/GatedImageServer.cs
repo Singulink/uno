@@ -68,9 +68,14 @@ internal sealed class GatedImageServer : IDisposable
 	public bool FailResponses { get; set; }
 
 	/// <summary>
-	/// A response header added to the image, such as "Cache-Control: no-store".
+	/// A lifetime, as static files usually get, so that the bytes of a response may be reused.
 	/// </summary>
-	public string? ExtraHeader { get; set; }
+	public const string ReusableHeader = "Cache-Control: max-age=3600";
+
+	/// <summary>
+	/// A response header added to the image, such as "Cache-Control: no-store"; <see cref="ReusableHeader"/> by default.
+	/// </summary>
+	public string? ExtraHeader { get; set; } = ReusableHeader;
 
 	public string Status { get; set; } = "200 OK";
 

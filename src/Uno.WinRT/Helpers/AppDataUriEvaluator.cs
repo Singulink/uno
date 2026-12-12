@@ -246,10 +246,10 @@ namespace Uno.Helpers
 
 		/// <summary>
 		/// Downloads an http or https uri, and tells for how long its content may be reused for it without asking the server
-		/// again (<see cref="Timeout.InfiniteTimeSpan"/> when its headers give no limit), or null when not at all: only a
-		/// successful response that was not redirected, without Cache-Control no-store or no-cache, or Pragma: no-cache
-		/// without Cache-Control, is reused, for its max-age, or else its Expires date less its Date, less its Age. Other
-		/// freshness rules are not checked.
+		/// again, or null when not at all: only a successful response that was not redirected, without Cache-Control no-store
+		/// or no-cache, or Pragma: no-cache without Cache-Control, is reused, for its max-age, or else its Expires date less
+		/// its Date, or else a tenth of the time since its Last-Modified date, less its Age. Other freshness rules are not
+		/// checked.
 		/// </summary>
 		/// <remarks>
 		/// A redirect is seen through RequestMessage.RequestUri, which the browser HttpClient on WebAssembly does not update.
@@ -298,7 +298,11 @@ namespace Uno.Helpers
 			var contentHeaders = response.Content.Headers;
 			if (!contentHeaders.NonValidated.Contains("Expires"))
 			{
-				return Timeout.InfiniteTimeSpan;
+				// No explicit lifetime: as browsers do, a tenth of the time since the content last changed, and none without
+				// Last-Modified (RFC 9111, section 4.2.2), so that an image the server changes at will is downloaded again.
+				return contentHeaders.LastModified is { } lastModified
+					? Positive(((headers.Date ?? DateTimeOffset.UtcNow) - lastModified) / 10 - age)
+					: null;
 			}
 
 			// An Expires that doesn't parse, such as the common "0", means already expired (RFC 9111, section 5.3).

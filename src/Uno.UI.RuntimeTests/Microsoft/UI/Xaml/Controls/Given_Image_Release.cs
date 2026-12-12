@@ -1131,9 +1131,13 @@ public class Given_Image_Release
 	[DataRow("Expires: Thu, 01 Jan 1970 00:00:00 GMT", "200 OK", 2)]
 	[DataRow("Expires: Fri, 01 Jan 2100 00:00:00 GMT", "200 OK", 1)]
 	[DataRow("Date: Fri, 01 Jan 2100 00:00:00 GMT\r\nExpires: Fri, 01 Jan 2100 00:01:00 GMT\r\nAge: 60", "200 OK", 2)]
+	[DataRow("Last-Modified: Mon, 01 Jan 2024 00:00:00 GMT", "200 OK", 1)]
+	[DataRow("Date: Fri, 01 Jan 2100 00:00:00 GMT\r\nLast-Modified: Fri, 01 Jan 2100 00:00:00 GMT", "200 OK", 2)]
+	[DataRow(GatedImageServer.ReusableHeader, "404 Not Found", 2)]
+	[DataRow(GatedImageServer.ReusableHeader, "200 OK", 1)]
 	// Uno opens an image body whatever the status (WinUI's download likely fails the bind): the row checks only that it is not kept.
 	[DataRow("", "404 Not Found", 2)]
-	[DataRow("", "200 OK", 1)]
+	[DataRow("", "200 OK", 2)]
 	public async Task When_Response_Not_Reusable_Then_Downloaded_Again(string header, string status, int expectedRequests)
 	{
 		// The cache keeps only the bytes of a successful response that may be reused without asking the server again, so
@@ -3816,7 +3820,7 @@ public class Given_Image_Release
 			_stop = stop;
 		}
 
-		public static async Task<ServedImage> StartAsync(string header = null, string status = "200 OK")
+		public static async Task<ServedImage> StartAsync(string header = GatedImageServer.ReusableHeader, string status = "200 OK")
 		{
 			var body = await ReadAssetAsync(SquareAssetUri);
 
