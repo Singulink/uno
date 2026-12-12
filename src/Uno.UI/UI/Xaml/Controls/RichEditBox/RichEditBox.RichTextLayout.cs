@@ -74,8 +74,13 @@ partial class RichEditBox
 		internal ParagraphListMarkerState GetFinalListState() => _finalListState.Clone();
 
 		// Math consumes the document's render invalidations without synchronizing the cache, so the cache is dropped and the
-		// next rich layout rebuilds it whole rather than applying one partial change to the paragraphs from before math.
-		internal void InvalidateParagraphs() => _paragraphs.Clear();
+		// next rich layout rebuilds it whole rather than applying one partial change to the paragraphs from before math. The
+		// block layout goes too: it isn't drawn while math is shown, and leaving math lays every block out again anyway.
+		internal void InvalidateParagraphs()
+		{
+			_paragraphs.Clear();
+			(_stack, _stackKey, _boxedStackKey) = (null, null, null);
+		}
 
 		internal void Synchronize(
 			RichEditTextDocument document,

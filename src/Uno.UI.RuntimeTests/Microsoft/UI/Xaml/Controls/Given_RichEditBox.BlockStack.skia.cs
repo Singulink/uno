@@ -853,6 +853,7 @@ public partial class Given_RichEditBox
 			editor.Document.Selection.TypeText("x^2+1");
 			await WindowHelper.WaitForIdle();
 			Assert.IsInstanceOfType<MathTextLayoutSource>(GetDisplayBlock(editor).CustomTextLayout, "in math");
+			Assert.IsNull(editor.BlockStackForTesting, "the block layout isn't kept while math is shown");
 			editor.Document.Selection.TypeText("+y");
 			await WindowHelper.WaitForIdle();
 
