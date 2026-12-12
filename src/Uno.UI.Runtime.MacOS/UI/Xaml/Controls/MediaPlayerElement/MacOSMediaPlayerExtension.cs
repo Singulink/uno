@@ -230,9 +230,11 @@ internal class MacOSMediaPlayerExtension : IMediaPlayerExtension
 
 			if (_uri is null)
 			{
+				// Before the native clear, whose pause would otherwise report a Playing player as Paused first.
+				_player.PlaybackSession.PlaybackState = MediaPlaybackState.None;
+
 				// The cleared item must not report anything later, such as opening.
 				NativeUno.uno_mediaplayer_clear_source(_nativePlayer);
-				_player.PlaybackSession.PlaybackState = MediaPlaybackState.None;
 				return;
 			}
 
@@ -353,8 +355,9 @@ internal class MacOSMediaPlayerExtension : IMediaPlayerExtension
 
 	public void Stop()
 	{
-		NativeUno.uno_mediaplayer_stop(_nativePlayer);
+		// Before the native stop, whose pause would otherwise report a Playing player as Paused first.
 		_player.PlaybackSession.PlaybackState = MediaPlaybackState.None;
+		NativeUno.uno_mediaplayer_stop(_nativePlayer);
 	}
 
 	public void ToggleMute() => NativeUno.uno_mediaplayer_toggle_mute(_nativePlayer);

@@ -317,6 +317,88 @@ public partial class Given_MediaPlayerElement
 
 	[TestMethod]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/23656")]
+	// Setting the source stops the player and then clears it; both pause it natively, which reports the rate change:
+	// macOS only, where that report comes at once.
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.MacOS)]
+	public async Task When_Playing_Source_Is_Cleared_Then_State_Goes_Straight_To_None()
+	{
+		CheckMediaPlayerExtensionAvailability();
+		var sut = new MediaPlayerElement()
+		{
+			AutoPlay = true,
+			Source = MediaSource.CreateFromUri(LocalTestVideoUri),
+			Width = 320,
+			Height = 240,
+		};
+
+		try
+		{
+			WindowHelper.WindowContent = sut;
+			await WindowHelper.WaitForLoaded(sut);
+			var session = sut.MediaPlayer.PlaybackSession;
+			await WaitForPlaybackState(session, MediaPlaybackState.Playing);
+
+			var states = new System.Collections.Generic.List<MediaPlaybackState>();
+			session.PlaybackStateChanged += (_, _) => states.Add(session.PlaybackState);
+			sut.Source = null;
+			await WindowHelper.WaitForIdle();
+
+			Assert.AreEqual("None", string.Join(", ", states), "The states a playing source went through as it was cleared.");
+		}
+		finally
+		{
+			WindowHelper.WindowContent = null;
+		}
+	}
+
+	[TestMethod]
+	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/23656")]
+	// The native player reports an item's readiness in two callbacks, the state and then MediaOpened: macOS only.
+	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.MacOS)]
+	public async Task When_Source_Is_Replaced_From_The_State_Its_Readiness_Raised_Then_Only_The_New_Source_Opens()
+	{
+		CheckMediaPlayerExtensionAvailability();
+		var player = new Windows.Media.Playback.MediaPlayer();
+		var session = player.PlaybackSession;
+		var replaced = false;
+		var opened = 0;
+		var openedWhileOpening = 0;
+		session.PlaybackStateChanged += (_, _) =>
+		{
+			if (!replaced && session.PlaybackState == MediaPlaybackState.Paused)
+			{
+				replaced = true;
+				player.Source = MediaSource.CreateFromUri(LocalTestVideoUri);
+			}
+		};
+		player.MediaOpened += (_, _) =>
+		{
+			opened++;
+			if (session.PlaybackState == MediaPlaybackState.Opening)
+			{
+				openedWhileOpening++;
+			}
+		};
+
+		try
+		{
+			player.Source = MediaSource.CreateFromUri(LocalTestVideoUri);
+
+			await WindowHelper.WaitFor(() => replaced && session.PlaybackState == MediaPlaybackState.Paused, timeoutMS: PlaybackTimeoutMS, message: "The second source did not open.");
+			await Task.Delay(TimeSpan.FromSeconds(2));
+			await WindowHelper.WaitForIdle();
+
+			Assert.AreEqual(0, openedWhileOpening, "The replaced source was reported opened while the new one opened.");
+			Assert.AreEqual(1, opened, "MediaOpened count.");
+		}
+		finally
+		{
+			player.Dispose();
+		}
+	}
+
+	[TestMethod]
+	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/23656")]
 	// WASM (HTML5) never leaves Opening, so the duration isn't refreshed on bind there.
 	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.Wasm)]
 	public async Task When_Transport_Controls_Are_Retemplated_Then_The_Position_Slider_Gets_The_Duration()

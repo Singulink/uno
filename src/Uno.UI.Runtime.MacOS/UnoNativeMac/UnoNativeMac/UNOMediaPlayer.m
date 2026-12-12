@@ -487,6 +487,10 @@ static void *UNOMediaPlayerItemContext = &UNOMediaPlayerItemContext;
 #endif
                 // callback managed with `rate` since other conditions are based on managed data
                 uno_mediaplayer_get_ready_to_play_callback()(self, self.player.rate);
+                // the state it raised may have disposed the player or replaced its source
+                if (self.disposed || player.currentItem != item) {
+                    return;
+                }
 #if DEBUG_MEDIAPLAYER
                 NSLog(@"UNOMediaPlayer.observeValueForKeyPath keyPath:%@ -> MediaOpened", keyPath);
 #endif
