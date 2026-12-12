@@ -2202,6 +2202,7 @@ namespace Microsoft.UI.Xaml.Controls
 		// Which text decides the edge TextAlignment.DetectFromContent aligns to (a block stack's blocks use it too).
 		internal ContentAlignmentRule ContentAlignmentRule => OwningTextBox switch
 		{
+			// Text is read whole, unlike WinUI's first paragraph, on purpose (microsoft/microsoft-ui-xaml#13074).
 			null => ContentAlignmentRule.WholeText,
 			// A PasswordBox has no TextAlignment on WinUI; its masked text keeps its place.
 			TextBoxCore { Owner: PasswordBox } => ContentAlignmentRule.FirstRun,
