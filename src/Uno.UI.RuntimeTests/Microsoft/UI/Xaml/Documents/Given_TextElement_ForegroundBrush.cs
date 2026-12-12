@@ -589,12 +589,7 @@ public class Given_TextElement_ForegroundBrush
 			controls.AddRange(await LoadManyAndRelease(brush, richText, count: 20));
 		}
 
-		for (var i = 0; i < 5 && (controls.Any(c => c.IsAlive) || HasHandlers(brush)); i++)
-		{
-			GC.Collect();
-			GC.WaitForPendingFinalizers();
-			await WindowHelper.WaitForIdle();
-		}
+		await LeakTestHelper.CollectAsync(controls, until: () => !controls.Any(c => c.IsAlive) && !HasHandlers(brush));
 
 		Assert.AreEqual(0, controls.Count(c => c.IsAlive), "The blocks are collected while their brush lives.");
 		Assert.IsFalse(HasHandlers(brush), "The brush holds nothing for the blocks that are gone.");
@@ -618,12 +613,7 @@ public class Given_TextElement_ForegroundBrush
 		var brush = new SolidColorBrush(Colors.Red);
 		var (control, run) = await LoadAndRelease(brush, richText);
 
-		for (var i = 0; i < 3 && (control.IsAlive || run.IsAlive); i++)
-		{
-			GC.Collect();
-			GC.WaitForPendingFinalizers();
-			await WindowHelper.WaitForIdle();
-		}
+		await LeakTestHelper.CollectAsync(new List<WeakReference> { control, run });
 
 		Assert.IsFalse(control.IsAlive, "The text control is collected while its run's brush lives.");
 		Assert.IsFalse(run.IsAlive, "The run is collected while its brush lives.");
