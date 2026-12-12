@@ -8,7 +8,7 @@ namespace Uno.UI.Tasks.Tests;
 /// load the tasks by the commit SHA that UpdateTasksSHA put in place of "v0": the override has to switch those targets over to "v0".
 /// </summary>
 [TestClass]
-public class Given_NuGetOverrideTasks
+public partial class Given_NuGetOverrideTasks
 {
 	private const string Sha = "0123456789abcdef0123456789abcdef01234567";
 	private const string OtherSha = "fedcba9876543210fedcba9876543210fedcba98";
@@ -253,7 +253,7 @@ public class Given_NuGetOverrideTasks
 	/// A package folder shaped like a published uno.winui package: targets under buildTransitive, and the tasks they load in
 	/// buildTransitive/Uno.UI.Tasks.
 	/// </summary>
-	private sealed class ScratchPackage : IDisposable
+	private sealed partial class ScratchPackage : IDisposable
 	{
 		private readonly string _directory = Path.Combine(Path.GetTempPath(), "uno-override-tasks", Guid.NewGuid().ToString("N"));
 		private readonly Dictionary<string, string> _originals = new();
@@ -298,11 +298,14 @@ public class Given_NuGetOverrideTasks
 			];
 			var files = shipped.Select(s => (s.File, File.ReadAllText(s.Source).Replace(LocalSuffix, Sha))).ToArray();
 
-			packageSha = Regex.Match(files[0].Item2, @"Uno\.UI\.Tasks\.([0-9a-f]{40})\.dll").Groups[1].Value;
+			packageSha = TasksAssemblySha().Match(files[0].Item2).Groups[1].Value;
 			packageSha.Should().NotBeEmpty("the shipped Uno.UI.Tasks.targets loads the tasks assembly by its SHA");
 
 			return new(files, packageSha);
 		}
+
+		[GeneratedRegex(@"Uno\.UI\.Tasks\.([0-9a-f]{40})\.dll")]
+		private static partial Regex TasksAssemblySha();
 
 		public static string[] TasksFilesFor(string suffix) => [$"Uno.UI.Tasks.{suffix}.dll", $"Uno.UI.Tasks.{suffix}.pdb"];
 
