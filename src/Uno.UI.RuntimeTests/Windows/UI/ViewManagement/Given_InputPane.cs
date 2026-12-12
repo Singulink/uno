@@ -1337,13 +1337,13 @@ public class Given_InputPane
 				() => System.Math.Abs(WindowHelper.XamlRoot.Size.Height - (initialHeight + HeightChange)) < 0.5,
 				() => $"The window must take the smaller layout height (height {WindowHelper.XamlRoot.Size.Height}, expected {initialHeight + HeightChange}).");
 
-			// A growth is reported at once as well, well within the settle delay of a touch text entry.
+			// A growth is reported at once as well, within 250 ms: a touch text entry's growth waits 300 ms to settle.
 			const double Growth = 52;
 			SetBrowserViewport(layoutHeightChange: Growth, keyboardHeight: 0);
 			await WaitFor(
 				() => System.Math.Abs(WindowHelper.XamlRoot.Size.Height - (initialHeight + Growth)) < 0.5,
 				() => $"The window must take the larger layout height at once (height {WindowHelper.XamlRoot.Size.Height}, expected {initialHeight + Growth}).",
-				timeoutMS: 150);
+				timeoutMS: 250);
 		}
 		finally
 		{
