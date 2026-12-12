@@ -2351,6 +2351,34 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 			}
 		}
 
+		// The same cancel, with a key released before the composition's post-task end has run: the composition ends first, and
+		// the key reaches the TextBox, as it would once the composition has ended.
+		[TestMethod]
+		[RunsOnUIThread]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Wasm)]
+		public async Task When_Browser_Ime_Selected_Composition_Cancelled_Then_Key_Released()
+		{
+			var SUT = await LoadFocusedForBrowserIme("ab ");
+			var events = TrackCompositionEvents(SUT);
+			SUT.AddHandler(UIElement.KeyUpEvent, new KeyEventHandler((_, e) => events.Add($"keyup {e.Key}")), handledEventsToo: true);
+			try
+			{
+				await ReplayOnHiddenInput(ImeStart());
+				await ReplayOnHiddenInput(ImeCompose(3, 3, "nihon", "ab nihon", 8));
+				await ReplayOnHiddenInput("t.setSelectionRange(3,8);" + ImeEnd("")
+					+ "t.dispatchEvent(new KeyboardEvent('keyup',{key:'Escape',code:'Escape',keyCode:27,bubbles:true,cancelable:true}));");
+
+				Assert.AreEqual("ab nihon", SUT.Text);
+				Assert.IsFalse(SUT.IsComposing);
+				CollectionAssert.AreEqual(new[] { "changed 3+5 ab nihon", "ended 3+0 ab nihon", "keyup Escape" }, events);
+			}
+			finally
+			{
+				WindowHelper.WindowContent = null;
+				await WindowHelper.WaitForIdle();
+			}
+		}
+
 		// compositionend announces a commit with the preedit still selected, then the preedit is removed and nothing is put in
 		// its place: the composition ends as cancelled, once the text without the preedit is synced.
 		[TestMethod]

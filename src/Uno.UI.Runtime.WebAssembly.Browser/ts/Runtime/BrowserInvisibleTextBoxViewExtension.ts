@@ -537,22 +537,10 @@
 					// removed in between synced first.
 					const generation = BrowserInvisibleTextBoxViewExtension.compositionGeneration;
 					setTimeout(() => {
-						if (BrowserInvisibleTextBoxViewExtension.pendingCommit !== committed
-							|| !BrowserInvisibleTextBoxViewExtension.isSyncTarget(input, generation)) {
-							return;
+						if (BrowserInvisibleTextBoxViewExtension.pendingCommit === committed
+							&& BrowserInvisibleTextBoxViewExtension.isSyncTarget(input, generation)) {
+							BrowserInvisibleTextBoxViewExtension.endWithoutCommitInput(input, committed);
 						}
-						let commit = committed;
-						if (input.value !== BrowserInvisibleTextBoxViewExtension.syncedValue) {
-							// The preedit was removed and nothing put in its place: the composition was cancelled.
-							commit = "";
-							BrowserInvisibleTextBoxViewExtension.preeditRemoved = false;
-							BrowserInvisibleTextBoxViewExtension.compositionText = "";
-							BrowserInvisibleTextBoxViewExtension.syncCompositionFromInput(input);
-							if (!BrowserInvisibleTextBoxViewExtension.isSyncTarget(input, generation)) {
-								return;
-							}
-						}
-						BrowserInvisibleTextBoxViewExtension.completeComposition(input, commit);
 					}, 0);
 					return;
 				}
@@ -577,6 +565,23 @@
 				&& committed !== preedit
 				&& input.selectionStart === start
 				&& input.selectionEnd === start + preedit.length;
+		}
+
+		// Ends a composition whose announced commit no input event applied, as it would have ended at compositionend.
+		private static endWithoutCommitInput(input: HTMLInputElement | HTMLTextAreaElement, committed: string) {
+			const generation = BrowserInvisibleTextBoxViewExtension.compositionGeneration;
+			let commit = committed;
+			if (input.value !== BrowserInvisibleTextBoxViewExtension.syncedValue) {
+				// The preedit was removed and nothing put in its place: the composition was cancelled.
+				commit = "";
+				BrowserInvisibleTextBoxViewExtension.preeditRemoved = false;
+				BrowserInvisibleTextBoxViewExtension.compositionText = "";
+				BrowserInvisibleTextBoxViewExtension.syncCompositionFromInput(input);
+				if (!BrowserInvisibleTextBoxViewExtension.isSyncTarget(input, generation)) {
+					return;
+				}
+			}
+			BrowserInvisibleTextBoxViewExtension.completeComposition(input, commit);
 		}
 
 		// WebKit commits through input events of its own, with no compositionupdate for the committed text: the preedit
@@ -1005,6 +1010,13 @@
 				const acceptsReturnNow = input === BrowserInvisibleTextBoxViewExtension.inputElement
 					? BrowserInvisibleTextBoxViewExtension.acceptsReturn
 					: acceptsReturn;
+
+				// A key comes up in a task after compositionend's, so the input event that would apply the announced commit
+				// will no longer come: the composition ends first, and the key isn't held back as part of it.
+				const announcedCommit = BrowserInvisibleTextBoxViewExtension.pendingCommit;
+				if (announcedCommit !== null && input === BrowserInvisibleTextBoxViewExtension.inputElement) {
+					BrowserInvisibleTextBoxViewExtension.endWithoutCommitInput(input, announcedCommit);
+				}
 
 				const enterCode = BrowserInvisibleTextBoxViewExtension.enterCodeOf(ev);
 				if (BrowserInvisibleTextBoxViewExtension.isEnterKeyEvent(ev)
