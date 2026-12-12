@@ -792,8 +792,9 @@ internal sealed partial class TextSelectionManager
 
 				handled = true;
 
-				// Uno: WinUI's KeyboardInputProcessor raises ContextRequested for the key even when it is handled; Uno's input
-				// manager raises it only for an unhandled one, so the manager raises it here.
+				// TODO Uno: WinUI's KeyboardInputProcessor raises ContextRequested after every key down, handled or not; Uno's
+				// InputManager raises it only for an unhandled one, so the manager raises it here. Drop this once the input
+				// manager raises it for a handled key too (#24690).
 				var source = pKeyEventArgs.OriginalSource as UIElement ?? pSender;
 				VisualTree.GetContentRootForElement(source)?.InputManager.ContextMenuProcessor.RaiseContextRequestedEvent(
 					source,

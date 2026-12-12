@@ -190,7 +190,8 @@ internal sealed class TextBlockView : ITextView
 		return (uint)GetPositionOfIndex(index);
 	}
 
-	// Uno: set while the owner selects a word by double-click, so a hit at a line's end lands on its last character.
+	// Uno: set only for the duration of the owner's double-click word selection (TextBlock.OnDoubleTapped), so a hit at a line's
+	// end lands on its last character and selects its word, where WinUI selects nothing or the line break.
 	internal bool HitTestsLastCharacterOfLine { get; set; }
 
 	// Whether the character index is the end of the line holding the character before it, the line's ending newline left

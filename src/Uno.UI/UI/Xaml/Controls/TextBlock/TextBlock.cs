@@ -2874,7 +2874,8 @@ namespace Microsoft.UI.Xaml.Controls
 		{
 			if (EnsureSelectionManager() is { } manager && EnsureTextView() is { } view)
 			{
-				// Uno: a double-click on a line's last character selects its word, where WinUI's end-of-line gravity selects nothing.
+				// Uno: a double-click anywhere on a word selects the word, also on the trailing half of a line's last character or past
+				// the line's end, where WinUI selects nothing, or the line break alone.
 				var handledBefore = e.Handled;
 				view.HitTestsLastCharacterOfLine = true;
 				try
@@ -2893,7 +2894,8 @@ namespace Microsoft.UI.Xaml.Controls
 			}
 		}
 
-		// Uno: a word selected after a line break leaves the break out, where WinUI's backward word search takes it.
+		// Uno: a line break is never part of a double-clicked word, so in "a\r\n b" the space is selected alone. The port's backward
+		// word search takes the break; WinUI selects "econd" in "FirstLine\r\n Second".
 		private void KeepLineBreakOutOfWord(TextSelectionManager manager, global::Microsoft.UI.Xaml.Controls.Text.Core.TextBlockView view)
 		{
 			var (start, end) = (Math.Min(Selection.start, Selection.end), Math.Max(Selection.start, Selection.end));
