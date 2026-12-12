@@ -942,7 +942,9 @@ public sealed partial class DateTimeFormatter
 
 	// As in WinRT, the language's time pattern follows the clock in use. A 12-hour clock adds the period after the time
 	// ("1:05 PM"), or before it in Chinese, Japanese and Korean ("午後 1:05"), with an unpadded hour. A 24-hour clock
-	// drops the period and its separator.
+	// drops the period and its separator. Measured on WinRT, the added period goes after the time for 24-hour languages
+	// such as hu-HU, tr-TR, my-MM and si-LK, although CLDR puts it first for some of them. A pattern that already has
+	// a period keeps .NET's, which differs from WinRT's for several Indic languages (hi, bn, mr, ta, kn, gu).
 	private string AdaptToClock(string timePattern)
 	{
 		var hasPeriod = timePattern.Contains("{period", StringComparison.Ordinal);
