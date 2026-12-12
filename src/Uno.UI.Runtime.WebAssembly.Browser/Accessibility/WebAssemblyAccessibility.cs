@@ -1741,6 +1741,7 @@ internal partial class WebAssemblyAccessibility : SkiaAccessibilityBase
 					@this.SyncTextBoxValueAndSelection(core);
 				}
 
+				@this.FlushReAddsAfterComposition();
 				return;
 			}
 
