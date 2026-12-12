@@ -1629,36 +1629,16 @@ namespace Microsoft.UI.Xaml
 				throw new ArgumentOutOfRangeException(nameof(index));
 			}
 
-			var currentParent = child.GetParent() as UIElement;
-
-			// Already ours, or set as ours by a caller (UIElementCollection.Insert) while still listed by another parent.
-			if (currentParent == this && child.Visual.Parent is not null)
-			{
-				(_parentsWithDuplicateChildren ??= new()).AddOrUpdate(this, _duplicateChildrenMarker);
-			}
-
-			// Remove child from current parent, if any
-			if (currentParent != this && currentParent != null)
-			{
-				// ---IMPORTANT---
-				// This behavior is different than UWP:
-				// On UWP the behavior would be to throw an "Element already has a logical parent" exception.
-
-				// It is done here to align Wasm with Android and iOS where the control is
-				// simply "moved" when attached to another parent.
-
-				// This could lead to "child kidnapping", like the one happening in ComboBox & ComboBoxItem
-
-				this.Log().Info($"{this}.AddChild({child}): Removing child {child} from its current parent {currentParent}.");
-				currentParent.RemoveChild(child);
-			}
+			// An element has one parent. The children collection rejects one that is already listed (EnsureCanBeChild); here,
+			// as for the element a content property presents, it moves.
+			child.RemoveFromParentElement();
 
 			var childVisual = child.Visual;
-			var isAtEnd = index is null || index.Value == _children.Count;
+			// (Moving the child out of this element may have left the index past the end.)
+			var isAtEnd = index is null || index.Value >= _children.Count;
 			var siblingVisual = isAtEnd ? null : FindChildVisualFrom(index.Value, childVisual);
 
-			// Still listed by another parent (Insert and the indexer set the parent first, so the removal above doesn't run),
-			// or by this element when added again: a visual is in one collection at most.
+			// A visual is in one collection at most: one still listed by a visual that isn't an element's lets go of it here.
 			if (childVisual.Parent is { } previousVisualParent)
 			{
 				previousVisualParent.Children.Remove(childVisual);
@@ -1784,8 +1764,7 @@ namespace Microsoft.UI.Xaml
 		/// </summary>
 		internal void RemoveChildAt(int index, UIElement child)
 		{
-			// Otherwise, as when the child may also be listed before this index, the entry a removal by reference finds.
-			if (!MayHaveDuplicateChildren && (uint)index < (uint)_children.Count && ReferenceEquals(_children[index], child))
+			if ((uint)index < (uint)_children.Count && ReferenceEquals(_children[index], child))
 			{
 				RemoveChildAtCore(index);
 			}
@@ -1800,7 +1779,7 @@ namespace Microsoft.UI.Xaml
 		{
 			var children = _children;
 			var last = children.Count - 1;
-			if (last >= 0 && !MayHaveDuplicateChildren)
+			if (last >= 0)
 			{
 				if (ReferenceEquals(children[0], child))
 				{
@@ -1832,11 +1811,11 @@ namespace Microsoft.UI.Xaml
 		{
 			var previous = _children[index];
 
-			if (!ReferenceEquals(child, previous))
-			{
-				RemoveChildAt(index, previous);
-				AddChild(child, index);
-			}
+			// Before the previous child goes; WinUI rejects the element even when it is the one at this index.
+			EnsureCanBeChild(child);
+
+			RemoveChildAt(index, previous);
+			AddChild(child, index);
 
 			return previous;
 		}
@@ -1856,7 +1835,6 @@ namespace Microsoft.UI.Xaml
 
 			_children.Clear();
 			_elementStubChildrenCount = 0;
-			_parentsWithDuplicateChildren?.Remove(this);
 			InvalidateMeasure();
 		}
 
@@ -1878,7 +1856,6 @@ namespace Microsoft.UI.Xaml
 				// (counted by the difference of the counts) or between them: the search covers that.
 				var visuals = visual.Children;
 				if (index < 0
-					|| MayHaveDuplicateChildren
 					|| !(visuals.RemoveIfAt(child.Visual, index)
 						|| visuals.RemoveIfAt(child.Visual, index + visuals.Count - _children.Count - 1)))
 				{
