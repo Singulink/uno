@@ -195,46 +195,6 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 			}
 		}
 
-		// The one choice the rule leaves open: with the input pane up, a stretched full flyout keeps its top (covering the status bar)
-		// or, as WinUI's container would, starts below the status bar. Either way it ends at the pane.
-		[TestMethod]
-		[DataRow(true)]
-		[DataRow(false)]
-		public async Task When_Stretched_Full_Flyout_And_Input_Pane_Then_Its_Top_Follows_The_Setting(bool keepsTop)
-		{
-			var window = Window;
-			var flyout = new Flyout
-			{
-				Placement = FlyoutPlacementMode.Full,
-				Content = new Border { Child = new TextBlock { Text = "Full" } },
-				FlyoutPresenterStyle = PresenterStyle("Stretched", window),
-			};
-
-			var target = await LoadTarget(VerticalAlignment.Top);
-			var input = InputPane.GetForCurrentView();
-			var previous = PopupPanel.StretchedFullFlyoutKeepsTopAboveInputPane;
-			using var _ = ScreenHelper.OverrideVisibleBounds(SimulatedBars("StatusAndThreeButtonNavigation"), skipIfHasNativeUnsafeArea: false);
-			try
-			{
-				PopupPanel.StretchedFullFlyoutKeepsTopAboveInputPane = keepsTop;
-				var paneTop = Math.Round(window.Height * 0.6);
-				input.OccludedRect = new Rect(0, paneTop, window.Width, window.Height - paneTop);
-
-				var presenter = await Open(flyout, target);
-				var bounds = Bounds(presenter);
-				var visible = TestServices.WindowHelper.XamlRoot.VisualTree.VisibleBounds;
-				Assert.AreEqual(keepsTop ? 0 : visible.Top, bounds.Top, Pixel, "Top");
-				Assert.AreEqual(paneTop, bounds.Bottom, Pixel, "Bottom");
-			}
-			finally
-			{
-				PopupPanel.StretchedFullFlyoutKeepsTopAboveInputPane = previous;
-				await Close(flyout);
-				input.OccludedRect = new Rect(0, 0, 0, 0);
-				await TestServices.WindowHelper.WaitForIdle();
-			}
-		}
-
 		// The same rule with the device's own bars and the real soft keyboard, shown by focusing a TextBox at the flyout's bottom:
 		// the TextBox stays above the keyboard.
 		[TestMethod]

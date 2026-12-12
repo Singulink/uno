@@ -370,10 +370,6 @@ partial class PopupPanel
 		return finalRect;
 	}
 
-	// Whether a full flyout stretched to the window keeps its top where it is when the input pane comes up, rather than moving
-	// below the status bar as WinUI's container would put it. Either way it ends at the pane.
-	internal static bool StretchedFullFlyoutKeepsTopAboveInputPane { get; set; } = true;
-
 	// MUX Reference FlyoutBase_partial.cpp: FlyoutBase::CalculateAvailableWindowRect gives a full flyout the visible bounds less the
 	// input pane (container), and CalculatePlacementPrivate gives the presenter that rect, capped at its MaxWidth/MaxHeight and
 	// centered in it. It's never resized next to a target (ResizeToFit).
@@ -386,9 +382,8 @@ partial class PopupPanel
 		if (stretched)
 		{
 			var inputPaneUp = RectHelper.Intersect(new Rect(default, window), InputPane.GetForCurrentView().OccludedRect).Height > 0;
-			var top = inputPaneUp && !StretchedFullFlyoutKeepsTopAboveInputPane ? container.Y : 0;
 			var bottom = inputPaneUp ? container.Bottom : window.Height;
-			return new Rect(0, top, window.Width, Math.Max(0, bottom - top));
+			return new Rect(0, 0, window.Width, Math.Max(0, bottom));
 		}
 
 		var width = Math.Min(maxSize.Width, container.Width);
