@@ -2,7 +2,9 @@
 
 #if UNO_DRAWING_SKIA
 using System;
+using System.Threading.Tasks;
 using Microsoft.UI.Composition;
+using Private.Infrastructure;
 using SkiaSharp;
 using Uno.UI.Composition.Drawing;
 using Uno.UI.Composition.Managed;
@@ -114,7 +116,7 @@ public class Given_SkiaTexture
 	// A frame recorded before the texture and its image went away is still replayed.
 	[TestMethod]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/25547")]
-	public void When_A_Recording_Outlives_The_Texture_And_Image_Then_It_Still_Draws()
+	public async Task When_A_Recording_Outlives_The_Texture_And_Image_Then_It_Still_Draws()
 	{
 		using var factory = new SkiaDrawingFactory();
 		var image = CreateRedImage();
@@ -129,7 +131,8 @@ public class Given_SkiaTexture
 		Assert.AreEqual(Red, Draw(factory, record.Replay));
 
 		record.Dispose();
-		Assert.AreEqual(IntPtr.Zero, image.Image.Handle, "The pixels should be freed with the recording.");
+		// A dropped recording is released on a background thread, except in the browser.
+		await TestServices.WindowHelper.WaitFor(() => image.Image.Handle == IntPtr.Zero, timeoutMS: 5000, message: "The pixels should be freed with the recording.");
 	}
 
 	[TestMethod]
