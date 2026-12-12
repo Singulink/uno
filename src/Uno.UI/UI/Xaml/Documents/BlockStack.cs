@@ -503,7 +503,8 @@ internal sealed class BlockTable
 
 	internal bool BaseRightToLeft { get; }
 
-	// Tops and first lines are summed from the first changed block, in double: the blocks above it keep theirs.
+	// Tops and first lines are summed from the first changed block, in double: the blocks above it keep theirs. WinUI's
+	// PageNode sums paragraph heights in float; double is more exact on purpose, like UnicodeText's line tops.
 	internal static BlockTable Create(BlockEntry[] entries, int count, int firstChanged, double width, TextAlignment? alignment, bool baseRightToLeft, BlockTable previous)
 	{
 		var from = Math.Min(firstChanged, count);

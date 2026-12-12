@@ -1015,6 +1015,7 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 		var terminalBlockHeight = (endingParagraphLayout?.SpaceBefore ?? 0)
 			+ terminalEffectiveHeight
 			+ (endingParagraphLayout?.SpaceAfter ?? 0);
+		// In double, like the line tops below: more exact than WinUI's float sum on purpose.
 		double totalHeight = 0;
 		int nextTrimPointLookupStart = 0;
 		var endedEarly = false;
@@ -1356,7 +1357,8 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 
 		_xyTable = new List<(float prefixSummedHeight, List<(float sumUntilAfterCluster, LinkedListNode<Cluster> cluster)> prefixSummedWidths, Line line)>(lines.Count);
 		// Summed in double and stored rounded once: a float running sum rounds at every line and drifts by pixels over
-		// thousands of lines (5.9 px after 6,300 lines of a 14 px font).
+		// thousands of lines (5.9 px after 6,300 lines of a 14 px font). WinUI sums in float (ParagraphNode, PageNode) and
+		// drifts the same way: this is more exact than WinUI on purpose, so don't restore a float sum for parity.
 		double prefixSummedHeight = 0;
 		var hasEllipsis = false;
 		for (var lineIdx = 0; lineIdx < lines.Count; lineIdx++)
