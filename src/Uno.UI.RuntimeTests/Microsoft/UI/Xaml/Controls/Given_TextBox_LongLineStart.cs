@@ -116,7 +116,12 @@ public class Given_TextBox_LongLineStart
 			firstWord.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
 			// The view opens at the caret, drawn one caret width inside the word, and the scroll that shows it goes one more
 			// caret width past it, rounded up (RichEditBox.UpdateScrollingToIndex).
-			startInset = firstWord.DesiredSize.Width - 2 * TextBlock.CaretThickness;
+#if HAS_UNO
+			var caretThickness = TextBlock.CaretThickness;
+#else
+			var caretThickness = 1.0; // Uno's TextBlock.CaretThickness, internal; this row doesn't run on WinUI.
+#endif
+			startInset = firstWord.DesiredSize.Width - 2 * caretThickness;
 		}
 
 		var (box, scrollViewer, other) = await Load();
@@ -219,7 +224,7 @@ public class Given_TextBox_LongLineStart
 		{
 			for (var frame = 0; frame < 100 && sample is null; frame++)
 			{
-				await UITestHelper.WaitForRender();
+				await NextFrame();
 			}
 			Assert.IsNotNull(sample, "a frame with the box's viewport");
 		}
@@ -468,19 +473,50 @@ public class Given_TextBox_LongLineStart
 		}
 	}
 
-	// Until the offset has held for a few frames: a scroll, animated or not, has ended.
+	// Until the offset has held for a few frames: a scroll, animated or not, has ended. WinUI's frames come every few
+	// milliseconds, so there the offset must also hold for a while, in case an animation starts a few frames late.
 	private static async Task<double> Settle(ScrollViewer scrollViewer)
 	{
+#if HAS_UNO
+		const int MinimumHoldMilliseconds = 0;
+#else
+		const int MinimumHoldMilliseconds = 300;
+#endif
 		await WindowHelper.WaitForIdle();
 		var (offset, still) = (double.NaN, 0);
-		for (var frame = 0; frame < 200 && still < 5; frame++)
+		var held = System.Diagnostics.Stopwatch.StartNew();
+		for (var frame = 0; frame < 600 && (still < 5 || held.ElapsedMilliseconds < MinimumHoldMilliseconds); frame++)
 		{
-			await UITestHelper.WaitForRender();
-			still = scrollViewer.HorizontalOffset == offset ? still + 1 : 0;
-			offset = scrollViewer.HorizontalOffset;
+			await NextFrame();
+			if (scrollViewer.HorizontalOffset == offset)
+			{
+				still++;
+			}
+			else
+			{
+				(offset, still) = (scrollViewer.HorizontalOffset, 0);
+				held.Restart();
+			}
 		}
 		Assert.IsTrue(still >= 5, "the scroll settled");
 		return offset;
+	}
+
+	// The next frame. On WinUI, UITestHelper.WaitForRender is a 1 s delay, which made a row take about 30 s there.
+	private static Task NextFrame()
+	{
+#if HAS_UNO
+		return UITestHelper.WaitForRender();
+#else
+		var frame = new TaskCompletionSource();
+		void OnRendering(object sender, object e)
+		{
+			CompositionTarget.Rendering -= OnRendering;
+			frame.TrySetResult();
+		}
+		CompositionTarget.Rendering += OnRendering;
+		return frame.Task;
+#endif
 	}
 
 	private static System.Collections.Generic.IEnumerable<T> FindDescendants<T>(DependencyObject root) where T : DependencyObject
