@@ -57,9 +57,10 @@ public class Given_TextBox_LongLineStart
 	//   RichEditBox, left to right: Hebrew 0/415 0/409 409/409 409/409; Arabic 0/378 0/373 373/373 373/373
 	//   RichEditBox, right to left: Hebrew 415/415 409/409 0/409 0/409; Arabic 378/378 373/373 0/373 0/373
 	//   RichEditBox, Hebrew first: WinUI lays the line out left to right in either box (index 0 at its left: 0/381
-	//     throughout left to right, 381/381 right to left), the paragraph being left to right until it's flagged. Uno does
-	//     too; in a right-to-left box, where the first word, read right to left, is at the line's left end, it shows the line
-	//     from that word's right edge.
+	//     throughout left to right, 381/381 right to left). The unflagged row is in a right-to-left box, where the first
+	//     word, read right to left, is at the line's left end and the line starts at that word's right edge. The
+	//     left-to-right row flags its paragraph right to left, as an app does for a right-to-left paragraph, so the line
+	//     starts at its right end.
 	//   TextBox, right to left, Latin first: WinUI lays the line out left to right (382/382: its left end). Which end Uno
 	//     draws its start at follows the line's base direction, so these rows read it from the ink ("Drawn").
 	//   PasswordBox, revealed, varies with the state rather than the text: left to right Latin 454/454 0/454 0/454 454/454,
@@ -79,7 +80,7 @@ public class Given_TextBox_LongLineStart
 	[DataRow("RichEditBox", true, "Hebrew", "Right")]
 	[DataRow("RichEditBox", false, "Arabic", "Right")]
 	[DataRow("RichEditBox", true, "Arabic", "Right")]
-	[DataRow("RichEditBox", false, "HebrewFirst", "Left")]
+	[DataRow("RichEditBox", false, "FlaggedHebrewFirst", "Right")]
 	[DataRow("RichEditBox", true, "HebrewFirst", "AfterFirstWord")]
 	[DataRow("PasswordBox", false, "Latin", "Left")]
 	[DataRow("PasswordBox", true, "Latin", "Left")]
@@ -104,6 +105,7 @@ public class Given_TextBox_LongLineStart
 			"LatinFirst" => LatinFirst,
 			_ => HebrewFirst,
 		};
+		var rightToLeftParagraph = kind == "FlaggedHebrewFirst";
 		// Which end of the line its start is at. "AfterFirstWord": a line that starts with a right-to-left word laid out left to
 		// right starts at that word's right edge, the word being at the line's left end; the view's left edge is there.
 		var startsAtRight = startsAt == "Right" || (startsAt == "Drawn" && await IsStartDrawnAtRight(text, rightToLeftBox));
@@ -122,9 +124,9 @@ public class Given_TextBox_LongLineStart
 		{
 			await Check("at load");
 
-			SetText(box, "x");
+			SetText(box, "x", rightToLeftParagraph);
 			await Settle(scrollViewer);
-			SetText(box, text);
+			SetText(box, text, rightToLeftParagraph);
 			await Check("after its text is set");
 
 			box.Focus(FocusState.Programmatic);
@@ -149,7 +151,7 @@ public class Given_TextBox_LongLineStart
 			WindowHelper.WindowContent = null;
 		}
 
-		Task<(Control box, ScrollViewer scrollViewer, Button other)> Load() => LoadBox(control, rightToLeftBox, text);
+		Task<(Control box, ScrollViewer scrollViewer, Button other)> Load() => LoadBox(control, rightToLeftBox, text, rightToLeftParagraph);
 	}
 
 	// The view a box opens on, and the one after a text set from code, is there by the first frame: that scroll doesn't
@@ -382,7 +384,7 @@ public class Given_TextBox_LongLineStart
 		}
 	}
 
-	private static Control CreateBox(string control, bool rightToLeftBox, string text)
+	private static Control CreateBox(string control, bool rightToLeftBox, string text, bool rightToLeftParagraph = false)
 	{
 		Control created = control switch
 		{
@@ -391,20 +393,22 @@ public class Given_TextBox_LongLineStart
 			_ => new PasswordBox { Width = 260, FontSize = 20, PasswordRevealMode = PasswordRevealMode.Visible },
 		};
 		created.FlowDirection = rightToLeftBox ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
-		SetText(created, text);
+		SetText(created, text, rightToLeftParagraph);
 		return created;
 	}
 
-	private static async Task<(Control box, ScrollViewer scrollViewer, Button other)> LoadBox(string control, bool rightToLeftBox, string text)
+	private static async Task<(Control box, ScrollViewer scrollViewer, Button other)> LoadBox(string control, bool rightToLeftBox, string text, bool rightToLeftParagraph = false)
 	{
-		var created = CreateBox(control, rightToLeftBox, text);
+		var created = CreateBox(control, rightToLeftBox, text, rightToLeftParagraph);
 		var other = new Button { Content = "other" };
 		WindowHelper.WindowContent = new StackPanel { Width = 400, FlowDirection = FlowDirection.LeftToRight, Children = { created, other } };
 		await WindowHelper.WaitForLoaded(created);
 		return (created, FindDescendants<ScrollViewer>(created).First(), other);
 	}
 
-	private static void SetText(Control target, string value)
+	// rightToLeftParagraph flags a RichEditBox's paragraph right to left (ITextParagraphFormat.RightToLeft), which text set
+	// from code doesn't get.
+	private static void SetText(Control target, string value, bool rightToLeftParagraph = false)
 	{
 		switch (target)
 		{
@@ -413,6 +417,10 @@ public class Given_TextBox_LongLineStart
 				break;
 			case RichEditBox richEditBox:
 				richEditBox.Document.SetText(Microsoft.UI.Text.TextSetOptions.None, value);
+				if (rightToLeftParagraph)
+				{
+					richEditBox.Document.GetRange(0, value.Length).ParagraphFormat.RightToLeft = Microsoft.UI.Text.FormatEffect.On;
+				}
 				break;
 			case PasswordBox passwordBox:
 				passwordBox.Password = value;
