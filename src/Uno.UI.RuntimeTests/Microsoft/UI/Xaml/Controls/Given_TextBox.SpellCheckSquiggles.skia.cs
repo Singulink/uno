@@ -127,7 +127,8 @@ public partial class Given_TextBox
 		var root = new Border { Width = 520, Height = 260, Background = new SolidColorBrush(Colors.White), Child = child };
 		await UITestHelper.Load(root);
 		await WindowHelper.WaitForIdle();
-		await UITestHelper.WaitForRender();
+		// A CPU adapter (WebGPU on lavapipe) can take over a second for a first frame with thousands of squiggles.
+		await UITestHelper.WaitForRender(timeoutMS: 10_000);
 		return root;
 	}
 
@@ -373,9 +374,8 @@ public partial class Given_TextBox
 		{
 			UnicodeText.SpellCheckingServiceOverrideForTesting = new PickedWordsSpellCheckingService(IsAnyWord);
 			// The same text without squiggles and with ~3,000. The record count is the exact check: a scroll step records no
-			// squiggle. The bytes catch what a record would cost (100 MB under WebGPU at this size, 10 MB at 200,000
-			// characters on Skia), not a tight bound: a whole scroll step's UI-thread bytes vary from about 50 KB to 1 MB
-			// from run to run on a busy machine, in either box, with no squiggle recorded.
+			// squiggle. Under WebGPU a record also shows in the step's bytes (0.7 to 2.9 MB at this size); on Skia it
+			// allocates next to nothing.
 			var text = LoremText(20_000);
 			var off = await MeasureScrollStepBytes(text, spellCheck: false);
 			var on = await MeasureScrollStepBytes(text, spellCheck: true);
@@ -397,20 +397,34 @@ public partial class Given_TextBox
 			await LoadSquiggleRoot(box);
 			var scrollViewer = box.FindVisualChildByType<ScrollViewer>();
 			await UITestHelper.WaitForRender();
+			var bitmap = new Microsoft.UI.Xaml.Media.Imaging.RenderTargetBitmap();
+			await bitmap.RenderAsync(box);
 			using var records = new SquiggleRecordCounter();
-			var fewest = long.MaxValue;
+			var most = 0L;
 			for (var step = 1; step <= 8; step++)
 			{
+				// The step, its layout and a draw of the box, all inside the window on this thread. A frame isn't waited for in
+				// it: it would also count whatever else the window does then, which varies from about 0.4 to 8 MB on Linux.
 				var before = GC.GetAllocatedBytesForCurrentThread();
 				scrollViewer.ChangeView(null, step * 60, null, disableAnimation: true);
-				await WindowHelper.WaitForIdle();
-				await UITestHelper.WaitForRender();
-				fewest = Math.Min(fewest, GC.GetAllocatedBytesForCurrentThread() - before);
+				box.UpdateLayout();
+				var draw = bitmap.RenderAsync(box);
+				most = Math.Max(most, GC.GetAllocatedBytesForCurrentThread() - before);
+				Assert.AreEqual(step * 60, scrollViewer.VerticalOffset, "the step scrolled the box");
+				if (!OperatingSystem.IsBrowser())
+				{
+					// The browser reads the pixels back asynchronously; the desktop draws before RenderAsync returns.
+					Assert.AreEqual(global::Windows.Foundation.AsyncStatus.Completed, draw.Status, "the box was drawn inside the window");
+				}
+				await draw;
 			}
+			// The frames after the steps count too.
+			await WindowHelper.WaitForIdle();
+			await UITestHelper.WaitForRender();
 			Assert.AreEqual(0, records.Count, "a scroll step records no squiggle");
 			WindowHelper.WindowContent = null;
 			await WindowHelper.WaitForIdle();
-			return fewest;
+			return most;
 		}
 	}
 
