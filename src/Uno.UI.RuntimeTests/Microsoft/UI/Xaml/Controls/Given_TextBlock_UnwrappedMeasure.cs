@@ -51,7 +51,9 @@ public class Given_TextBlock_UnwrappedMeasure
 				var fresh = Configure(new TextBlock { Text = text }, placement);
 				reference.Children.Clear();
 				reference.Children.Add(fresh);
-				await WindowHelper.WaitForIdle();
+				// WinUI lays out on its next frame, which an idle callback can precede: wait for the layout pass that measures
+				// the reference, the same pass that measures the block.
+				await WindowHelper.WaitFor(() => fresh.DesiredSize.Width > 0);
 
 				Assert.AreEqual(fresh.DesiredSize, block.DesiredSize, $"{words} words: the desired size of the text, after it was laid out at {block.ActualWidth}");
 			}
