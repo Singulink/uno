@@ -23,6 +23,9 @@ namespace Microsoft.UI.Xaml.Controls
 
 		private readonly ManagedWeakReference _host;
 		private bool _isPasswordRevealed;
+		// The FlowDirection last read for the paragraph direction, as CTextBoxView's m_nFlowDirection: one that falls back
+		// and returns between two reads (out of the tree, say) is never seen.
+		private FlowDirection _flowDirection;
 		private static readonly bool _useInvisibleNativeTextView = OperatingSystem.IsBrowser() || DeviceTargetHelper.IsUIKit();
 
 		public TextBoxView(ITextBoxViewHost host)
@@ -97,6 +100,16 @@ namespace Microsoft.UI.Xaml.Controls
 			DisplayBlock.FlowDirection = host.FlowDirection;
 		}
 
+		// Called as the TextBox is measured, as CTextBoxView compares its FlowDirection at layout: a FlowDirection change
+		// measures it again (AffectsMeasure).
+		internal void FollowFlowDirection()
+		{
+			if (Host is { } host && host.FlowDirection != _flowDirection)
+			{
+				ApplyForcedDirection(host);
+			}
+		}
+
 		internal void SetWrapping()
 		{
 			if (Host is { } host)
@@ -110,6 +123,22 @@ namespace Microsoft.UI.Xaml.Controls
 			if (Host is { } host)
 			{
 				DisplayBlock.TextReadingOrder = host.TextReadingOrder;
+				ApplyForcedDirection(host);
+			}
+		}
+
+		// A reading order other than DetectFromContent sets the direction a TextBox keeps for text without a strong character
+		// (TextBlock.ContentAlignmentRule) to its FlowDirection's, when the order, the FlowDirection or the TextAlignment
+		// changes, as CTextBoxView sets RichEdit's paragraph direction then (TextBoxView.cpp, OnBidiOptionsChanged and
+		// UpdateDefaultParagraphFormat's PFM_RTLPARA; a FlowDirection counts as the box lays out). Strong characters change
+		// it again, and a return to DetectFromContent keeps it.
+		// It reads the FlowDirection whatever the order, as OnBidiOptionsChanged reads its formatting.
+		private void ApplyForcedDirection(ITextBoxViewHost host)
+		{
+			_flowDirection = host.FlowDirection;
+			if (host.TextReadingOrder is not TextReadingOrder.DetectFromContent)
+			{
+				DisplayBlock.SetTextBoxContentRightToLeft(host.FlowDirection is FlowDirection.RightToLeft);
 			}
 		}
 
@@ -257,6 +286,7 @@ namespace Microsoft.UI.Xaml.Controls
 			if (Host is { } host)
 			{
 				DisplayBlock.TextAlignment = host.TextAlignment;
+				ApplyForcedDirection(host);
 			}
 		}
 	}

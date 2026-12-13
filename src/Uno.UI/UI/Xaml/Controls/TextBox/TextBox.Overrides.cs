@@ -1,6 +1,7 @@
 #nullable enable
 
 using Microsoft.UI.Xaml.Input;
+using Windows.Foundation;
 
 namespace Microsoft.UI.Xaml.Controls;
 
@@ -62,4 +63,11 @@ partial class TextBox
 	}
 
 	internal override bool IsDelegatingFocusToTemplateChild() => _core.IsDelegatingFocusToTemplateChild();
+
+	protected override Size MeasureOverride(Size availableSize)
+	{
+		_core.TextBoxView?.FollowFlowDirection();
+
+		return base.MeasureOverride(availableSize);
+	}
 }
