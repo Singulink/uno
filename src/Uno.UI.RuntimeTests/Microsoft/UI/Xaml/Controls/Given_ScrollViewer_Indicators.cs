@@ -319,7 +319,9 @@ public class Given_ScrollViewer_Indicators
 
 		// A finger then rests on the panning thumb when the hide would start, which keeps the indicators.
 		finger.Press(thumb.GetAbsoluteBounds().GetCenter());
+#if HAS_UNO // IsPointerOver isn't public on WinUI.
 		Assert.IsTrue(bar.IsPointerOver, "The finger should be over the scrollbar.");
+#endif
 		await Task.Delay(1000);
 		Assert.AreEqual(ScrollingIndicatorMode.TouchIndicator, bar.IndicatorMode, "The indicators should stay while the finger rests on the scrollbar.");
 
