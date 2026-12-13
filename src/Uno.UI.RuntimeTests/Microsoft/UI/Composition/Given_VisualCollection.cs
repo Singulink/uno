@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
-using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using Microsoft.UI;
 using Microsoft.UI.Composition;
@@ -309,7 +308,7 @@ public class Given_VisualCollection
 		Assert.AreSame(panel.Visual, x.Visual.Parent);
 	}
 
-	// Runs the step; when the collection refuses the element (COMException 0x800F1000), checks that the parents list the same
+	// Runs the step; when the collection refuses the element (0x800F1000), checks that the parents list the same
 	// children and visuals as before and returns true. Any other exception fails the test.
 	private static bool IsRefusedWithNothingMoved(Action step, params Panel[] parents)
 	{
@@ -319,7 +318,7 @@ public class Given_VisualCollection
 			step();
 			return false;
 		}
-		catch (COMException e) when (e.HResult == unchecked((int)0x800F1000))
+		catch (Exception e) when (e.HResult == unchecked((int)0x800F1000))
 		{
 			for (var i = 0; i < parents.Length; i++)
 			{
