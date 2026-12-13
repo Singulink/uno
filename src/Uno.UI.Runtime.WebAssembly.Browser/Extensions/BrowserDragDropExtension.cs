@@ -255,7 +255,8 @@ namespace Uno.UI.Runtime
 					var image = files[0];
 					package.SetDataProvider(
 						StandardDataFormats.Bitmap,
-						async ct => RandomAccessStreamReference.CreateFromFile((IStorageFile)(await RetrieveFiles(ct, id, image.id)).Single()));
+						async ct => RandomAccessStreamReference.CreateFromFile((IStorageFile)((await RetrieveFiles(ct, id, image.id)).SingleOrDefault()
+							?? throw new InvalidOperationException("The dropped image could not be read: the browser gave no file for it."))));
 				}
 			}
 
@@ -296,7 +297,9 @@ namespace Uno.UI.Runtime
 		{
 			var infosRaw = await NativeMethods.RetrieveFilesAsync(id, itemsIds);
 			var infos = JsonHelper.Deserialize<NativeStorageItemInfo[]>(infosRaw, DragDropSerializationContext.Default);
-			var items = infos.Select(StorageFile.GetFromNativeInfo).ToList();
+			var items = infos
+				.Select(info => info.IsFile ? (IStorageItem)StorageFile.GetFromNativeInfo(info) : StorageFolder.GetFromNativeInfo(info, null))
+				.ToList();
 
 			return items;
 		}
