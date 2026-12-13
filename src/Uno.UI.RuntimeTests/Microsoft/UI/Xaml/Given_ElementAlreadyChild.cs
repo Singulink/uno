@@ -492,7 +492,8 @@ public class Given_ElementAlreadyChild
 	[MethodImpl(MethodImplOptions.NoInlining)]
 	private static WeakReference PutInThrowawayPanel(UIElement x) => new WeakReference(new StackPanel { Children = { x } });
 
-	private static async Task CollectOrSkip(WeakReference oldParent)
+	// The rows that call this are about a parent that was garbage-collected, so they force a collection.
+	private static async Task CollectOldParent(WeakReference oldParent)
 	{
 		for (var i = 0; i < 10 && oldParent.IsAlive; i++)
 		{
@@ -502,10 +503,7 @@ public class Given_ElementAlreadyChild
 			await Task.Delay(50);
 		}
 
-		if (oldParent.IsAlive)
-		{
-			Assert.Inconclusive("The old parent could not be collected.");
-		}
+		Assert.IsFalse(oldParent.IsAlive, "The old parent was not collected.");
 	}
 
 	[TestMethod]
@@ -515,7 +513,7 @@ public class Given_ElementAlreadyChild
 		var p = new StackPanel { Name = "p" };
 		await Host(p);
 		var oldParent = PutInThrowawayPanel(x);
-		await CollectOrSkip(oldParent);
+		await CollectOldParent(oldParent);
 
 		p.Children.Add(x);
 
