@@ -52,7 +52,8 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// short: lines of 25-45 characters, a blank line every 6th. wrapped: paragraphs of 520-680 characters. mixed: Arabic
 		// and Hebrew lines, tabs and a final line break. spaces: lines ending in spaces. empty: runs of empty paragraphs.
 		// long: one paragraph, and a short one after it. symbols: paragraphs that start with a symbol from a fallback font
-		// (after a CJK paragraph, whose font a symbol could carry on), an emoji, and a combining mark.
+		// (after a CJK paragraph, whose font a symbol could carry on), an emoji, and a combining mark. fractional: short's lines,
+		// at a font size whose line heights a float can't sum exactly.
 		internal static string BlockStackText(string kind, int length)
 		{
 			if (kind == "long")
@@ -182,19 +183,24 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 			return values;
 		}
 
-		// Equal on the desktop. In the browser the fallback fonts have fractional line heights, and a block's tops (a double
-		// sum of the blocks above added to the block's own float tops) and a whole layout's (its double sum rounded to a float
-		// once) then round apart, by far less than a thousandth of a pixel; drawn coordinates are printed to a thousandth,
-		// so one can print a step apart.
+		// Where the line heights don't sum exactly in a float (a fractional font size, some fallback fonts on Apple platforms
+		// and Android), a whole layout and a block stack round their tops apart. A whole layout keeps each line's bottom, the
+		// exact sum rounded to a float, and takes the line's height off in float: up to 1.5 float steps from the exact sum, the
+		// bottom being possibly a power of two higher. A block's top is the exact sum of the blocks above plus its own top,
+		// worked out the same way at a smaller magnitude. A baseline or a rect's bottom adds one more float addition. So layout
+		// numbers are compared within 4 float steps at their magnitude, and in the browser within a thousandth of a pixel.
+		// Drawn coordinates are printed to a thousandth, so one can print a step apart.
+		private const int LayoutFloatSteps = 4;
+
 		internal static double LayoutTolerance => OperatingSystem.IsBrowser() ? 0.001 : 0;
 
 		internal static double DrawTolerance => OperatingSystem.IsBrowser() ? 0.0015 : 0;
 
-		// Indices, counts and flags must be equal, and numbers within the tolerance.
+		// Indices, counts and flags must be equal, and numbers within the tolerance (or the float steps at their magnitude).
 		[System.Text.RegularExpressions.GeneratedRegex(@"-?\d+(\.\d+)?(E[-+]?\d+)?")]
 		private static partial System.Text.RegularExpressions.Regex Number();
 
-		internal static bool SameUpToRounding(string whole, string stack, double tolerance)
+		internal static bool SameUpToRounding(string whole, string stack, double tolerance, int floatSteps = 0)
 		{
 			if (whole == stack)
 			{
@@ -212,7 +218,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 			for (var i = 0; i < w.Count; i++)
 			{
 				var (a, b) = (double.Parse(w[i].Value, CultureInfo.InvariantCulture), double.Parse(s[i].Value, CultureInfo.InvariantCulture));
-				if (Math.Abs(a - b) > tolerance)
+				if (Math.Abs(a - b) > Math.Max(tolerance, floatSteps * FloatStep(Math.Max(Math.Abs(a), Math.Abs(b)))))
 				{
 					return false;
 				}
@@ -228,7 +234,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 			{
 				var w = i < whole.Count ? whole[i] : "<none>";
 				var s = i < stack.Count ? stack[i] : "<none>";
-				if (!SameUpToRounding(w, s, tolerance ?? LayoutTolerance))
+				if (!SameUpToRounding(w, s, tolerance ?? LayoutTolerance, LayoutFloatSteps))
 				{
 					differences.Add($"whole [{w}]\n  stack [{s}]");
 				}
@@ -253,12 +259,13 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		[DataRow("short", 1024, 20000)]
 		[DataRow("symbols", 64, 2000)]
 		[DataRow("symbols", 1, 2000)]
+		[DataRow("fractional", 64, 2000)]
 		public async Task When_Multiline_Then_Layout_Equals_Whole_Text(string kind, int blockLength, int size)
 		{
 			using var _ = BlockLength(blockLength);
 			try
 			{
-				await AssertEqualToWholeThroughEdits(kind, BlockStackText(kind, size), null);
+				await AssertEqualToWholeThroughEdits(kind, BlockStackText(kind, size), kind == "fractional" ? box => box.FontSize = 14.3 : null);
 			}
 			finally
 			{
