@@ -228,6 +228,7 @@ public class Given_TextMirror
 	// comes from a plain block and the presenter's inset from the same flyout on a left-to-right block, so the expectation
 	// holds with any font. WinUI's x, measured with its 105 px text, is the last column, asserted on WinUI.
 	[TestMethod]
+	[RequiresFullWindow]
 	[RequiresScaling(1f)]
 	[DataRow(HorizontalAlignment.Stretch, 50, 0, 332)]
 	[DataRow(HorizontalAlignment.Stretch, 0, 50, 282)]
