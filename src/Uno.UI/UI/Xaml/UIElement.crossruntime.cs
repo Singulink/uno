@@ -78,7 +78,7 @@ namespace Microsoft.UI.Xaml
 				return;
 			}
 
-			// Before an old parent lets go below: AddChild rejects that index too, which would leave the element released.
+			// Before an old parent lets go below, so that nothing moves.
 			if (!indexInRange)
 			{
 				throw new ArgumentOutOfRangeException("index");
