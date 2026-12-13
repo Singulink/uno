@@ -246,6 +246,47 @@ public class Given_ElementAlreadyChild
 		AssertChildren(q, x);
 	}
 
+	// WinUI checks the index before the element's parent (PresentationFrameworkCollection::InsertAt and SetAt,
+	// ItemCollection::InsertAt and SetAt), so an index out of range is reported as such, and nothing moves.
+	[TestMethod]
+	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/26954")]
+	[DataRow("Children.InsertPastEnd")]
+	[DataRow("Children.InsertNegative")]
+	[DataRow("Children.Indexer")]
+	[DataRow("Items.InsertPastEnd")]
+	[DataRow("Items.InsertNegative")]
+	[DataRow("Items.Indexer")]
+	public async Task When_The_Index_Is_Out_Of_Range_And_The_Element_Has_A_Parent(string operation)
+	{
+		var x = B("x");
+		var c = B("c");
+		var i0 = B("i0");
+		var q = new StackPanel { Name = "q", Children = { x } };
+		var p = new StackPanel { Name = "p", Children = { c } };
+		var items = new ItemsControl { Items = { i0 } };
+		await Host(q, p, items);
+
+		Assert.ThrowsExactly<ArgumentOutOfRangeException>(() =>
+		{
+			switch (operation)
+			{
+				case "Children.InsertPastEnd": p.Children.Insert(2, x); break;
+				case "Children.InsertNegative": p.Children.Insert(-1, x); break;
+				case "Children.Indexer": p.Children[1] = x; break;
+				case "Items.InsertPastEnd": items.Items.Insert(2, x); break;
+				case "Items.InsertNegative": items.Items.Insert(-1, x); break;
+				default: items.Items[1] = x; break;
+			}
+		});
+
+		AssertChildren(q, x);
+		AssertParent(q, x);
+		AssertChildren(p, c);
+		AssertParent(p, c);
+		Assert.AreEqual(1, items.Items.Count);
+		Assert.AreSame(i0, items.Items[0]);
+	}
+
 	[TestMethod]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/26954")]
 	public async Task When_ItemsControl_Item_Is_Set_To_Itself()

@@ -23,7 +23,7 @@ namespace Microsoft.UI.Xaml.Controls
 
 		public void Insert(int index, UIElement item)
 		{
-			UIElement.EnsureCanBeChild(item);
+			UIElement.EnsureCanBeChild(item, indexInRange: (uint)index <= (uint)Count);
 			InsertCore(index, item);
 			OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Add, item, index));
 		}

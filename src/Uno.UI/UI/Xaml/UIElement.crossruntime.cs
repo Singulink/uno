@@ -70,11 +70,18 @@ namespace Microsoft.UI.Xaml
 		// Throws as WinUI's CDOCollection::PreAddToCollection does when another element lists the child; WinUI's indexer
 		// reaches it too, as its SetAt inserts the new element before it removes the old one. An old parent outside the
 		// live tree lets go instead (Uno doesn't depend on GC timing), unless an ItemsControl still lists the child.
-		internal static void EnsureCanBeChild(UIElement child)
+		// An insert index out of range is reported as such (WinUI checks it first, PresentationFrameworkCollection::InsertAt).
+		internal static void EnsureCanBeChild(UIElement child, bool indexInRange = true)
 		{
 			if (child?._visual?.Parent is null || child.GetParentElement() is not { } parent)
 			{
 				return;
+			}
+
+			// Before an old parent lets go below: AddChild rejects that index too, which would leave the element released.
+			if (!indexInRange)
+			{
+				throw new ArgumentOutOfRangeException("index");
 			}
 
 			// A list that still lists the element would claim it back when it regenerates its containers.
