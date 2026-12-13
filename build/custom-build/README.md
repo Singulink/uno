@@ -23,6 +23,7 @@
 Changes this build carries that aren't pull requests to Uno yet. Each is cherry-picked with `-x` after the fix-ups.
 
 - **HotDesign compatibility** (branch `dev/mikernet/hotdesign-viewextensions-compat` in `https://github.com/mikernet/uno.git`, two commits). It restores `Uno.UI.Extensions.ViewExtensions` in `Uno.UI`, because the HotDesign build the Uno.Sdk pins (2.0.1) still calls it there. It will be dropped once Uno pins a HotDesign built after the helpers moved to `Uno.UI.Extras`.
+- **Bootstrapper fixes for .NET 10** (`src/Uno.Sdk/packages.json`, one commit). The `WasmBootstrap` group for `net10.0` is pinned to `10.1.2-singulink.1`: Uno.Wasm.Bootstrap 10.1.1 with unoplatform/Uno.Wasm.Bootstrap#1150, #1151 and #1152 picked (branch `custom/10.1` in `https://github.com/mikernet/Uno.Wasm.Bootstrap`). Those packages are published to the same feed as this build. It will be dropped once Uno pins a bootstrapper release that has the three fixes.
 
 ## Running it
 

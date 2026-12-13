@@ -32,7 +32,8 @@ The packages are on a public NuGet feed, `https://nuget.singulink.com/index.json
 Then restore and rebuild. The app restores the same way on every machine, build servers included.
 
 - **Which `N`:** the versions on the feed are listed at `https://nuget.singulink.com/flatcontainer/uno.winui/index.json`. Take the newest. A published version never changes.
-- **Don't map `Uno.*` to the feed** with package source mapping. The feed has only the packages this repository builds; Uno's others (Uno.Toolkit, Uno.Extensions, Uno.Resizetizer and so on) still come from nuget.org.
+- **Don't map `Uno.*` to the feed** with package source mapping. The feed has only this build's packages; Uno's others (Uno.Toolkit, Uno.Extensions, Uno.Resizetizer and so on) still come from nuget.org.
+- **WebAssembly bootstrapper:** the feed also has `Uno.Wasm.Bootstrap`, `Uno.Wasm.Bootstrap.DevServer` and `Uno.Wasm.Bootstrap.Server` at `10.1.2-singulink.1`. That is Uno.Wasm.Bootstrap 10.1.1 with three fixes proposed to Uno (unoplatform/Uno.Wasm.Bootstrap#1150, #1151 and #1152). `Uno.Sdk` `7.2.0-singulink.4` and later pins them for .NET 10 WebAssembly apps, so they restore from the feed with nothing to set. An app that does map package IDs to feeds must also map `Uno.Wasm.Bootstrap` and `Uno.Wasm.Bootstrap.*` to `singulink-uno`.
 - **Nothing on the machine is overwritten.** The packages restore into the normal NuGet cache, like any other package, and clearing the cache is harmless.
 - **Going back:** put Uno's own version back in `global.json` and rebuild.
 
@@ -41,6 +42,7 @@ Then restore and rebuild. The app restores the same way on every machine, build 
 | Symptom | Cause and fix |
 | --- | --- |
 | Restore can't find `Uno.Sdk` or another Uno package at `7.2.0-singulink.N` (`NU1101`, `NU1102`, or an SDK resolver error) | The app's `nuget.config` doesn't list the feed, or that version isn't on it. |
+| A WebAssembly app can't restore `Uno.Wasm.Bootstrap` or `Uno.Wasm.Bootstrap.DevServer` at `10.1.2-singulink.1` (`NU1102`) | The app's `nuget.config` maps package IDs to feeds, and the bootstrapper packages aren't mapped to `singulink-uno`. Map `Uno.Wasm.Bootstrap` and `Uno.Wasm.Bootstrap.*` to it. |
 | An app throws `MissingMethodException` or `TypeLoadException` from Uno code | It mixes Uno packages of different versions, for example from a package reference that pins its own. Every Uno package should resolve to the same `7.2.0-singulink.N`. |
 | An app still behaves as if a fix is missing | Check the Uno version the app restored (`obj\project.assets.json`). On Android, uninstall the app from the device, then Rebuild. |
 
