@@ -96,18 +96,28 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 				Assert.AreEqual(plainBoxes[i].right - plainBoxes[i].left + (IsSpaced(i) ? gap : 0), boxes[i].right - boxes[i].left, 0.01, $"selection width of character {i}" + dump);
 			}
 
-			// The glyphs are drawn one gap further right per character to their left, in either direction.
-			Assert.AreEqual(gaps.Length, glyphs.Length, "glyph count" + dump);
+			// The glyphs are drawn one gap further right per character to their left, in either direction. A font may draw a
+			// letter in more than one glyph (the browser's Arabic fallback draws a beh's dots apart), which all move with it:
+			// then the shifts hold per run of glyphs that move alike.
+			Assert.AreEqual(plainGlyphs.Length, glyphs.Length, "glyph count" + dump);
+			var moved = Enumerable.Range(0, glyphs.Length).Select(g => (int)Math.Round((glyphs[g] - plainGlyphs[g]) / gap)).ToArray();
 			for (var g = 0; g < glyphs.Length; g++)
 			{
-				Assert.AreEqual(plainGlyphs[g] + gaps[g] * gap, glyphs[g], 0.01, $"glyph {g} from the left" + dump);
+				Assert.AreEqual(plainGlyphs[g] + moved[g] * gap, glyphs[g], 0.01, $"glyph {g} from the left" + dump);
 			}
 
+			// A dropped glyph or a ligature would draw fewer glyphs than the characters that draw one.
+			Assert.IsTrue(glyphs.Length >= gaps.Length, "at least a glyph per character that draws one" + dump);
+			var oneGlyphPerCharacter = glyphs.Length == gaps.Length;
+			static string Runs(IEnumerable<int> xs) => string.Join(" ", xs.Where((x, i) => i == 0 || x != xs.ElementAt(i - 1)));
+			Assert.AreEqual(oneGlyphPerCharacter ? shifts : Runs(gaps), oneGlyphPerCharacter ? string.Join(" ", moved) : Runs(moved), "gaps each glyph moved" + dump);
+
 			// Between two neighbouring glyphs lies the left one's character and its gap, if it has one: a hit near either end
-			// of it lands on that character's two edges, the gap included, across a joined run too.
+			// of it lands on that character's two edges, the gap included, across a joined run too. Two glyphs that move alike
+			// may draw one letter, unless each draws its own.
 			for (var g = 0; g + 1 < glyphs.Length; g++)
 			{
-				if (gaps[g + 1] - gaps[g] > 1 || gap <= 1)
+				if (moved[g + 1] - moved[g] > 1 || gap <= 1 || (!oneGlyphPerCharacter && moved[g + 1] == moved[g]))
 				{
 					continue;
 				}
