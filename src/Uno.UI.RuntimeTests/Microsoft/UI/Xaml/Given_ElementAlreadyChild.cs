@@ -2,7 +2,6 @@ using System;
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -15,8 +14,8 @@ using static Private.Infrastructure.TestServices;
 
 namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml;
 
-// An element has one parent. Adding it to a second one through a children or items collection throws COMException
-// 0x800F1000 before anything changes, as on WinUI (measured natively). Content properties still move the element, as
+// An element has one parent. Adding it to a second one through a children or items collection throws 0x800F1000
+// before anything changes, as on WinUI (measured natively). Content properties still move the element, as
 // before: WinUI throws ArgumentException there, which is left to a follow-up.
 [TestClass]
 [RunsOnUIThread]
@@ -50,8 +49,28 @@ public class Given_ElementAlreadyChild
 
 	private static void AssertCollectionRejects(Action add)
 	{
-		var e = Assert.ThrowsExactly<COMException>(add);
-		Assert.AreEqual(E_ALREADY_CHILD, e.HResult);
+		Exception? error = null;
+		try
+		{
+			add();
+		}
+		catch (Exception e)
+		{
+			error = e;
+		}
+
+		AssertAlreadyChildError(error);
+	}
+
+	private static void AssertAlreadyChildError(Exception? error)
+	{
+#if HAS_UNO // WinUI uses COMException here, we use InvalidOperationException instead.
+		var expected = typeof(InvalidOperationException);
+#else
+		var expected = typeof(System.Runtime.InteropServices.COMException);
+#endif
+		Assert.AreEqual(expected, error?.GetType(), error?.ToString());
+		Assert.AreEqual(E_ALREADY_CHILD, error!.HResult);
 	}
 
 	private static void AssertChildren(Panel panel, params UIElement[] expected)
@@ -463,8 +482,7 @@ public class Given_ElementAlreadyChild
 		root.Children.Remove(q);
 		await WindowHelper.WaitFor(() => raised);
 
-		Assert.IsInstanceOfType<COMException>(error);
-		Assert.AreEqual(E_ALREADY_CHILD, error!.HResult);
+		AssertAlreadyChildError(error);
 		AssertChildren(p);
 		AssertChildren(q, x);
 	}

@@ -2,7 +2,6 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
-using System.Runtime.InteropServices;
 using Windows.Foundation;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -71,6 +70,7 @@ namespace Microsoft.UI.Xaml
 		// reaches it too, as its SetAt inserts the new element before it removes the old one. An old parent outside the
 		// live tree lets go instead (Uno doesn't depend on GC timing), unless an ItemsControl still lists the child.
 		// An insert index out of range is reported as such (WinUI checks it first, PresentationFrameworkCollection::InsertAt).
+		// WinUI reports this as a COMException with HRESULT 0x800F1000; Uno throws InvalidOperationException with it.
 		internal static void EnsureCanBeChild(UIElement child, bool indexInRange = true)
 		{
 			if (child?._visual?.Parent is null || child.GetParentElement() is not { } parent)
@@ -91,7 +91,7 @@ namespace Microsoft.UI.Xaml
 				return;
 			}
 
-			throw new COMException("Element is already the child of another element.", unchecked((int)0x800F1000));
+			throw new InvalidOperationException("Element is already the child of another element.") { HResult = unchecked((int)0x800F1000) };
 		}
 
 		// Whether the ItemsControl whose items host holds the element (as its own container, or within one) lists it.
