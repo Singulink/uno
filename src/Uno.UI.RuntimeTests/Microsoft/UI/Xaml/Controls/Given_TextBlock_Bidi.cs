@@ -943,7 +943,11 @@ public class Given_TextBlock_Bidi
 			var (host, bitmap) = await Show(sut);
 			var last = DrawnX(bitmap, Colors.Blue);
 			Assert.IsTrue(last.Max < InkX(bitmap, Colors.Red).Min, $"Precondition: the last character ({last}) is drawn leftmost.");
-			var rect = sut.TransformToVisual(host).TransformBounds(sut.ParsedText.GetRectForIndex(sut.Text.Length - 1));
+			// The engine's rect is physical, from the element's left edge, whether or not the element is mirrored: place it
+			// from the element's box, which a mirror leaves where it is.
+			var engine = sut.ParsedText.GetRectForIndex(sut.Text.Length - 1);
+			var box = sut.TransformToVisual(host).TransformBounds(new Windows.Foundation.Rect(0, 0, sut.RenderSize.Width, sut.RenderSize.Height));
+			var rect = new Windows.Foundation.Rect(box.X + engine.X, box.Y + engine.Y, engine.Width, engine.Height);
 
 			Assert.IsTrue(rect.Left <= last.Min + 3 && rect.Right >= last.Max - 3, $"The last character's rectangle ({rect}) should cover its ink ({last}).");
 		}
