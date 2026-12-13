@@ -47,30 +47,31 @@ namespace Uno.UI.Composition.Drawing;
 
 internal static class NotoFontFallbackService
 {
-	public static IFontFallbackService Instance { get; } = Create(CreateFontStreamProvider(IsPackagedAsync, AppDataUriEvaluator.OpenReadAsync, MarkNotPackaged), isPackaged: IsPackagedAsync);
+	public static IFontFallbackService Instance { get; } = Create(CreateFontStreamProvider(IsPackagedAsync, AppDataUriEvaluator.OpenReadAsync, MarkNotPackaged), isPackaged: IsPackagedAsync, setPackaged: SetPackaged);
 
 	/// <summary>
 	/// The browser's fallback, with the given source for the fonts' bytes (tests record what is fetched). <paramref name="isPackaged"/>
-	/// says which files the app ships, by file name: none by default.
+	/// says which files the app ships, by file name: none by default; <paramref name="setPackaged"/> changes that for a file.
 	/// </summary>
-	internal static IFontFallbackService Create(Func<string, FontWeight, FontStretch, FontStyle, CancellationToken, Task<Stream?>> fontStreamProvider, FallbackReachability? reachability = null, Func<string, Task<bool>>? isPackaged = null)
+	internal static IFontFallbackService Create(Func<string, FontWeight, FontStretch, FontStyle, CancellationToken, Task<Stream?>> fontStreamProvider, FallbackReachability? reachability = null, Func<string, Task<bool>>? isPackaged = null, Action<string, bool>? setPackaged = null)
 	{
 		// The text and emoji fonts come from the same host: one can't be reached, neither can the other. A file the app ships
 		// is read first, whatever the pause, and says nothing about the host.
 		reachability ??= new FallbackReachability(fileName: FileNameOf, isFallbackHost: IsFallbackHost);
 		isPackaged ??= static _ => Task.FromResult(false);
 		Func<string, Task<bool>> needsHost = async family => !await isPackaged(FileNameOf(family));
+		Action<string, bool>? setFamilyPackaged = setPackaged is null ? null : (family, packaged) => setPackaged(FileNameOf(family), packaged);
 		var coverage = FallbackFontMaps.CodepointsToFontFamilies
 			.Select(t => new FontFallbackCoverageRange(t.start, t.end, t.fonts))
 			.ToList();
 
-		var textService = new CoverageTableFontFallbackService(coverage, fontStreamProvider, reachability, needsHost);
+		var textService = new CoverageTableFontFallbackService(coverage, fontStreamProvider, reachability, needsHost, setFamilyPackaged);
 		var emojiCoverage = new List<FontFallbackCoverageRange>(EmojiFallbackData.Coverage.Length / 2);
 		for (var i = 0; i < EmojiFallbackData.Coverage.Length; i += 2)
 		{
 			emojiCoverage.Add(new FontFallbackCoverageRange(EmojiFallbackData.Coverage[i], EmojiFallbackData.Coverage[i + 1], [EmojiFallbackData.FontFamily]));
 		}
-		var emojiService = new CoverageTableFontFallbackService(emojiCoverage, fontStreamProvider, reachability, needsHost);
+		var emojiService = new CoverageTableFontFallbackService(emojiCoverage, fontStreamProvider, reachability, needsHost, setFamilyPackaged);
 		return new EmojiAwareFallbackService(textService, emojiService);
 	}
 
@@ -118,11 +119,13 @@ internal static class NotoFontFallbackService
 	}
 
 	// A packaged copy that couldn't be read isn't read again in the session.
-	private static void MarkNotPackaged(string file)
+	private static void MarkNotPackaged(string file) => SetPackaged(file, false);
+
+	private static void SetPackaged(string file, bool packaged)
 	{
 		lock (_packaged)
 		{
-			_packaged[file] = Task.FromResult(false);
+			_packaged[file] = Task.FromResult(packaged);
 		}
 	}
 
@@ -367,6 +370,9 @@ internal static class NotoFontFallbackService
 		/// <summary>A text font for a codepoint that U+FE0E asks to draw as text, or <c>null</c> when none has it.</summary>
 		public Task<string?> GetTextFontFamilyForCodepoint(int codepoint) => _textService.GetFontFamilyForCodepoint(codepoint);
 
+		/// <summary>The emoji font for a codepoint of an emoji sequence, whatever its default presentation, or <c>null</c>.</summary>
+		public Task<string?> GetEmojiFontFamilyForCodepoint(int codepoint) => _emojiService.GetFontFamilyForCodepoint(codepoint);
+
 		public Task<bool?> FetchFontFamily(string fontFamily)
 			=> fontFamily == EmojiFallbackData.FontFamily ? _emojiService.FetchFontFamily(fontFamily) : _textService.FetchFontFamily(fontFamily);
 
@@ -389,6 +395,14 @@ internal static class NotoFontFallbackService
 				_textService.MarkFailedToLoad(fontFamily);
 			}
 		}
+
+		public bool IsPackagedCopy(string fontFamily)
+			=> fontFamily == EmojiFallbackData.FontFamily ? _emojiService.IsPackagedCopy(fontFamily) : _textService.IsPackagedCopy(fontFamily);
+
+		public Task<bool> ReplacePackagedCopy(string fontFamily, Func<byte[], bool> isUsable, Action<string> replaced)
+			=> fontFamily == EmojiFallbackData.FontFamily
+				? _emojiService.ReplacePackagedCopy(fontFamily, isUsable, replaced)
+				: _textService.ReplacePackagedCopy(fontFamily, isUsable, replaced);
 
 		public Task<Stream?> GetFontStreamForFontFamily(
 			string fontFamily,
