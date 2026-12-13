@@ -557,11 +557,7 @@ public partial class Given_TextBox
 			var plain = CreateSquiggleBox(text.ToString(), multiline: true);
 			plain.IsSpellCheckEnabled = false;
 			await LoadSquiggleRoot(plain);
-			var plainBytes = GC.GetAllocatedBytesForCurrentThread();
-			plain.Text += " ok";
-			await WindowHelper.WaitForIdle();
-			await UITestHelper.WaitForRender();
-			plainBytes = GC.GetAllocatedBytesForCurrentThread() - plainBytes;
+			var plainBytes = await KeystrokeBytes(plain, await DrawOnce(plain));
 
 			var box = CreateSquiggleBox(text.ToString(), multiline: true);
 			await LoadSquiggleRoot(box);
@@ -571,12 +567,9 @@ public partial class Given_TextBox
 
 			// A keystroke that keeps every word: the strokes that fit are reused, and the cache is scanned a bounded number
 			// of times, not once per stroke that doesn't fit.
+			var bitmap = await DrawOnce(box);
 			var (builds, hits, scans) = (strokes.BuildCount, strokes.HitCount, strokes.ScanSteps);
-			var bytes = GC.GetAllocatedBytesForCurrentThread();
-			box.Text += " ok";
-			await WindowHelper.WaitForIdle();
-			await UITestHelper.WaitForRender();
-			bytes = GC.GetAllocatedBytesForCurrentThread() - bytes;
+			var bytes = await KeystrokeBytes(box, bitmap);
 			var rebuilt = strokes.BuildCount - builds;
 			var report = $"{rebuilt} strokes rebuilt, {strokes.HitCount - hits} reused, {strokes.ScanSteps - scans} scan steps, {bytes:N0} B against {plainBytes:N0} B with spell check off";
 			Assert.AreEqual(SpellCheckSquiggleStrokes.MaxCount, strokes.HitCount - hits, report);
@@ -599,6 +592,31 @@ public partial class Given_TextBox
 			UnicodeText.SpellCheckingServiceOverrideForTesting = null;
 			WindowHelper.WindowContent = null;
 			await WindowHelper.WaitForIdle();
+		}
+
+		static async Task<Microsoft.UI.Xaml.Media.Imaging.RenderTargetBitmap> DrawOnce(TextBox target)
+		{
+			var bitmap = new Microsoft.UI.Xaml.Media.Imaging.RenderTargetBitmap();
+			await bitmap.RenderAsync(target);
+			return bitmap;
+		}
+
+		// The keystroke, its layout and a draw of the box, all inside the window on this thread. A frame isn't waited for in
+		// it: it would also count whatever else the window does then, which varies from about 0 to 1.8 MB.
+		static async Task<long> KeystrokeBytes(TextBox target, Microsoft.UI.Xaml.Media.Imaging.RenderTargetBitmap bitmap)
+		{
+			var before = GC.GetAllocatedBytesForCurrentThread();
+			target.Text += " ok";
+			target.UpdateLayout();
+			var draw = bitmap.RenderAsync(target);
+			var bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+			if (!OperatingSystem.IsBrowser())
+			{
+				// The browser reads the pixels back asynchronously; the desktop draws before RenderAsync returns.
+				Assert.AreEqual(global::Windows.Foundation.AsyncStatus.Completed, draw.Status, "the box was drawn inside the window");
+			}
+			await draw;
+			return bytes;
 		}
 	}
 
@@ -757,7 +775,13 @@ public partial class Given_TextBox
 				using var mouse = injector.GetMouse();
 				var bounds = box.TransformToVisual(WindowHelper.XamlRoot.Content).TransformBounds(new Rect(0, 0, box.ActualWidth, box.ActualHeight));
 				mouse.MoveTo(new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2));
-				mouse.Wheel(-1200, steps: 10);
+				// A notch per frame: on iOS and macOS a wheel notch scrolls at once rather than animating, so ten notches
+				// injected together would move the text in a single frame.
+				for (var notch = 0; notch < 10; notch++)
+				{
+					mouse.Wheel(-120);
+					await UITestHelper.WaitForRender();
+				}
 			}
 			else
 			{
