@@ -10,6 +10,9 @@ namespace Microsoft.UI.Xaml.Controls;
 // editors' display blocks serve their TextBox, PasswordBox or RichEditBox the same way.
 partial class TextBlock : IGripperTextSurface
 {
+	// Explicit, so that UIElement.XamlRoot doesn't become virtual to implement it.
+	XamlRoot IGripperTextSurface.XamlRoot => XamlRoot!;
+
 	bool IGripperTextSurface.TryGetCaretRect(int index, bool isEnd, out Rect rect, out UIElement element)
 	{
 		rect = LayoutView.GetCaretRect(index, CaretThickness);
