@@ -146,6 +146,8 @@
 		<Compile Include="..\Uno.UI.Runtime.WebAssembly.Browser\UI\Xaml\Controls\WebView\WebViewFramePermissions.cs">
 			<Link>Windows_UI_XAML_Controls\WebView2Tests\WebViewFramePermissions.cs</Link>
 		</Compile>
+		<!-- Pure logic split out of the Android launcher file provider, which needs another app to open its files. -->
+		<Compile Include="..\Uno.WinRT\Storage\Internal\LauncherFileAccess.Android.cs" Link="Windows_Storage\LauncherFileAccess.Android.cs" />
 	</ItemGroup>
 	<ItemGroup>
 		<!--
