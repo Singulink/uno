@@ -36,9 +36,9 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 			var width = SUT.ActualWidth;
 
 			inner.Inlines.Add(new Run { Text = "cdefgh" });
-			await WindowHelper.WaitForIdle();
+			// WinUI can lay the edit out only some frames later.
+			await WindowHelper.WaitFor(() => SUT.ActualWidth > width + 10, timeoutMS: 5000, message: $"The added run widens the text from {width}");
 
-			Assert.IsTrue(SUT.ActualWidth > width + 10, $"The added run widens the text: {SUT.ActualWidth} after, {width} before");
 			SUT.SelectAll();
 			Assert.AreEqual("xabcdefgh", SUT.SelectedText);
 		}
@@ -54,9 +54,8 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 			var width = SUT.ActualWidth;
 
 			inner.Inlines.RemoveAt(1);
-			await WindowHelper.WaitForIdle();
+			await WindowHelper.WaitFor(() => SUT.ActualWidth < width - 10, timeoutMS: 5000, message: $"The removed run narrows the text from {width}");
 
-			Assert.IsTrue(SUT.ActualWidth < width - 10, $"The removed run narrows the text: {SUT.ActualWidth} after, {width} before");
 			SUT.SelectAll();
 			Assert.AreEqual("xab", SUT.SelectedText);
 		}
