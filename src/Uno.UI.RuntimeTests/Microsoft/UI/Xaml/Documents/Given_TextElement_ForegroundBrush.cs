@@ -20,6 +20,8 @@ using Rectangle = System.Drawing.Rectangle;
 namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Documents;
 
 // A text element's own brush changing in place (its Color, its Opacity, an animation) repaints the text that uses it.
+// The text controls that can show a Hyperlink take no pointer: while the pointer is over a link, WinUI draws it with
+// HyperlinkForegroundPointerOver instead of its Foreground (CHyperlink::UpdateForegroundColor), wherever the pointer rests.
 [TestClass]
 [RunsOnUIThread]
 public class Given_TextElement_ForegroundBrush
@@ -83,6 +85,7 @@ public class Given_TextElement_ForegroundBrush
 			FlowDirection = rightToLeft ? FlowDirection.RightToLeft : FlowDirection.LeftToRight,
 			HorizontalAlignment = HorizontalAlignment.Left,
 			VerticalAlignment = VerticalAlignment.Top,
+			IsHitTestVisible = false,
 		};
 		textBlock.Inlines.Add(CreateOwner(owner, brush, rightToLeft));
 		var host = new Border { Width = 300, Height = 60, Background = new SolidColorBrush(Colors.White), Child = textBlock };
@@ -164,8 +167,8 @@ public class Given_TextElement_ForegroundBrush
 			: new Run { Text = text, Foreground = brush, TextDecorations = global::Windows.UI.Text.TextDecorations.Underline };
 		var direction = rightToLeft ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
 		FrameworkElement control = richText
-			? new RichTextBlock { FontSize = 24, FlowDirection = direction, Blocks = { new Paragraph { Inlines = { inline } } } }
-			: new TextBlock { FontSize = 24, FlowDirection = direction, Inlines = { inline } };
+			? new RichTextBlock { FontSize = 24, FlowDirection = direction, IsHitTestVisible = false, Blocks = { new Paragraph { Inlines = { inline } } } }
+			: new TextBlock { FontSize = 24, FlowDirection = direction, IsHitTestVisible = false, Inlines = { inline } };
 		var host = new Border { Width = 300, Height = 60, Background = new SolidColorBrush(Colors.White), Child = control };
 		await UITestHelper.Load(host);
 
@@ -816,6 +819,7 @@ public class Given_TextElement_ForegroundBrush
 			Foreground = new SolidColorBrush(Colors.Black),
 			FlowDirection = direction,
 			Width = 300,
+			IsHitTestVisible = false,
 		};
 		if (page == Page.Overflow)
 		{
@@ -832,7 +836,7 @@ public class Given_TextElement_ForegroundBrush
 			return (border, richTextBlock, richTextBlock);
 		}
 
-		var overflow = new RichTextBlockOverflow { Width = 300, Height = 60, FlowDirection = direction };
+		var overflow = new RichTextBlockOverflow { Width = 300, Height = 60, FlowDirection = direction, IsHitTestVisible = false };
 		richTextBlock.OverflowContentTarget = overflow;
 		var overflowHost = new Border { Width = 300, Height = 60, Background = new SolidColorBrush(Colors.White), Child = overflow };
 		await UITestHelper.Load(new StackPanel { Background = new SolidColorBrush(Colors.White), Children = { richTextBlock, overflowHost } });
