@@ -38,15 +38,22 @@ partial class Given_Clipboard // setup and cleanup
 	[TestCleanup]
 	public async Task Cleanup()
 	{
-#if !DEBUG // when running in debug, we want to still be able to inspect the clipboard content after a test failure
-		Clipboard.Clear();
-#endif
-#if HAS_UNO
-		if (OperatingSystem.IsBrowser())
+		try
 		{
-			await RemoveBrowserClipboardStandInAsync();
-		}
+#if !DEBUG // when running in debug, we want to still be able to inspect the clipboard content after a test failure
+			Clipboard.Clear();
 #endif
+		}
+		finally
+		{
+#if HAS_UNO
+			// Removed even if Clear throws: the stand-in replaces navigator.clipboard for the whole page.
+			if (OperatingSystem.IsBrowser())
+			{
+				await RemoveBrowserClipboardStandInAsync();
+			}
+#endif
+		}
 		await Task.CompletedTask;
 	}
 }
@@ -2017,7 +2024,8 @@ partial class Given_Clipboard
 		=> Windows_UI_Xaml_Automation.WasmSemanticDomHelper.InvokeBrowserJs($"(function() {{ {body} }})()");
 
 	// Stands in for the browser clipboard. Without a user gesture, a real call can raise a permission prompt that
-	// never settles and takes focus from the page for the rest of the run. Writes succeed, reads are refused.
+	// never settles and takes focus from the page for the rest of the run. Writes succeed, reads are refused. Setup
+	// installs it for every test of the class on WebAssembly, so a round-trip test enabled there gets its refused reads.
 	private static void InstallBrowserClipboardStandIn()
 		=> InvokeJs(
 			"""
