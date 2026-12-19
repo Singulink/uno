@@ -179,6 +179,15 @@ namespace Windows.UI.Input
 			}
 
 			/// <summary>
+			/// Ends the gesture without raising anything, not even the end of a hold that started.
+			/// </summary>
+			public void Drop()
+			{
+				IsCompleted = true;
+				StopHoldingTimer();
+			}
+
+			/// <summary>
 			/// Makes this press part of a double-tap that another recognizer raised for two presses on the same element:
 			/// like on WinUI, it is neither a tap nor a double-tap, and it ends this recognizer's run of taps.
 			/// </summary>
@@ -386,6 +395,12 @@ namespace Windows.UI.Input
 			private void OnHoldingTimeElapsed()
 			{
 				StopHoldingTimer();
+				if (IsCompleted)
+				{
+					// Dropped (its owner left the tree) by a Holding handler of a deeper element raised from the same tick.
+					return;
+				}
+
 				TryUpdateHolding(timeElapsed: true);
 			}
 

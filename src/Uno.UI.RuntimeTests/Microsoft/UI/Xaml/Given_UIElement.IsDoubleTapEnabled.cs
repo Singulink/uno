@@ -998,8 +998,9 @@ public class Given_UIElement_IsDoubleTapEnabled
 		Assert.AreEqual("e.PointerPressed e.Tapped e.PointerPressed", actual, $"Log: {actual}"); // The second press is a double-tap, not a Tapped.
 	}
 
-	// The element leaves the tree during its manipulation (removed, or moved to the front with Remove then Add): the manipulation ends there,
-	// with one ManipulationCompleted and no delta after it.
+	// The element leaves the tree during its manipulation (removed, or moved to the front with Remove then Add): the manipulation ends there
+	// with no delta and no ManipulationCompleted, then or at the next press, which starts a new one. WinUI raises nothing either when it drops
+	// the element's tracker (CInputServices::CleanPointerElementObject); an element back in the tree keeps its tracker there, but no more moves.
 	[TestMethod]
 	[RunsOnUIThread]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/27529")]
@@ -1007,7 +1008,7 @@ public class Given_UIElement_IsDoubleTapEnabled
 	[DataRow(PointerDeviceType.Touch, false)]
 	[DataRow(PointerDeviceType.Mouse, true)]
 	[DataRow(PointerDeviceType.Touch, true)]
-	public async Task When_Element_Leaves_Tree_During_Manipulation_Then_It_Completes(PointerDeviceType type, bool readd)
+	public async Task When_Element_Leaves_Tree_During_Manipulation_Then_It_Ends_Silently(PointerDeviceType type, bool readd)
 	{
 		var log = new List<string>();
 		var element = new Border
@@ -1018,19 +1019,23 @@ public class Given_UIElement_IsDoubleTapEnabled
 			ManipulationMode = ManipulationModes.TranslateX,
 		};
 		var root = new Grid { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Children = { element } };
-		var left = false;
+		var phase = 0; // 0: first drag before the leave, 1: after the leave, 2: second drag
 		element.ManipulationStarted += (_, _) => log.Add("e.ManipulationStarted");
 		element.ManipulationDelta += (_, _) =>
 		{
-			log.Add("e.ManipulationDelta");
-			if (!left)
+			if (phase == 0)
 			{
-				left = true;
+				log.Add("e.ManipulationDelta");
+				phase = 1;
 				root.Children.Remove(element);
 				if (readd)
 				{
 					root.Children.Add(element);
 				}
+			}
+			else if (phase == 1)
+			{
+				log.Add("e.ManipulationDelta(late)");
 			}
 		};
 		element.ManipulationCompleted += (_, e) => log.Add(e.IsInertial ? "e.ManipulationCompleted(inertial)" : "e.ManipulationCompleted");
@@ -1043,18 +1048,197 @@ public class Given_UIElement_IsDoubleTapEnabled
 		var pointer = injector.GetPointer(type);
 		using (pointer as IDisposable)
 		{
-			pointer.Press(start);
-			for (var i = 1; i <= 6; i++)
+			await Drag(pointer, start);
+			phase = 2;
+			log.Add("|");
+
+			if (!readd)
 			{
-				pointer.MoveTo(new Point(start.X + 20 * i, start.Y));
-				await TestServices.WindowHelper.WaitForIdle();
+				root.Children.Add(element);
 			}
-			pointer.Release();
+			await TestServices.WindowHelper.WaitForIdle();
+			await Drag(pointer, start);
 		}
-		await TestServices.WindowHelper.WaitForIdle();
 
 		var actual = string.Join(" ", log);
-		Assert.AreEqual("e.ManipulationStarted e.ManipulationDelta e.ManipulationCompleted", actual, $"Log: {actual}");
+		Assert.AreEqual("e.ManipulationStarted e.ManipulationDelta | e.ManipulationStarted e.ManipulationCompleted", actual, $"Log: {actual}");
+	}
+
+	// A container recycled during its manipulation (its item removed by a ManipulationDelta handler): like an element that leaves the tree,
+	// its manipulation ends without a ManipulationCompleted, and the container's next press starts a new one.
+	[TestMethod]
+	[RunsOnUIThread]
+	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/27529")]
+	[DataRow(PointerDeviceType.Mouse)]
+	[DataRow(PointerDeviceType.Touch)]
+	public async Task When_ListView_Container_Recycled_During_Manipulation_Then_It_Ends_Silently(PointerDeviceType type)
+	{
+		var log = new List<string>();
+		var items = new ObservableCollection<string>(Enumerable.Range(0, 3).Select(i => $"Item {i}"));
+		var list = new ListView
+		{
+			Width = 300,
+			Height = 300,
+			ItemsSource = items,
+			HorizontalAlignment = HorizontalAlignment.Left,
+			VerticalAlignment = VerticalAlignment.Top,
+			ItemContainerStyle = new Style(typeof(ListViewItem)) { Setters = { new Setter(UIElement.ManipulationModeProperty, ManipulationModes.TranslateX) } },
+		};
+		var phase = 0; // 0: first drag before the removal, 1: after it, 2: second drag
+		var listened = new HashSet<ListViewItem>();
+		// The container's own handlers: a recycled container can be out of the list when it raises.
+		ListViewItem FirstContainer()
+		{
+			var container = list.ContainerFromIndex(0) as ListViewItem ?? throw new InvalidOperationException("The first item is not realized.");
+			if (listened.Add(container))
+			{
+				container.ManipulationStarted += (_, _) => log.Add("lvi.ManipulationStarted");
+				container.ManipulationDelta += (_, _) =>
+				{
+					if (phase == 0)
+					{
+						log.Add("lvi.ManipulationDelta");
+						phase = 1;
+						items.RemoveAt(0);
+					}
+					else if (phase == 1)
+					{
+						log.Add("lvi.ManipulationDelta(late)");
+					}
+				};
+				container.ManipulationCompleted += (_, _) => log.Add("lvi.ManipulationCompleted");
+			}
+
+			return container;
+		}
+
+		await UITestHelper.Load(list, x => x.IsLoaded);
+		await TestServices.WindowHelper.WaitForIdle();
+		var bounds = FirstContainer().GetAbsoluteBounds();
+		var start = new Point(bounds.X + 20, bounds.Y + bounds.Height / 2);
+
+		var injector = InputInjector.TryCreate() ?? throw new InvalidOperationException("Failed to init the InputInjector");
+		var pointer = injector.GetPointer(type);
+		using (pointer as IDisposable)
+		{
+			await Drag(pointer, start);
+			phase = 2;
+			log.Add("|");
+
+			items.Insert(0, "New item");
+			await TestServices.WindowHelper.WaitForIdle();
+			FirstContainer();
+			await Drag(pointer, start);
+		}
+
+		var actual = string.Join(" ", log);
+		Assert.AreEqual("lvi.ManipulationStarted lvi.ManipulationDelta | lvi.ManipulationStarted lvi.ManipulationCompleted", actual, $"Log: {actual}");
+	}
+
+	// The element leaves the tree during a touch hold, from its Holding handler or after it: like on WinUI, the hold ends with no Holding
+	// (Canceled), then or at the next press, and the next hold on the element is a new one.
+	[TestMethod]
+	[RunsOnUIThread]
+	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/27529")]
+	[DataRow(true)]
+	[DataRow(false)]
+	public async Task When_Element_Leaves_Tree_During_Hold_Then_It_Ends_Silently(bool fromHoldingHandler)
+	{
+		var log = new List<string>();
+		var element = new Border { Width = 100, Height = 50, Background = new SolidColorBrush(Microsoft.UI.Colors.Red) };
+		var root = new Grid { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Children = { element } };
+		var left = false;
+		element.Holding += (_, e) =>
+		{
+			log.Add($"e.Holding:{e.HoldingState}");
+			if (fromHoldingHandler && !left)
+			{
+				left = true;
+				root.Children.Remove(element);
+			}
+		};
+		element.Tapped += (_, _) => log.Add("e.Tapped");
+		element.DoubleTapped += (_, _) => log.Add("e.DoubleTapped");
+
+		await UITestHelper.Load(root);
+		var center = element.GetAbsoluteCenter();
+
+		var injector = InputInjector.TryCreate() ?? throw new InvalidOperationException("Failed to init the InputInjector");
+		var finger = injector.GetFinger();
+		using (finger as IDisposable)
+		{
+			finger.Press(center);
+			await UITestHelper.WaitFor(() => log.Count > 0, timeoutMS: 5000, message: "The element did not raise Holding.");
+			if (!fromHoldingHandler)
+			{
+				root.Children.Remove(element);
+			}
+			await TestServices.WindowHelper.WaitForIdle();
+			finger.Release();
+			await TestServices.WindowHelper.WaitForIdle();
+			log.Add("|");
+
+			root.Children.Add(element);
+			await TestServices.WindowHelper.WaitForIdle();
+			await finger.Hold(center, timerOnlyHoldingSource: element);
+			await TestServices.WindowHelper.WaitForIdle();
+		}
+
+		var actual = string.Join(" ", log);
+		Assert.AreEqual("e.Holding:Started | e.Holding:Started e.Holding:Completed", actual, $"Log: {actual}");
+	}
+
+#if HAS_UNO
+	// A list that shows a hold look (CanReorderItems) whose held item is removed while the finger is down: its container is recycled and
+	// its gesture dropped without a Holding Canceled, so the recycle clears the list's hold state, else the other items would keep the look.
+	[TestMethod]
+	[RunsOnUIThread]
+	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/27529")]
+	public async Task When_Held_ListView_Item_Removed_Then_List_Leaves_Hold_Look()
+	{
+		var items = new ObservableCollection<string>(Enumerable.Range(0, 3).Select(i => $"Item {i}"));
+		var list = new ListView
+		{
+			Width = 300,
+			Height = 300,
+			ItemsSource = items,
+			CanReorderItems = true,
+			AllowDrop = true,
+			HorizontalAlignment = HorizontalAlignment.Left,
+			VerticalAlignment = VerticalAlignment.Top,
+		};
+
+		await UITestHelper.Load(list, x => x.IsLoaded);
+		await TestServices.WindowHelper.WaitForIdle();
+		var container = list.ContainerFromIndex(0) as ListViewItem ?? throw new InvalidOperationException("The first item is not realized.");
+		var center = container.GetAbsoluteCenter();
+
+		var injector = InputInjector.TryCreate() ?? throw new InvalidOperationException("Failed to init the InputInjector");
+		var finger = injector.GetFinger();
+		using (finger as IDisposable)
+		{
+			finger.Press(center);
+			await UITestHelper.WaitFor(() => list.GetIsHolding(), timeoutMS: 5000, message: "The list did not enter its hold look.");
+			items.RemoveAt(0);
+			await TestServices.WindowHelper.WaitForIdle();
+			finger.Release();
+			await TestServices.WindowHelper.WaitForIdle();
+		}
+
+		Assert.IsFalse(list.GetIsHolding(), "The list keeps the hold look of an item that was removed.");
+	}
+#endif
+
+	private static async Task Drag(IInjectedPointer pointer, Point start)
+	{
+		pointer.Press(start);
+		for (var i = 1; i <= 6; i++)
+		{
+			pointer.MoveTo(new Point(start.X + 20 * i, start.Y));
+			await TestServices.WindowHelper.WaitForIdle();
+		}
+		pointer.Release();
+		await TestServices.WindowHelper.WaitForIdle();
 	}
 
 #if HAS_UNO

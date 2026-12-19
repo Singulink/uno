@@ -271,7 +271,7 @@ namespace Microsoft.UI.Xaml
 		}
 
 		/// <summary>
-		/// Ends the gesture and manipulation of the presses this element tracks, as for a cancelled pointer (cf. OnPointerCancel),
+		/// Drops the gesture and manipulation of the presses this element tracks, without raising any event,
 		/// e.g. a list item removed by a DoubleTapped handler of the press its drag was armed for. A drag already started stays with the drag and drop manager.
 		/// </summary>
 		private void CancelGestureOnLeave(bool isRecycled)
@@ -281,10 +281,11 @@ namespace Microsoft.UI.Xaml
 				return;
 			}
 
+			// Silently (see DropGesture): a ManipulationCompleted or a Holding raised from here would look to handlers like the user letting go.
 			var recognizer = GestureRecognizer;
 			if (recognizer is { IsActive: true, IsDragging: false })
 			{
-				recognizer.CompleteGesture();
+				recognizer.DropGesture();
 			}
 
 			// Like WinUI, which drops the element's tracker when it leaves the tree (CInputServices::CleanPointerElementObject), its next press
@@ -930,10 +931,7 @@ namespace Microsoft.UI.Xaml
 					element.GestureRecognizer.JoinDoubleTap(pointer);
 				}
 
-				// The parent the managed bubbling of the press goes to (see RaiseEvent).
-				element = element is PopupPanel && element.GetParent() is not PopupRoot
-					? element.XamlRoot?.VisualTree.RootElement
-					: element.GetParent() as UIElement;
+				element = element.GetManagedBubblingParent();
 			}
 		}
 
@@ -1356,7 +1354,7 @@ namespace Microsoft.UI.Xaml
 				if (!IsActiveInVisualTree)
 				{
 					// A handler raised by this press (DoubleTapped, ManipulationStarting) removed the element from the live tree.
-					recognizer.CompleteGesture();
+					recognizer.DropGesture();
 				}
 				else if (recognizer.PendingManipulation?.IsActive(point.Pointer) ?? false)
 				{

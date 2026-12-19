@@ -172,7 +172,7 @@ namespace Windows.UI.Input
 			if (Owner is global::Microsoft.UI.Xaml.UIElement { IsActiveInVisualTree: false })
 			{
 				// A handler of the gesture (DoubleTapped) removed the owner from the live tree: it keeps nothing of the press, not even a ManipulationStarting.
-				gesture.ProcessComplete();
+				gesture.Drop();
 				return;
 			}
 #endif
@@ -277,6 +277,26 @@ namespace Windows.UI.Input
 		}
 
 		/// <summary>
+		/// Ends the gestures and the manipulation in progress without raising any event: no Holding, ManipulationCompleted or Tapped, and no inertia.
+		/// </summary>
+		/// <remarks>
+		/// Like WinUI, which drops the tracker of an element that leaves the tree (CInputServices::CleanPointerElementObject):
+		/// the tracker's GestureRecognizerAdapter::Reset removes its handlers before it completes the gesture.
+		/// </remarks>
+		internal void DropGesture()
+		{
+			var gestures = _gestures;
+			_gestures = new Dictionary<PointerIdentifier, Gesture>(_defaultGesturesSize);
+
+			foreach (var gesture in gestures.Values)
+			{
+				gesture.Drop();
+			}
+
+			_manipulation?.Drop();
+		}
+
+		/// <summary>
 		/// Makes the given press part of a double-tap that another recognizer raised for two presses on the same element.
 		/// </summary>
 		internal void JoinDoubleTap(PointerIdentifier pointerId)
@@ -357,18 +377,6 @@ namespace Windows.UI.Input
 		public bool CanBeDoubleTap(global::Microsoft.UI.Input.PointerPoint value)
 			=> _gestureSettings.HasFlag(GestureSettings.DoubleTap) && IsMultiTapGesture(value);
 
-		private bool IsMultiTapGesture(global::Microsoft.UI.Input.PointerPoint down)
-		{
-			if (_lastSingleTap.ts == 0) // i.e. no previous tap to compare with
-			{
-				return false;
-			}
-
-			return _lastSingleTap.id == GetPointerIdentifier(down)
-				&& down.Timestamp - _lastSingleTap.ts <= MultiTapMaxDelayMicroseconds
-				&& !IsOutOfTapRange(_lastSingleTap.position, GetTapRangePosition(down));
-		}
-
 		/// <summary>
 		/// Whether this recognizer would pair the given press on the given source with its last tap, for a source that allows double-taps.
 		/// </summary>
@@ -414,6 +422,18 @@ namespace Windows.UI.Input
 				&& _lastSingleTapPressId is not 0
 				&& ReferenceEquals(source, _lastSingleTapSource)
 				&& _lastSingleTapPressId + 1 == _currentPressId;
+
+		private bool IsMultiTapGesture(global::Microsoft.UI.Input.PointerPoint down)
+		{
+			if (_lastSingleTap.ts == 0) // i.e. no previous tap to compare with
+			{
+				return false;
+			}
+
+			return _lastSingleTap.id == GetPointerIdentifier(down)
+				&& down.Timestamp - _lastSingleTap.ts <= MultiTapMaxDelayMicroseconds
+				&& !IsOutOfTapRange(_lastSingleTap.position, GetTapRangePosition(down));
+		}
 		#endregion
 
 		#region Dragging
