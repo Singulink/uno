@@ -93,6 +93,13 @@ internal partial class BreadcrumbElementFactory : ElementFactory
 				breadcrumbItemImpl.ResetVisualProperties();
 
 				isEllipsisDropDownItem = breadcrumbItemImpl.IsEllipsisDropDownItem();
+
+				// Uno specific: an item made here or by the item template drops the element item it shows, so the next item to show
+				// that element can take it (WinUI raises 0x800F1000 there). An item the app supplied (its Content set to itself) is kept.
+				if (breadcrumbItem.Content is UIElement content && !ReferenceEquals(content, breadcrumbItem))
+				{
+					breadcrumbItem.ClearValue(ContentControl.ContentProperty);
+				}
 			}
 
 			if (m_itemTemplateWrapper != null && isEllipsisDropDownItem)

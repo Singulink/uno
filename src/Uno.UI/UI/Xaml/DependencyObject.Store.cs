@@ -692,7 +692,7 @@ namespace Microsoft.UI.Xaml
 					&& !ReferenceEquals(element, previousValue)
 					&& precedence <= previousPrecedence)
 				{
-					UIElement.EnsureCanBeContent(element, actualInstanceAlias);
+					UIElement.EnsureCanBeContent(element, actualInstanceAlias, property);
 				}
 
 				// Coercion must be applied before we set the new value
