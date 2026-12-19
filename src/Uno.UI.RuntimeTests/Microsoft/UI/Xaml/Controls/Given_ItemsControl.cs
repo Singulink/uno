@@ -821,7 +821,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		[RunsOnUIThread]
 		[DataRow(false)]
 		[DataRow(true)]
-		public async Task When_Items_Indexer_Set_Same_UIElement_Then_Stays_Attached(bool useListView)
+		public async Task When_Items_Indexer_Set_Same_UIElement_Then_Throws_And_It_Stays_Attached(bool useListView)
 		{
 			var SUT = useListView ? new ListView() : new ItemsControl();
 			var first = new Button { Content = "first" };
@@ -834,7 +834,9 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 				await WindowHelper.WaitForLoaded(SUT);
 				await WindowHelper.WaitFor(() => SUT.ContainerFromIndex(1) is not null, message: "Expected the containers to be realized.");
 
-				var threw = false;
+				var changes = 0;
+				SUT.Items.VectorChanged += (_, _) => changes++;
+				Exception error = null;
 				try
 				{
 					SUT.Items[0] = first;
@@ -842,11 +844,13 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 				// Uno throws InvalidOperationException, WinUI a COMException (E_NER_INVALID_OPERATION).
 				catch (Exception e) when (e is InvalidOperationException or System.Runtime.InteropServices.COMException)
 				{
-					threw = true;
+					error = e;
 				}
 				await WindowHelper.WaitForIdle();
 
-				Assert.IsTrue(threw, "WinUI throws: the element is already a child.");
+				Assert.IsNotNull(error, "WinUI throws: the element is already a child.");
+				Assert.AreEqual(unchecked((int)0x800F1000), error.HResult);
+				Assert.AreEqual(0, changes, "VectorChanged");
 				Assert.AreSame(first, SUT.Items[0]);
 				Assert.IsNotNull(VisualTreeHelper.GetParent(first), "The element should stay in the visual tree.");
 				Assert.IsTrue(first.IsLoaded);

@@ -45,12 +45,12 @@ public class Given_UIElementCollection
 
 	[TestMethod]
 	[RunsOnUIThread]
-	public async Task When_Set_Same_Element_Then_Stays_Attached()
+	public async Task When_Set_Same_Element_Then_Throws_And_It_Stays_Attached()
 	{
 		var panel = await LoadTestPanelAsync();
 		var button = (FrameworkElement)panel.Children[2];
 
-		var threw = false;
+		Exception error = null;
 		try
 		{
 			panel.Children[2] = button;
@@ -58,11 +58,12 @@ public class Given_UIElementCollection
 		// Uno throws InvalidOperationException, WinUI a COMException (E_NER_INVALID_OPERATION).
 		catch (Exception e) when (e is InvalidOperationException or System.Runtime.InteropServices.COMException)
 		{
-			threw = true;
+			error = e;
 		}
 		await TestServices.WindowHelper.WaitForIdle();
 
-		Assert.IsTrue(threw, "WinUI throws: the element is already a child.");
+		Assert.IsNotNull(error, "WinUI throws: the element is already a child.");
+		Assert.AreEqual(unchecked((int)0x800F1000), error.HResult);
 		Assert.AreSame(button, panel.Children[2]);
 		Assert.AreSame(panel, VisualTreeHelper.GetParent(button));
 		Assert.IsTrue(button.IsLoaded);

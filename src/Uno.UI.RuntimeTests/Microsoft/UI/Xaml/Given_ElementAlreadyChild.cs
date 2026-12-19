@@ -129,7 +129,6 @@ public class Given_ElementAlreadyChild
 	[DataRow("InsertFirst")]
 	[DataRow("InsertLast")]
 	[DataRow("IndexerOther")]
-	[DataRow("IndexerSame")]
 	public async Task When_Panel_Gets_Its_Own_Child_Again(string operation)
 	{
 		var a = B("a");
@@ -144,8 +143,7 @@ public class Given_ElementAlreadyChild
 				case "Add": p.Children.Add(x); break;
 				case "InsertFirst": p.Children.Insert(0, x); break;
 				case "InsertLast": p.Children.Insert(2, x); break;
-				case "IndexerOther": p.Children[0] = x; break;
-				default: p.Children[1] = x; break;
+				default: p.Children[0] = x; break;
 			}
 		});
 
@@ -370,19 +368,6 @@ public class Given_ElementAlreadyChild
 		AssertChildren(p, c);
 		AssertParent(p, c);
 		Assert.AreEqual(1, items.Items.Count);
-		Assert.AreSame(i0, items.Items[0]);
-	}
-
-	[TestMethod]
-	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/26954")]
-	public async Task When_ItemsControl_Item_Is_Set_To_Itself()
-	{
-		var i0 = B("i0");
-		var items = new ItemsControl { Items = { i0 } };
-		await Host(items);
-
-		AssertCollectionRejects(() => items.Items[0] = items.Items[0]);
-
 		Assert.AreSame(i0, items.Items[0]);
 	}
 
