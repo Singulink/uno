@@ -1156,6 +1156,11 @@ public class Given_EmojiRendering
 	[TestMethod]
 	public async Task When_The_Page_Reports_A_Policy_Violation_Before_Any_Failure_Then_Requests_Stop()
 	{
+		if (global::Uno.Foundation.WebAssemblyThreading.IsThreadingEnabled)
+		{
+			Assert.Inconclusive("With threads, the page's thread can't call .NET synchronously, so the fallback doesn't listen to the page's events.");
+		}
+
 		// The browser reports a blocked request before the request fails, so the fallback listens from the start: the first
 		// violation, raised here as the browser raises it, stops requests.
 		var requests = new List<string>();

@@ -283,7 +283,8 @@ internal sealed partial class FallbackReachability
 
 	private static void ListenToBrowser()
 	{
-		if (!OperatingSystem.IsBrowser() || _listening)
+		// With threads, the page's thread can't call .NET synchronously: the listeners would only throw. The pauses still apply.
+		if (!OperatingSystem.IsBrowser() || global::Uno.Foundation.WebAssemblyThreading.IsThreadingEnabled || _listening)
 		{
 			return;
 		}
