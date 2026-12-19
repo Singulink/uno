@@ -2,7 +2,9 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
+using System.Text;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -960,6 +962,284 @@ public class Given_TextBlock_IsTextTrimmed
 		Assert.IsTrue(SUT.IsTextTrimmed, "Narrow again: " + message);
 		CollectionAssert.AreEqual(new[] { true, false, true }, states, message);
 	}
+
+	// Text past the height that is costly to shape (letters with hundreds of combining marks each) leaves the visible lines as
+	// they are with plain text there. MaxLines drops nothing from the three lines, so nothing is trimmed, as on WinUI.
+	[TestMethod]
+	public async Task When_Text_Below_The_Height_Is_Costly_To_Shape_The_Visible_Lines_Stay()
+	{
+		var marks = new StringBuilder();
+		for (var cluster = 0; cluster < 20; cluster++)
+		{
+			marks.Append((char)('a' + cluster));
+			for (var i = 0; i < 500; i++)
+			{
+				marks.Append((char)(0x0300 + (i * 7) % 0x70));
+			}
+		}
+
+		TextBlock MakeBlock(string lastLine)
+		{
+			var block = Create("", useRun: true);
+			block.Inlines.Clear();
+			block.MaxWidth = 200;
+			block.TextWrapping = TextWrapping.Wrap;
+			(block.LineHeight, block.LineStackingStrategy) = (20, LineStackingStrategy.BlockLineHeight);
+			block.MaxLines = 3;
+			block.Height = 20;
+			block.Inlines.Add(new Run { Text = "first" });
+			block.Inlines.Add(new LineBreak());
+			block.Inlines.Add(new Run { Text = "second" });
+			block.Inlines.Add(new LineBreak());
+			block.Inlines.Add(new Run { Text = lastLine });
+			return block;
+		}
+
+		var marksBelow = MakeBlock(marks.ToString());
+		var textBelow = MakeBlock("third");
+		var stopwatch = Stopwatch.StartNew();
+		await LoadAndSettle(new StackPanel { Orientation = Orientation.Horizontal, Children = { marksBelow, textBelow } });
+		var loadTime = stopwatch.Elapsed;
+
+		// Offset 2 is before "f" of "first", 11 before "s" of "second".
+		Rect RectOf(TextBlock block, int offset)
+#if HAS_UNO
+			=> block.ParsedText.GetRectForIndex(offset == 2 ? 0 : block.Text.IndexOf("second", StringComparison.Ordinal));
+#else
+			=> block.ContentStart.GetPositionAtOffset(offset, LogicalDirection.Forward).GetCharacterRect(LogicalDirection.Forward);
+#endif
+		var marksFirst = RectOf(marksBelow, 2);
+		var textFirst = RectOf(textBelow, 2);
+		var marksSecond = RectOf(marksBelow, 11);
+		var textSecond = RectOf(textBelow, 11);
+
+		var message = $"Loaded in {loadTime.TotalMilliseconds:0} ms. Marks below: desired {marksBelow.DesiredSize}, actual {marksBelow.ActualWidth} x {marksBelow.ActualHeight}, "
+			+ $"IsTextTrimmed {marksBelow.IsTextTrimmed}, first {marksFirst}, second {marksSecond}. Text below: desired {textBelow.DesiredSize}, "
+			+ $"actual {textBelow.ActualWidth} x {textBelow.ActualHeight}, IsTextTrimmed {textBelow.IsTextTrimmed}, first {textFirst}, second {textSecond}";
+		Console.WriteLine(message);
+
+		Assert.IsTrue(textBelow.DesiredSize.Width > 0, "The lines above the height are laid out. " + message);
+		Assert.AreEqual(textBelow.DesiredSize.Width, marksBelow.DesiredSize.Width, 0.01, "The marks below the height leave the visible lines as they are. " + message);
+		Assert.AreEqual(0, marksFirst.Y, 0.01, "The first line's y. " + message);
+		Assert.AreEqual(20, marksSecond.Y, 0.01, "The second line's y. " + message);
+		Assert.AreEqual(textFirst.Y, marksFirst.Y, 0.01, "The first line is where it is with plain text. " + message);
+		Assert.AreEqual(textSecond.Y, marksSecond.Y, 0.01, "The second line is where it is with plain text. " + message);
+		Assert.AreEqual(20, marksFirst.Height, 0.01, "The first line's height. " + message);
+		Assert.AreEqual(textFirst.Height, marksFirst.Height, 0.01, "The first line has its height. " + message);
+		Assert.AreEqual(textSecond.Height, marksSecond.Height, 0.01, "The second line has its height. " + message);
+		Assert.IsFalse(textBelow.IsTextTrimmed, "MaxLines drops nothing from three lines. " + message);
+		Assert.IsFalse(marksBelow.IsTextTrimmed, "MaxLines drops nothing from three lines, whatever they hold. " + message);
+	}
+
+	// Measures its child at MeasureWidth (or in the room it's given) and arranges it at ArrangeWidth, as a parent with less
+	// or more room than the child was measured in does.
+	private sealed class ArrangeAtPanel : Panel
+	{
+		public double MeasureWidth { get; set; } = double.PositiveInfinity;
+
+		public double ArrangeWidth { get; set; }
+
+		protected override Size MeasureOverride(Size availableSize)
+		{
+			Children[0].Measure(new Size(Math.Min(availableSize.Width, MeasureWidth), availableSize.Height));
+			return new Size(ArrangeWidth, Children[0].DesiredSize.Height);
+		}
+
+		protected override Size ArrangeOverride(Size finalSize)
+		{
+			Children[0].Arrange(new Rect(0, 0, ArrangeWidth, Children[0].DesiredSize.Height));
+			return finalSize;
+		}
+	}
+
+	// MaxLines counts lines at the measure width, as WinUI's Text layout does (CTextBlock::MeasureOverride); a hidden line wider
+	// than the visible ones isn't trimmed text. WinUI's block layout never reports MaxLines drops (microsoft/microsoft-ui-xaml#13098).
+	[TestMethod]
+	[DataRow("LettersBelowHeight", false, false)]
+	[DataRow("LettersBelowHeight", true, false)]
+	[DataRow("WordsBelowHeight", false, true)]
+	[DataRow("WordsBelowHeight", true, true)]
+	[DataRow("ArrangedNarrower", false, false)]
+	[DataRow("ArrangedNarrower", true, false)]
+	[DataRow("ArrangedWider", false, false)]
+	[DataRow("ArrangedWider", true, false)]
+	[DataRow("MeasuredNarrow", false, true)]
+	[DataRow("MeasuredNarrow", true, true)]
+	[DataRow("HeightOnly", false, false)]
+	[DataRow("HeightOnly", true, false)]
+	public async Task When_MaxLines_Counted_At_The_Measured_Width(string @case, bool useRun, bool expected)
+	{
+#if !HAS_UNO
+		if (useRun && expected)
+		{
+			return;
+		}
+#endif
+		var last = @case == "WordsBelowHeight" ? "third line with words enough to wrap twice at two hundred" : "abcdefghijklmnopqrst";
+		var SUT = Create("", useRun);
+		if (useRun)
+		{
+			SUT.Inlines.Clear();
+			SUT.Inlines.Add(new Run { Text = "first" });
+			SUT.Inlines.Add(new LineBreak());
+			SUT.Inlines.Add(new Run { Text = "second" });
+			SUT.Inlines.Add(new LineBreak());
+			SUT.Inlines.Add(new Run { Text = last });
+		}
+		else
+		{
+			SUT.Text = "first\nsecond\n" + last;
+		}
+		SUT.MaxWidth = 200;
+		SUT.TextWrapping = TextWrapping.Wrap;
+		(SUT.LineHeight, SUT.LineStackingStrategy) = (20, LineStackingStrategy.BlockLineHeight);
+		SUT.MaxLines = @case == "HeightOnly" ? 0 : 3;
+		if (@case is "LettersBelowHeight" or "WordsBelowHeight" or "HeightOnly" or "ArrangedWider")
+		{
+			SUT.Height = 20;
+		}
+
+		FrameworkElement host = SUT;
+		if (@case == "ArrangedNarrower")
+		{
+			host = new ArrangeAtPanel { ArrangeWidth = 40, HorizontalAlignment = HorizontalAlignment.Left, Children = { SUT } };
+		}
+		else if (@case == "ArrangedWider")
+		{
+			// Measured where the letters wrap, so MaxLines drops a line there; stretched to where they fit on one line.
+			SUT.HorizontalAlignment = HorizontalAlignment.Stretch;
+			host = new ArrangeAtPanel { MeasureWidth = 100, ArrangeWidth = 180, HorizontalAlignment = HorizontalAlignment.Left, Children = { SUT } };
+		}
+		else if (@case == "MeasuredNarrow")
+		{
+			host = new Grid { HorizontalAlignment = HorizontalAlignment.Left, ColumnDefinitions = { new ColumnDefinition { Width = new GridLength(40) } }, Children = { SUT } };
+		}
+		await LoadAndSettle(host);
+
+		var message = $"{@case} {(useRun ? "Run" : "Text")}: desired {SUT.DesiredSize}, actual {SUT.ActualWidth} x {SUT.ActualHeight}, render size {SUT.RenderSize}";
+		Assert.AreEqual(expected, SUT.IsTextTrimmed, message);
+		if (@case == "ArrangedNarrower")
+		{
+			Assert.AreEqual(SUT.DesiredSize.Width, SUT.RenderSize.Width, 0.01, "Arranged at its desired width: " + message);
+		}
+		else if (@case == "ArrangedWider")
+		{
+			Assert.AreEqual(180, SUT.RenderSize.Width, 0.01, "Arranged wider than measured: " + message);
+		}
+	}
+
+#if HAS_UNO
+	// A block measured at one width and arranged at another may keep its measured layout only where a block laid out at the
+	// arranged width shows the same lines; arranged narrower, IsTextTrimmed keeps the measure's MaxLines count, as on WinUI.
+	[TestMethod]
+	[DataRow(TextTrimming.None)]
+	[DataRow(TextTrimming.CharacterEllipsis)]
+	[DataRow(TextTrimming.WordEllipsis)]
+	[DataRow(TextTrimming.Clip)]
+	public async Task When_Arranged_At_Another_Width_It_Shows_What_A_Fresh_Layout_Shows(TextTrimming trimming)
+	{
+		var texts = new (string name, Func<Inline[]> inlines)[]
+		{
+			("tall hidden line", () => [new Run { Text = "first" }, new LineBreak(), new Run { Text = "x " }, new Run { Text = "BIG", FontSize = 40 }]),
+			("wide hidden line", () => [new Run { Text = "first" }, new LineBreak(), new Run { Text = "second" }, new LineBreak(), new Run { Text = "abcdefghijklmnopqrst" }]),
+			("hidden line wraps", () => [new Run { Text = "first" }, new LineBreak(), new Run { Text = "second" }, new LineBreak(), new Run { Text = "third line with words enough to wrap twice at two hundred" }]),
+			("mixed sizes", () => [new Run { Text = "small " }, new Run { Text = "Large", FontSize = 30 }, new Run { Text = " small words again and again and again here" }]),
+		};
+		TextBlock Make(Func<Inline[]> inlines, double height, int maxLines, double maxWidth)
+		{
+			var block = new TextBlock
+			{
+				FontSize = 14,
+				UseLayoutRounding = false,
+				HorizontalAlignment = HorizontalAlignment.Stretch,
+				VerticalAlignment = VerticalAlignment.Top,
+				TextWrapping = TextWrapping.Wrap,
+				TextTrimming = trimming,
+				MaxWidth = maxWidth,
+				MaxLines = maxLines,
+				Height = height,
+			};
+			foreach (var inline in inlines())
+			{
+				block.Inlines.Add(inline);
+			}
+			return block;
+		}
+
+		var cases = new List<(string name, Func<Inline[]> inlines, double height, int maxLines, TextBlock block, ArrangeAtPanel host)>();
+		var blocks = new StackPanel();
+		foreach (var (name, inlines) in texts)
+		{
+			foreach (var height in new[] { double.NaN, 20, 45 })
+			{
+				foreach (var maxLines in new[] { 0, 3 })
+				{
+					var block = Make(inlines, height, maxLines, 200);
+					var host = new ArrangeAtPanel { ArrangeWidth = 200, HorizontalAlignment = HorizontalAlignment.Left, Children = { block } };
+					cases.Add(($"{name}, height {height}, MaxLines {maxLines}", inlines, height, maxLines, block, host));
+					blocks.Children.Add(host);
+				}
+			}
+		}
+		var twins = new StackPanel();
+		await LoadAndSettle(new StackPanel { Children = { blocks, twins } });
+
+		static string Lines(TextBlock block)
+			=> string.Join(" | ", Enumerable.Range(0, block.ParsedText.VisualLineCount).Select(i => block.ParsedText.GetVisualLine(i)).Select(l => $"{l.Start}+{l.Length}"));
+
+		var desired = cases.Select(c => c.block.DesiredSize.Width).ToArray();
+		var mismatches = new List<string>();
+		var trimmedAtMeasureWidth = new bool?[cases.Count];
+		// Arranged at 200 first, so that the IsTextTrimmed MaxLines keeps there is known before the narrower widths. Then measured
+		// at 140 and arranged wider, where a fresh layout decides it. Clip keeps its measured lines wider (ParagraphNode::ArrangeCore).
+		var steps = new List<(double measure, Func<int, double> arrange)>
+		{
+			(200, _ => 200), (200, i => desired[i]), (200, i => Math.Min(200, desired[i] + 1)), (200, i => (desired[i] + 200) / 2),
+		};
+		if (trimming != TextTrimming.Clip)
+		{
+			steps.Add((140, _ => 146));
+			steps.Add((140, _ => 180));
+		}
+		foreach (var (measure, arrange) in steps)
+		{
+			for (var i = 0; i < cases.Count; i++)
+			{
+				if (cases[i].host.MeasureWidth != measure)
+				{
+					cases[i].host.MeasureWidth = measure;
+					cases[i].host.InvalidateMeasure();
+				}
+				cases[i].host.ArrangeWidth = arrange(i);
+				cases[i].host.InvalidateArrange();
+			}
+			await Settle();
+
+			twins.Children.Clear();
+			var fresh = new TextBlock[cases.Count];
+			for (var i = 0; i < cases.Count; i++)
+			{
+				fresh[i] = Make(cases[i].inlines, cases[i].height, cases[i].maxLines, 200);
+				twins.Children.Add(new Border { Width = cases[i].block.RenderSize.Width, UseLayoutRounding = false, HorizontalAlignment = HorizontalAlignment.Left, Child = fresh[i] });
+			}
+			await Settle();
+
+			for (var i = 0; i < cases.Count; i++)
+			{
+				var (block, twin) = (cases[i].block, fresh[i]);
+				trimmedAtMeasureWidth[i] ??= twin.IsTextTrimmed;
+				var expectedTrimmed = trimming == TextTrimming.None && cases[i].maxLines > 0 && measure == 200 ? trimmedAtMeasureWidth[i]!.Value : twin.IsTextTrimmed;
+				if (Lines(block) != Lines(twin) || block.IsTextTrimmed != expectedTrimmed)
+				{
+					mismatches.Add($"{cases[i].name} measured at {measure}, arranged at {block.RenderSize.Width:0.##} (desired {block.DesiredSize.Width:0.##}): lines {Lines(block)}, trimmed {block.IsTextTrimmed}; "
+						+ $"laid out there: lines {Lines(twin)}, trimmed {twin.IsTextTrimmed} (expected {expectedTrimmed})");
+				}
+			}
+		}
+
+		Assert.IsEmpty(mismatches, $"{trimming}: " + string.Join(" ;; ", mismatches));
+	}
+#endif
 
 	// A label that shows a button beside it while it's trimmed: showing the button narrows the label, which stays trimmed, so
 	// the layout settles at every width. Between the text's width and that width plus the button's, either state is stable
