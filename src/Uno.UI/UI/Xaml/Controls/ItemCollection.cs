@@ -165,13 +165,9 @@ namespace Microsoft.UI.Xaml.Controls
 					throw new ArgumentOutOfRangeException(nameof(index));
 				}
 
-				// The element already at this index is kept, as UIElementCollection's indexer keeps it.
-				var oldItem = _inner[index];
-				if (!ReferenceEquals(oldItem, value))
-				{
-					UIElement.EnsureCanBeChild(value as UIElement);
-				}
+				UIElement.EnsureCanBeChild(value as UIElement);
 
+				var oldItem = _inner[index];
 				_inner[index] = value;
 				try
 				{

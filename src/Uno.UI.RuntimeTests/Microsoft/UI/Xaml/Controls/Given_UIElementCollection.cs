@@ -45,15 +45,24 @@ public class Given_UIElementCollection
 
 	[TestMethod]
 	[RunsOnUIThread]
-	[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)] // WinUI throws: the element is already a child.
 	public async Task When_Set_Same_Element_Then_Stays_Attached()
 	{
 		var panel = await LoadTestPanelAsync();
 		var button = (FrameworkElement)panel.Children[2];
 
-		panel.Children[2] = button;
+		var threw = false;
+		try
+		{
+			panel.Children[2] = button;
+		}
+		// Uno throws InvalidOperationException, WinUI a COMException (E_NER_INVALID_OPERATION).
+		catch (Exception e) when (e is InvalidOperationException or System.Runtime.InteropServices.COMException)
+		{
+			threw = true;
+		}
 		await TestServices.WindowHelper.WaitForIdle();
 
+		Assert.IsTrue(threw, "WinUI throws: the element is already a child.");
 		Assert.AreSame(button, panel.Children[2]);
 		Assert.AreSame(panel, VisualTreeHelper.GetParent(button));
 		Assert.IsTrue(button.IsLoaded);

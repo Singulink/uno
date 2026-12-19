@@ -1811,7 +1811,7 @@ namespace Microsoft.UI.Xaml
 		{
 			var previous = _children[index];
 
-			// Before the previous child goes. The element already at this index never gets here: the collection keeps it.
+			// Before the previous child goes; WinUI rejects the element even when it is the one at this index.
 			EnsureCanBeChild(child);
 
 			RemoveChildAt(index, previous);
