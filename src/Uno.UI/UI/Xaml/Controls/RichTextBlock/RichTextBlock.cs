@@ -331,7 +331,7 @@ namespace Microsoft.UI.Xaml.Controls
 				return;
 			}
 
-			if (that.EnsureHasHyperlinks() || that._linkPointerState is not null)
+			if (that._linkPointerState is not null || that.EnsureHasHyperlinks())
 			{
 				TextElementPointerInput.OnPointerMoved(that, that, e);
 			}

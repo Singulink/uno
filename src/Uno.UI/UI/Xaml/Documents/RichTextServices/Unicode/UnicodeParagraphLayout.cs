@@ -240,7 +240,7 @@ internal sealed class UnicodeParagraphLayout
 		return new UnicodeText(
 			new Size(LayoutKey.WrappingWidth, double.PositiveInfinity),
 			_inlines,
-			_properties.DefaultTextRunProperties.FontTypeface,
+			_source.DefaultFont,
 			maxLines: 0, // Paging and MaxLines belong to the layout tree.
 			lineHeight: 0, // ParagraphNode stacks the lines, as in WinUI.
 			LineStackingStrategy.MaxHeight,

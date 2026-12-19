@@ -269,6 +269,8 @@ public class Given_TextBox_Bands
 		{
 			var (box, block) = await LoadBanded(Lines(40000));
 			var host = TextBandHost.Find(block.Visual)!;
+			// The load can end before the first frame, which gives the bands in view their ink.
+			await UITestHelper.WaitFor(() => host.ExactBandsForTesting > 0, timeoutMS: 5000);
 			var count = block.BandCountForTesting;
 			var exact = host.ExactBandsForTesting;
 			Assert.IsTrue(exact >= 4 && exact <= 8 && count > 20, $"{exact} bands of {count} have their ink after the first layout");

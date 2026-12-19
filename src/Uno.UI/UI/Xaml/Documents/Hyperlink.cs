@@ -153,6 +153,9 @@ namespace Microsoft.UI.Xaml.Documents
 
 		internal HyperlinkVisualState VisualState => _state;
 
+		// Whether the link shows a pointer-over or pressed state.
+		internal bool HasPointerState => _state != HyperlinkVisualState.Normal;
+
 		internal bool IsUnderlineHidden => _underlineHidden;
 
 		// Whether the link shows as pointed at or pressed.

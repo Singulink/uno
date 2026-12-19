@@ -238,6 +238,7 @@ internal sealed partial class TextSelectionManager
 		GetSelectionStartEndOffsets(out var previousSelectionStartOffset, out var previousSelectionEndOffset);
 
 		GetTextPosition(pPointerEventArgs.GetPosition, pSender, pTextView, out var pointerDownPosition, out var bTextPositionInLineBelow);
+		MoveToLineOfHit(ref pointerDownPosition, ref bTextPositionInLineBelow);
 
 		if (pPointerEventArgs.PointerDeviceType == PointerDeviceType.Touch ||
 			pPointerEventArgs.PointerDeviceType == PointerDeviceType.Pen)
@@ -1239,6 +1240,20 @@ internal sealed partial class TextSelectionManager
 	{
 		m_pTextSelection!.SetCaretPositionFromTextPosition(caretPosition);
 		HideGrippers(true /* fAnimate */);
+	}
+
+	// Uno: a double-tap at a line's end (backward line gravity, also at a soft wrap) is on that line, for mouse and touch: it
+	// selects the word ending there, where WinUI's hit is on the next line (microsoft/microsoft-ui-xaml#13245).
+	private void MoveToLineOfHit(ref TextPosition position, ref bool inLineBelow)
+	{
+		if (inLineBelow
+			&& position.GetPreviousInsertionPosition(out var found, out var previous)
+			&& found
+			&& previous.GetOffset(out var offset))
+		{
+			position = new TextPosition(new PlainTextPosition(m_pContainer, offset, LineForwardCharacterForward));
+			inLineBelow = false;
+		}
 	}
 
 	// Sets selection to the word at 'position'.

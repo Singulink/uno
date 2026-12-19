@@ -2419,7 +2419,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 
 			WindowHelper.WindowContent = sut;
 			await WindowHelper.WaitForLoaded(sut);
-			await UITestHelper.WaitForRender();
+			await UITestHelper.WaitForFrames();
 
 			Assert.AreEqual((lineOfEachOffset.Max() - '0' + 1) * lineHeight, sut.ActualHeight, "height");
 			Assert.AreEqual(lineOfEachOffset, LineBreakInlines.GetLineOfEachOffset(sut.ContentStart, sut.ContentEnd, lineHeight), "line of each offset");
@@ -2445,7 +2445,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 
 			WindowHelper.WindowContent = sut;
 			await WindowHelper.WaitForLoaded(sut);
-			await UITestHelper.WaitForRender();
+			await UITestHelper.WaitForFrames();
 
 			sut.Select(sut.ContentStart.GetPositionAtOffset(lfOffset, LogicalDirection.Forward), sut.ContentStart.GetPositionAtOffset(selectionEnd, LogicalDirection.Forward));
 			Assert.AreEqual(selectionStart, sut.SelectionStart.Offset, "selection start");
@@ -2467,15 +2467,15 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 
 			WindowHelper.WindowContent = sut;
 			await WindowHelper.WaitForLoaded(sut);
-			await UITestHelper.WaitForRender();
+			await UITestHelper.WaitForFrames();
 			Assert.AreEqual(2 * lineHeight, sut.ActualHeight, "before");
 
 			second.Text = "\nb";
-			await UITestHelper.WaitForRender();
+			await UITestHelper.WaitForFrames();
 			Assert.AreEqual(3 * lineHeight, sut.ActualHeight, "CR and LF in different inlines");
 
 			second.Text = "xb";
-			await UITestHelper.WaitForRender();
+			await UITestHelper.WaitForFrames();
 			Assert.AreEqual(2 * lineHeight, sut.ActualHeight, "after");
 		}
 
@@ -2502,7 +2502,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 
 			WindowHelper.WindowContent = sut;
 			await WindowHelper.WaitForLoaded(sut);
-			await UITestHelper.WaitForRender();
+			await UITestHelper.WaitForFrames();
 
 			Assert.AreEqual(maxLines * lineHeight, sut.ActualHeight);
 		}

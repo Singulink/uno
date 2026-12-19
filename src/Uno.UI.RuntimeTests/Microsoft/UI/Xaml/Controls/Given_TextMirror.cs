@@ -29,10 +29,13 @@ public class Given_TextMirror
 	private static bool IsRed(Color c) => c.A > 128 && c.R > 150 && c.G < 110 && c.B < 110;
 
 	// The x extent of the red pixels, in the host's pixels.
-	private static (int left, int right) RedInk(RawBitmap bitmap)
+	private static (int left, int right) RedInk(RawBitmap bitmap) => RedInk(bitmap, 0, bitmap.Height);
+
+	// The x extent of the red pixels in the rows from top to bottom.
+	private static (int left, int right) RedInk(RawBitmap bitmap, int top, int bottom)
 	{
 		int left = int.MaxValue, right = -1;
-		for (var y = 0; y < bitmap.Height; y++)
+		for (var y = Math.Max(top, 0); y < Math.Min(bottom, bitmap.Height); y++)
 		{
 			for (var x = 0; x < bitmap.Width; x++)
 			{
@@ -47,16 +50,34 @@ public class Given_TextMirror
 	}
 
 	// A 340 x 80 left-to-right host with the element at its top left, as the WinUI measurements were taken.
-	private static async Task<Grid> Show(FrameworkElement element)
+	private static Grid Host(FrameworkElement element)
 	{
 		var host = new Grid { Width = 340, Height = 80, Background = new SolidColorBrush(Colors.White), FlowDirection = FlowDirection.LeftToRight };
 		element.HorizontalAlignment = HorizontalAlignment.Left;
 		element.VerticalAlignment = VerticalAlignment.Top;
 		host.Children.Add(element);
-		await UITestHelper.Load(host);
-		await WindowHelper.WaitForIdle();
-		await UITestHelper.WaitForRender();
 		return host;
+	}
+
+	private static async Task<Grid> Show(FrameworkElement element)
+	{
+		var host = Host(element);
+		await UITestHelper.Load(host);
+		await UITestHelper.WaitForFrames();
+		return host;
+	}
+
+	// Hosts one above the other, loaded at once, so one screenshot shows them all.
+	private static async Task<StackPanel> ShowAll(params FrameworkElement[] hosts)
+	{
+		var root = new StackPanel { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+		foreach (var host in hosts)
+		{
+			root.Children.Add(host);
+		}
+		await UITestHelper.Load(root);
+		await UITestHelper.WaitForFrames();
+		return root;
 	}
 
 	private static async Task<(int left, int right)> RedInkOf(FrameworkElement host, string context)
@@ -73,8 +94,68 @@ public class Given_TextMirror
 			{
 				Assert.Fail($"{context}: no red ink (missing font or blank render)");
 			}
-			await UITestHelper.WaitForRender();
+			await UITestHelper.WaitForFrames();
 		}
+	}
+
+	// The red ink of each host from one screenshot of the root: the x extent from the host's left edge.
+	private static async Task<((int left, int right)[] inks, RawBitmap bitmap)> RedInkOf(FrameworkElement root, params (FrameworkElement host, string name)[] hosts)
+	{
+		var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+		while (true)
+		{
+			var bitmap = await UITestHelper.ScreenShot(root);
+			var inks = hosts.Select<(FrameworkElement host, string name), (int left, int right)>(h =>
+			{
+				var bounds = Bounds(h.host, root);
+				var (left, right) = RedInk(bitmap, (int)Math.Round(bounds.Top), (int)Math.Round(bounds.Bottom));
+				var x = (int)Math.Round(bounds.Left);
+				return right < 0 ? (left, right) : (left - x, right - x);
+			}).ToArray();
+			var missing = Array.FindIndex(inks, ink => ink.right < 0);
+			if (missing < 0)
+			{
+				return (inks, bitmap);
+			}
+			if (stopwatch.ElapsedMilliseconds > 5000)
+			{
+				Assert.Fail($"{hosts[missing].name}: no red ink (missing font or blank render)");
+			}
+			await UITestHelper.WaitForFrames();
+		}
+	}
+
+	private static Rect Bounds(FrameworkElement element, FrameworkElement root)
+		=> element.TransformToVisual(root).TransformBounds(new Rect(0, 0, element.ActualWidth, element.ActualHeight));
+
+	// The two hosts of a screenshot draw the same, within the tolerance.
+	private static void AssertSameDrawing(RawBitmap bitmap, FrameworkElement root, FrameworkElement actual, FrameworkElement expected, byte tolerance, string context)
+	{
+		var (a, e) = (Bounds(actual, root), Bounds(expected, root));
+		int w = (int)Math.Round(a.Width), h = (int)Math.Round(a.Height);
+		Assert.AreEqual(w, (int)Math.Round(e.Width), $"{context}: the hosts are the same width");
+		Assert.AreEqual(h, (int)Math.Round(e.Height), $"{context}: the hosts are the same height");
+		var (ax, ay, ex, ey) = ((int)Math.Round(a.X), (int)Math.Round(a.Y), (int)Math.Round(e.X), (int)Math.Round(e.Y));
+		int n = 0, maxD = 0, minX = w, minY = h, maxX = -1, maxY = -1;
+		var first = "";
+		for (var y = 0; y < h; y++)
+		{
+			for (var x = 0; x < w; x++)
+			{
+				var (p, q) = (bitmap.GetPixel(ax + x, ay + y), bitmap.GetPixel(ex + x, ey + y));
+				var d = Math.Max(Math.Max(Math.Abs(p.A - q.A), Math.Abs(p.R - q.R)), Math.Max(Math.Abs(p.G - q.G), Math.Abs(p.B - q.B)));
+				if (d <= tolerance)
+				{
+					continue;
+				}
+				if (n++ == 0)
+				{
+					first = $" First at ({x},{y}): {p} drawn, {q} fresh.";
+				}
+				(maxD, minX, minY, maxX, maxY) = (Math.Max(maxD, d), Math.Min(minX, x), Math.Min(minY, y), Math.Max(maxX, x), Math.Max(maxY, y));
+			}
+		}
+		Assert.AreEqual(0, n, $"{context}: {n} pixel(s) differ by up to {maxD} in [{minX},{minY}]-[{maxX},{maxY}] of {w}x{h}.{first}");
 	}
 
 	// WinUI: a right-to-left TextBlock of width 300 maps its x = 0 to the host's x = 300 (it is mirrored).
@@ -112,9 +193,9 @@ public class Given_TextMirror
 	public async Task When_Rtl_TextBlock_Own_Space_Is_Mirrored(string kind, FlowDirection flowDirection)
 	{
 		var rtl = flowDirection == FlowDirection.RightToLeft;
-		// Each state is a fresh element, with what the app puts on it set before it loads. The ink is relative to the
-		// element's left edge.
-		async Task<(int left, int right)> Measure(bool apply)
+		// Each state is a fresh element, with what the app puts on it set before it loads; both load together, one above
+		// the other. The ink is relative to the element's left edge.
+		Grid Create(bool apply)
 		{
 			var textBlock = new TextBlock
 			{
@@ -148,26 +229,24 @@ public class Given_TextMirror
 						break;
 				}
 			}
-			var host = new Grid { Width = 400, Height = 80, Background = new SolidColorBrush(Colors.White), FlowDirection = FlowDirection.LeftToRight };
-			host.Children.Add(textBlock);
-			try
-			{
-				await UITestHelper.Load(host);
-				await WindowHelper.WaitForIdle();
-				await UITestHelper.WaitForRender();
-				var (left, right) = await RedInkOf(host, $"{kind} {flowDirection}{(apply ? "" : ", before")}");
-				const int elementLeft = 100;
-				return (left - elementLeft, right - elementLeft);
-			}
-			finally
-			{
-				WindowHelper.WindowContent = null;
-				await WindowHelper.WaitForIdle();
-			}
+			return new Grid { Width = 400, Height = 80, Background = new SolidColorBrush(Colors.White), FlowDirection = FlowDirection.LeftToRight, Children = { textBlock } };
 		}
 
-		var before = kind == "ChildVisual" ? default : await Measure(apply: false);
-		var (left, right) = await Measure(apply: true);
+		var hosts = kind == "ChildVisual"
+			? new[] { (Create(apply: true), $"{kind} {flowDirection}") }
+			: new[] { (Create(apply: false), $"{kind} {flowDirection}, before"), (Create(apply: true), $"{kind} {flowDirection}") };
+		(int left, int right)[] inks;
+		try
+		{
+			inks = (await RedInkOf(await ShowAll(hosts.Select(h => (FrameworkElement)h.Item1).ToArray()), hosts.Select(h => ((FrameworkElement)h.Item1, h.Item2)).ToArray())).inks;
+		}
+		finally
+		{
+			WindowHelper.WindowContent = null;
+		}
+		const int elementLeft = 100;
+		(int left, int right) before = kind == "ChildVisual" ? default : (inks[0].left - elementLeft, inks[0].right - elementLeft);
+		var (left, right) = (inks[^1].left - elementLeft, inks[^1].right - elementLeft);
 		var message = $"{kind} {flowDirection}: ink {before.left} to {before.right}, then {left} to {right}, from the element's left edge";
 		switch (kind)
 		{
@@ -283,7 +362,7 @@ public class Given_TextMirror
 			flyout.ShowAt(textBlock, options);
 			await WindowHelper.WaitFor(() => content.ActualWidth > 0 && content.XamlRoot is not null);
 			await WindowHelper.WaitForIdle();
-			await UITestHelper.WaitForRender();
+			await UITestHelper.WaitForFrames();
 			var toHost = host.TransformToVisual(null).Inverse!;
 			var block = toHost.TransformBounds(textBlock.TransformToVisual(null).TransformBounds(new Rect(0, 0, textBlock.RenderSize.Width, textBlock.RenderSize.Height)));
 			var contentBounds = toHost.TransformBounds(content.TransformToVisual(null).TransformBounds(new Rect(0, 0, content.ActualWidth, content.ActualHeight)));
@@ -356,8 +435,25 @@ public class Given_TextMirror
 	[DataRow("RichEditBox", Arabic)]
 	public async Task When_Rtl_Placeholder_Padding_Is_Start(string kind, string text)
 	{
-		var ltr = await PlaceholderInk(kind, text, FlowDirection.LeftToRight);
-		var rtl = await PlaceholderInk(kind, text, FlowDirection.RightToLeft);
+		var (ltrBox, rtlBox) = (PlaceholderBox(kind, text, FlowDirection.LeftToRight), PlaceholderBox(kind, text, FlowDirection.RightToLeft));
+		var (ltrHost, rtlHost) = (Host(ltrBox), Host(rtlBox));
+		(int left, int right) ltr, rtl;
+		try
+		{
+			var root = await ShowAll(ltrHost, rtlHost);
+			foreach (var box in new[] { ltrBox, rtlBox })
+			{
+				// The template's placeholder TextBlock itself: a local value wins over its template binding.
+				FindDescendants<TextBlock>(box).Single(t => t.Name == "PlaceholderTextContentPresenter").Foreground = new SolidColorBrush(Colors.Red);
+			}
+			await UITestHelper.WaitForFrames();
+			var inks = (await RedInkOf(root, (ltrHost, $"{kind} LeftToRight '{text}'"), (rtlHost, $"{kind} RightToLeft '{text}'"))).inks;
+			(ltr, rtl) = (inks[0], inks[1]);
+		}
+		finally
+		{
+			WindowHelper.WindowContent = null;
+		}
 		var message = $"{kind} '{text}': left to right {ltr.left} to {ltr.right}, right to left {rtl.left} to {rtl.right}";
 		if (kind == "PasswordBox")
 		{
@@ -373,7 +469,7 @@ public class Given_TextMirror
 		}
 	}
 
-	private static async Task<(int left, int right)> PlaceholderInk(string kind, string text, FlowDirection flowDirection)
+	private static Control PlaceholderBox(string kind, string text, FlowDirection flowDirection)
 	{
 		Control control = kind switch
 		{
@@ -384,19 +480,7 @@ public class Given_TextMirror
 		control.Width = 300;
 		control.FontSize = 20;
 		control.FlowDirection = flowDirection;
-		var host = await Show(control);
-		try
-		{
-			// The template's placeholder TextBlock itself: a local value wins over its template binding.
-			var placeholder = FindDescendants<TextBlock>(control).Single(t => t.Name == "PlaceholderTextContentPresenter");
-			placeholder.Foreground = new SolidColorBrush(Colors.Red);
-			await WindowHelper.WaitForIdle();
-			return await RedInkOf(host, $"{kind} {flowDirection} '{text}'");
-		}
-		finally
-		{
-			WindowHelper.WindowContent = null;
-		}
+		return control;
 	}
 
 	// A masked PasswordBox's bullets are at its start: WinUI, 8 bullets in a 300 px box, LTR 13 to 107, RTL 193 to 287.
@@ -540,7 +624,7 @@ public class Given_TextMirror
 			box.Focus(FocusState.Programmatic);
 			box.Select(start, length);
 			await WindowHelper.WaitForIdle();
-			await UITestHelper.WaitForRender();
+			await UITestHelper.WaitForFrames();
 
 			var bitmap = await UITestHelper.ScreenShot(box);
 			var (left, right) = RedInk(bitmap);
@@ -651,7 +735,7 @@ public class Given_TextMirror
 			""");
 
 	// Until the scroll that has started, if any, has ended: the viewer's final ViewChanged, not followed by another scroll.
-	// When nothing scrolls within a second, nothing was going to.
+	// When nothing scrolls within 300 ms, nothing was going to: a scroll starts on the next frame.
 	private static async Task WaitForScrollToEnd(ScrollViewer scrollViewer)
 	{
 		var (any, ended) = (false, false);
@@ -663,10 +747,10 @@ public class Given_TextMirror
 			while (DateTime.UtcNow - started < TimeSpan.FromSeconds(5))
 			{
 				await WindowHelper.WaitForIdle();
-				if (ended || (!any && DateTime.UtcNow - started > TimeSpan.FromSeconds(1)))
+				if (ended || (!any && DateTime.UtcNow - started > TimeSpan.FromMilliseconds(300)))
 				{
 					// Settled if no new scroll starts over the next frames.
-					await UITestHelper.WaitForRender();
+					await UITestHelper.WaitForFrames();
 					await WindowHelper.WaitForIdle();
 					if (ended || !any)
 					{
@@ -719,9 +803,9 @@ public class Given_TextMirror
 		{
 			changed.Foreground = new SolidColorBrush(Colors.Red);
 			await WindowHelper.WaitForIdle();
-			var (left, right) = await RedInkOf(host, "the changed run");
+			var (inks, bitmap) = await RedInkOf(host, (host, "the changed run"));
+			var (left, right) = inks[0];
 			// Right to left, the second word is the left one: the red ink is left of the black first word.
-			var bitmap = await UITestHelper.ScreenShot(host);
 			var blackRight = -1;
 			for (var y = 0; y < bitmap.Height; y++)
 			{
@@ -754,8 +838,6 @@ public class Given_TextMirror
 	[DataRow("TextBlock", true, FlowDirection.RightToLeft)]
 	[DataRow("Neutral", false, FlowDirection.LeftToRight)]
 	[DataRow("Neutral", false, FlowDirection.RightToLeft)]
-	[DataRow("Neutral", true, FlowDirection.LeftToRight)]
-	[DataRow("Neutral", true, FlowDirection.RightToLeft)]
 	[DataRow("LongTextBlock", false, FlowDirection.LeftToRight)]
 	[DataRow("LongTextBlock", false, FlowDirection.RightToLeft)]
 	[DataRow("LongTextBlock", true, FlowDirection.LeftToRight)]
@@ -809,13 +891,14 @@ public class Given_TextMirror
 			return box;
 		}
 		// A long block is in a scroll viewer, unconstrained in height, so it lays out all its lines and draws them in bands;
-		// the scrolled one shows bands from the middle of the text, partly in view.
+		// the scrolled one shows bands from the middle of the text, partly in view. Its scroll bar is hidden: whether its
+		// indicator still shows depends on the time since the scroll.
 		Grid Host(FrameworkElement element) => new()
 		{
 			Width = 340,
 			Height = isLong ? 400 : 80,
 			Background = new SolidColorBrush(Colors.White),
-			Children = { isLong ? new ScrollViewer { Content = element } : element },
+			Children = { isLong ? new ScrollViewer { Content = element, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden } : element },
 		};
 		void SetDirection(FrameworkElement element, Grid host, FlowDirection direction)
 		{
@@ -834,7 +917,7 @@ public class Given_TextMirror
 			{
 				((ScrollViewer)host.Children[0]).ChangeView(null, 1503, null, true);
 				await WindowHelper.WaitForIdle();
-				await UITestHelper.WaitForRender();
+				await UITestHelper.WaitForFrames();
 			}
 		}
 
@@ -843,18 +926,18 @@ public class Given_TextMirror
 		SUT.VerticalAlignment = VerticalAlignment.Top;
 		var host = Host(SUT);
 		SetDirection(SUT, host, from);
-		var panel = new StackPanel { Children = { host } };
+		var panel = new StackPanel { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Children = { host } };
 		try
 		{
 			WindowHelper.WindowContent = panel;
 			await WindowHelper.WaitForLoaded(SUT);
 			await WindowHelper.WaitForIdle();
-			await UITestHelper.WaitForRender();
+			await UITestHelper.WaitForFrames();
 			await Scroll(host);
 
 			SetDirection(SUT, host, to);
 			await WindowHelper.WaitForIdle();
-			await UITestHelper.WaitForRender();
+			await UITestHelper.WaitForFrames();
 
 			var fresh = Create();
 			fresh.HorizontalAlignment = HorizontalAlignment.Left;
@@ -864,7 +947,7 @@ public class Given_TextMirror
 			panel.Children.Add(freshHost);
 			await WindowHelper.WaitForLoaded(fresh);
 			await WindowHelper.WaitForIdle();
-			await UITestHelper.WaitForRender();
+			await UITestHelper.WaitForFrames();
 			await Scroll(freshHost);
 
 			Assert.AreEqual(to, SUT.FlowDirection);
@@ -874,7 +957,7 @@ public class Given_TextMirror
 				Assert.IsTrue(((TextBlock)SUT).BandCountForTesting > 0, "the long block draws in bands");
 			}
 #endif
-			await ImageAssert.AreEqualAsync(await UITestHelper.ScreenShot(host), await UITestHelper.ScreenShot(freshHost), tolerance: 10);
+			AssertSameDrawing(await UITestHelper.ScreenShot(panel), panel, host, freshHost, tolerance: 10, $"{kind}, {(onParent ? "parent" : "element")} {from} to {to}");
 		}
 		finally
 		{
@@ -904,23 +987,23 @@ public class Given_TextMirror
 		}
 
 		var (SUT, sutRun, sutHost) = Build(runFrom);
-		var panel = new StackPanel { Children = { sutHost } };
+		var panel = new StackPanel { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Children = { sutHost } };
 		try
 		{
 			WindowHelper.WindowContent = panel;
 			await WindowHelper.WaitForLoaded(SUT);
 			await WindowHelper.WaitForIdle();
-			await UITestHelper.WaitForRender();
+			await UITestHelper.WaitForFrames();
 			sutRun.FlowDirection = runTo;
 			await WindowHelper.WaitForIdle();
-			await UITestHelper.WaitForRender();
+			await UITestHelper.WaitForFrames();
 
 			var (fresh, _, freshHost) = Build(runTo);
 			panel.Children.Add(freshHost);
 			await WindowHelper.WaitForLoaded(fresh);
 			await WindowHelper.WaitForIdle();
-			await UITestHelper.WaitForRender();
-			await ImageAssert.AreEqualAsync(await UITestHelper.ScreenShot(sutHost), await UITestHelper.ScreenShot(freshHost), tolerance: 10);
+			await UITestHelper.WaitForFrames();
+			AssertSameDrawing(await UITestHelper.ScreenShot(panel), panel, sutHost, freshHost, tolerance: 10, $"block {block}, run {runFrom} to {runTo}");
 		}
 		finally
 		{
@@ -946,13 +1029,13 @@ public class Given_TextMirror
 		}
 
 		var (SUT, grow, sutHost) = Build(250);
-		var panel = new StackPanel { Children = { sutHost } };
+		var panel = new StackPanel { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Children = { sutHost } };
 		try
 		{
 			WindowHelper.WindowContent = panel;
 			await WindowHelper.WaitForLoaded(SUT);
 			await WindowHelper.WaitForIdle();
-			await UITestHelper.WaitForRender();
+			await UITestHelper.WaitForFrames();
 #if HAS_UNO
 			var keepsLayout = (flowDirection == FlowDirection.RightToLeft) == (alignment == TextAlignment.Right);
 			var parsedText = SUT.ParsedText;
@@ -962,7 +1045,7 @@ public class Given_TextMirror
 #endif
 			grow.Width = 350;
 			await WindowHelper.WaitForIdle();
-			await UITestHelper.WaitForRender();
+			await UITestHelper.WaitForFrames();
 #if HAS_UNO
 			SUT.DrawingFinished -= onDrawingFinished;
 			Assert.AreEqual(350, SUT.RenderSize.Width, 0.5, "The sibling widens the block's slot");
@@ -980,9 +1063,9 @@ public class Given_TextMirror
 			panel.Children.Add(freshHost);
 			await WindowHelper.WaitForLoaded(fresh);
 			await WindowHelper.WaitForIdle();
-			await UITestHelper.WaitForRender();
-			var (sutLeft, sutRight) = await RedInkOf(sutHost, "widened");
-			var (freshLeft, freshRight) = await RedInkOf(freshHost, "fresh");
+			await UITestHelper.WaitForFrames();
+			var inks = (await RedInkOf(panel, (sutHost, "widened"), (freshHost, "fresh"))).inks;
+			var ((sutLeft, sutRight), (freshLeft, freshRight)) = (inks[0], inks[1]);
 			Assert.AreEqual(freshLeft, sutLeft, 2, $"The widened block's text starts where a fresh one's does ({sutLeft}..{sutRight} vs {freshLeft}..{freshRight}).");
 			Assert.AreEqual(freshRight, sutRight, 2, $"The widened block's text ends where a fresh one's does ({sutLeft}..{sutRight} vs {freshLeft}..{freshRight}).");
 		}

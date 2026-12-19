@@ -158,14 +158,15 @@ internal sealed class TextBlockView : ITextView
 		var view = LayoutView;
 
 		// The page node hit-tests the nearest line: a point above or below the text is on the first or the last one, as on
-		// a trimmed single line. Below a block that drops lines (MaxLines, or wrapped text trimmed to its height), the point
-		// is on the dropped text, which WinUI lays out: here it is the text's end, so a drag there selects to the end. The
-		// trimmed test also matches wrapped text that drops no line but trims a word too long for the width (WrapWholeWords).
+		// a trimmed single line. Below the last line of a block that drops lines (MaxLines, or wrapped text trimmed to its
+		// height), not just below that line's middle, the point is on the dropped text, which WinUI lays out: here it is the
+		// text's end, so a drag there selects to the end. The trimmed test also matches wrapped text that drops no line but
+		// trims a word too long for the width (WrapWholeWords).
 		var clampedY = view.ClampYToLines(pixelCoordinate.Y);
 		var lastLine = view.GetLineAt(m_pTextBlock.Text.Length);
 		var dropsLines = lastLine.start + lastLine.length < m_pTextBlock.Text.Length
 			|| (m_pTextBlock.IsTextTrimmed && m_pTextBlock.TextWrapping != TextWrapping.NoWrap);
-		if (dropsLines && clampedY < pixelCoordinate.Y)
+		if (dropsLines && pixelCoordinate.Y > view.GetVisualLine(view.VisualLineCount - 1).Bounds.Bottom)
 		{
 			return (uint)GetPositionOfIndex(_characterCount);
 		}
@@ -173,26 +174,26 @@ internal sealed class TextBlockView : ITextView
 		pixelCoordinate.Y = clampedY;
 		var index = Math.Max(0, view.GetIndexAt(pixelCoordinate, ignoreEndingNewLine: !bIncludeNewline, extendedSelection: true));
 
+		// Uno: a hit on the far half of a CRLF's CR lands between the CR and the LF, where no caret stops: it is the CR's start,
+		// the line's end. A CR and an LF of two inlines are two breaks on two lines, with a caret stop between them.
+		var text = m_pTextBlock.Text;
+		if (index > 0 && index < text.Length && text[index - 1] == '\r' && text[index] == '\n'
+			&& view.GetLineAt(index - 1).lineIndex == view.GetLineAt(index).lineIndex)
+		{
+			index--;
+		}
+
 		// TextBlockView::PixelPositionToTextPosition: a trailing hit on a line's last character (the point is past the
 		// line's end, or on that character's trailing half) is the position after it, with backward gravity. A tap there
 		// doesn't select a word (TextSelectionManager::OnTapped).
 		if (index > 0 && IsEndOfLineAt(view, index, pixelCoordinate.Y))
 		{
-			if (HitTestsLastCharacterOfLine)
-			{
-				return (uint)GetPositionOfIndex(index - 1);
-			}
-
 			gravity = TextGravity.LineBackwardCharacterBackward;
 			return (uint)(GetPositionOfIndex(index - 1) + 1);
 		}
 
 		return (uint)GetPositionOfIndex(index);
 	}
-
-	// Uno: set only for the duration of the owner's double-click word selection (TextBlock.OnDoubleTapped), so a hit at a line's
-	// end lands on its last character and selects its word, where WinUI selects nothing or the line break.
-	internal bool HitTestsLastCharacterOfLine { get; set; }
 
 	// Whether the character index is the end of the line holding the character before it, the line's ending newline left
 	// out, and the point is on that line: a soft wrap's end is also the next line's start.

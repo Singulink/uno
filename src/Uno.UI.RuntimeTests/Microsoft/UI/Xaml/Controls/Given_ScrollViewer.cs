@@ -3787,6 +3787,9 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// scroll asks for offset 0, where the view still is while the first scroll hasn't moved it.
 		[TestMethod]
 		[RequiresScaling(1f)]
+		// Native WinUI's text editor can crash the app when this box gets focus (a freed object read in WinUIEdit's
+		// ShowGrippersCore, twice in CI), which ends the rest of the run.
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
 		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/27044")]
 		public async Task When_TextBox_Selects_End_Then_Start()
 		{

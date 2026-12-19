@@ -856,18 +856,19 @@ internal sealed class PageNode : ContainerNode
 			pContainer = info.pContainer;
 
 			// TODO Uno (integrate): CInlineUIContainer::GetChild
-			pElement = pContainer.GetChild();
+			pElement = pContainer.GetChild()!;
 			Rect arrangeRect = new() { X = info.position.X, Y = info.position.Y, Width = 0, Height = 0 };
 
 			// Elements that don't overlap with the viewport must be explicitly pushed outside.
 			// Since, for performance reasons, we don't measure lines outside the viewport, we don't
 			// know precisely where they render.  But any position that gets properly clipped is fine.
+			// Nothing clips the page's elements, so an invisible one gets an empty slot: its layout clip keeps it from being
+			// drawn or hit. WinUI still draws an element its trimmed line cut away (microsoft/microsoft-ui-xaml#10627).
 			if (!info.isVisible)
 			{
 				arrangeRect.Y = m_renderSize.Height;
 			}
-
-			if (pElement!.HasLayoutStorage)
+			else if (pElement.HasLayoutStorage)
 			{
 				arrangeRect.Width = pElement.DesiredSize.Width;//pElement->GetLayoutStorage()->m_desiredSize.width;
 				arrangeRect.Height = pElement.DesiredSize.Height;//pElement->GetLayoutStorage()->m_desiredSize.height;

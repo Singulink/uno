@@ -2875,45 +2875,8 @@ namespace Microsoft.UI.Xaml.Controls
 		{
 			if (EnsureSelectionManager() is { } manager && EnsureTextView() is { } view)
 			{
-				// Uno: a double-click anywhere on a word selects the word, also on the trailing half of a line's last character or past
-				// the line's end, where WinUI selects nothing, or the line break alone.
-				var handledBefore = e.Handled;
-				view.HitTestsLastCharacterOfLine = true;
-				try
-				{
-					manager.OnDoubleTapped(this, e, view);
-				}
-				finally
-				{
-					view.HitTestsLastCharacterOfLine = false;
-				}
-
-				if (!handledBefore && e.Handled)
-				{
-					KeepLineBreakOutOfWord(manager, view);
-				}
+				manager.OnDoubleTapped(this, e, view);
 			}
-		}
-
-		// Uno: a line break is never part of a double-clicked word, so in "a\r\n b" the space is selected alone. The port's backward
-		// word search takes the break; WinUI selects "econd" in "FirstLine\r\n Second".
-		private void KeepLineBreakOutOfWord(TextSelectionManager manager, global::Microsoft.UI.Xaml.Controls.Text.Core.TextBlockView view)
-		{
-			var (start, end) = (Math.Min(Selection.start, Selection.end), Math.Max(Selection.start, Selection.end));
-			var text = Text;
-			var wordStart = start;
-			while (wordStart < end && wordStart < text.Length && text[wordStart] is '\r' or '\n' or '\u2028' or '\u2029')
-			{
-				wordStart++;
-			}
-
-			if (wordStart == start || wordStart == end || manager.GetTextSelection() is not { } selection)
-			{
-				return;
-			}
-
-			selection.Select((uint)view.GetAdjustedPosition(wordStart), (uint)view.GetAdjustedPosition(end), global::Microsoft.UI.Xaml.Documents.BlockLayout.TextGravity.LineForwardCharacterBackward);
-			Selection = new Range(wordStart, end);
 		}
 
 		public void CopySelectionToClipboard()

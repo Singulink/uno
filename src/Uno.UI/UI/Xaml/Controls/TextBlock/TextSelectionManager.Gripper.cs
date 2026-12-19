@@ -42,13 +42,34 @@ internal sealed partial class TextSelectionManager
 	//------------------------------------------------------------------------
 	public void ShowGrippers(bool fAnimate)
 	{
-		if (!IsSelectionVisible() || m_pTextSelection!.IsEmpty())
+		if (!IsSelectionVisible() || m_pTextSelection!.IsEmpty() || !HasSelectedText())
 		{
 			return;
 		}
 
 		m_owner.ShowGrippers(fAnimate);
 		m_endGripperLastMoved = false;
+	}
+
+	// Uno: a selection without characters gets no handles: an inline's reserved positions only, as a double-tap on an empty
+	// block makes, or, unlike WinUI, an InlineUIContainer alone.
+	private bool HasSelectedText()
+	{
+		GetSelectionStartEndOffsets(out var start, out var end);
+		m_pContainer.GetPositionCount(out var positionCount);
+		var last = global::System.Math.Min(global::System.Math.Max(start, end), positionCount);
+		for (var position = global::System.Math.Min(start, end); position < last;)
+		{
+			m_pContainer.GetRun(position, out _, out _, out _, out _, out var characters, out var count);
+			if (!characters.IsEmpty)
+			{
+				return true;
+			}
+
+			position += global::System.Math.Max(count, 1u);
+		}
+
+		return false;
 	}
 
 	//------------------------------------------------------------------------

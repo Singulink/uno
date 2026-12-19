@@ -57,7 +57,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 
 			WindowHelper.WindowContent = sut;
 			await WindowHelper.WaitForLoaded(sut);
-			await UITestHelper.WaitForRender();
+			await UITestHelper.WaitForFrames();
 
 			Assert.AreEqual((lineOfEachOffset.Max() - '0' + 1) * lineHeight, sut.ActualHeight, "height");
 			var lines = LineBreakInlines.GetLineOfEachOffset(sut.ContentStart, sut.ContentEnd, lineHeight);
@@ -88,7 +88,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 
 			WindowHelper.WindowContent = sut;
 			await WindowHelper.WaitForLoaded(sut);
-			await UITestHelper.WaitForRender();
+			await UITestHelper.WaitForFrames();
 
 			sut.Select(sut.ContentStart.GetPositionAtOffset(lfOffset, LogicalDirection.Forward), sut.ContentStart.GetPositionAtOffset(selectionEnd, LogicalDirection.Forward));
 			Assert.AreEqual(selectionStart, sut.SelectionStart.Offset, "selection start");
@@ -108,15 +108,15 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 
 			WindowHelper.WindowContent = sut;
 			await WindowHelper.WaitForLoaded(sut);
-			await UITestHelper.WaitForRender();
+			await UITestHelper.WaitForFrames();
 			Assert.AreEqual(2 * lineHeight, sut.ActualHeight, "before");
 
 			second.Text = "\nb";
-			await UITestHelper.WaitForRender();
+			await UITestHelper.WaitForFrames();
 			Assert.AreEqual(3 * lineHeight, sut.ActualHeight, "CR and LF in different inlines");
 
 			second.Text = "xb";
-			await UITestHelper.WaitForRender();
+			await UITestHelper.WaitForFrames();
 			Assert.AreEqual(2 * lineHeight, sut.ActualHeight, "after");
 		}
 
@@ -145,7 +145,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 
 			WindowHelper.WindowContent = sut;
 			await WindowHelper.WaitForLoaded(sut);
-			await UITestHelper.WaitForRender();
+			await UITestHelper.WaitForFrames();
 
 			Assert.AreEqual(maxLines * lineHeight, sut.ActualHeight);
 			Assert.IsTrue(sut.IsTextTrimmed);
@@ -183,7 +183,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 
 			WindowHelper.WindowContent = panel;
 			await WindowHelper.WaitForLoaded(panel);
-			await UITestHelper.WaitForRender();
+			await UITestHelper.WaitForFrames();
 
 			Assert.IsTrue(sut.HasOverflowContent);
 			Assert.AreEqual(overflowLines * lineHeight, overflow.ActualHeight, "overflow lines");

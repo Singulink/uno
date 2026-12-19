@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents.RichTextServices;
+using Microsoft.UI.Xaml.Documents.TextFormatting;
 using Uno.UI.Dispatching;
 using Windows.UI.Text;
 using static Microsoft.UI.Xaml.Controls._Tracing;
@@ -212,6 +213,42 @@ internal sealed class ParagraphTextSource : TextSource, IUnicodeParagraphSource
 
 	Inline[] IUnicodeParagraphSource.GetLeafInlines()
 		=> m_pParagraph?.Inlines.TraversedTree.leafTree ?? Array.Empty<Inline>();
+
+	// Like WinUI's LsTextLine::CalculateLineMetrics, a line with no content is as tall as a line of the
+	// paragraph's default font, not FontSize tall.
+	// TODO Uno: WinUI also applies TextLineBounds to this height (CCompositeFontFamily::GetTextLineBoundsMetrics).
+	FontDetails IUnicodeParagraphSource.DefaultFont
+	{
+		get
+		{
+			var (details, loadedTask) = BlockLayoutHelpers.GetDefaultFont(m_pParagraph, m_pContentOwner);
+			if (loadedTask.IsCompletedSuccessfully)
+			{
+				return loadedTask.Result;
+			}
+
+			// Like Inline.FontInfo: lay out again once the font arrives, as an empty paragraph has no run to do it.
+			if (m_pendingDefaultFontLoad != loadedTask)
+			{
+				m_pendingDefaultFontLoad = loadedTask;
+				var owner = new WeakReference<FrameworkElement>(m_pContentOwner);
+				loadedTask.ContinueWith(_ => NativeDispatcher.Main.Enqueue(() =>
+				{
+					switch (owner.TryGetTarget(out var target) ? target : null)
+					{
+						case RichTextBlock richTextBlock:
+							richTextBlock.OnFontLoaded();
+							break;
+						case TextBlock textBlock:
+							textBlock.OnFontLoaded();
+							break;
+					}
+				}));
+			}
+
+			return details;
+		}
+	}
 
 	// The content owner, also for an overflow's paragraph: it is the layout engine's owner.
 	UnicodeText.IFontCacheUpdateListener IUnicodeParagraphSource.FontListener

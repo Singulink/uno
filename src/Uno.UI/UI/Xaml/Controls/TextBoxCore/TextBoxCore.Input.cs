@@ -481,6 +481,8 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
 		_clipboardChangeSubscription.Disposable = null;
 	}
 
+	// LayoutUpdated is raised for every layout pass in the window, so a collapsed box with a scroll waiting walks to the
+	// root once per pass until it is shown or unloaded. That cost is accepted.
 	private void ScrollAfterLayout()
 	{
 		if (!_scrollWaitsForLayout)

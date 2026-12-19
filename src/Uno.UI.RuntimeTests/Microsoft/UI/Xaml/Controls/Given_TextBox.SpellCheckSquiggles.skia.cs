@@ -160,12 +160,36 @@ public partial class Given_TextBox
 		return boxes;
 	}
 
+	// A change can go on scrolling the text over the next frames (a new text back to the top, a long line to its start),
+	// and a screenshot taken meanwhile need not match the words' places read after it: wait until both stay put across
+	// a rendered frame.
+	private static async Task WaitForTextToStayPut(ScrollViewer host, UIElement text, UIElement root)
+	{
+		(double, double, Point) Place() => (host.HorizontalOffset, host.VerticalOffset, text.TransformToVisual(root).TransformPoint(default));
+
+		await WindowHelper.WaitForIdle();
+		var place = Place();
+		var waited = System.Diagnostics.Stopwatch.StartNew();
+		while (waited.ElapsedMilliseconds < 5_000)
+		{
+			await UITestHelper.WaitForRender(timeoutMS: 10_000);
+			await WindowHelper.WaitForIdle();
+			var now = Place();
+			if (now == place)
+			{
+				return;
+			}
+			place = now;
+		}
+		Assert.Fail($"The text should stop moving, still at {place}");
+	}
+
 	private static async Task AssertSquigglesUnderWords(Control box, TextBlock displayBlock, string text, WordPicker isMisspelled, UIElement root, string context)
 	{
-		await WindowHelper.WaitForIdle();
+		var host = box.FindVisualChildByType<ScrollViewer>();
+		await WaitForTextToStayPut(host, displayBlock, root);
 		var bitmap = await UITestHelper.ScreenShot((FrameworkElement)root);
 		var boxes = GetSquiggleBoxes(displayBlock, text, isMisspelled, root);
-		var host = box.FindVisualChildByType<ScrollViewer>();
 		var visible = host.TransformToVisual(root).TransformBounds(new Rect(0, 0, host.ActualWidth, host.ActualHeight));
 		visible.Intersect(new Rect(0, 0, bitmap.Width, bitmap.Height));
 

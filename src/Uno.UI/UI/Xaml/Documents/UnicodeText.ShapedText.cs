@@ -980,7 +980,8 @@ internal readonly partial struct UnicodeText
 
 				if (firstInformationSeparator >= 0)
 				{
-					ReplaceInformationSeparators(bidiText!.AsSpan(0, length));
+					var start = textToBidi is null ? firstInformationSeparator : textToBidi[firstInformationSeparator];
+					ReplaceInformationSeparators(bidiText!.AsSpan(start, length - start));
 				}
 			}
 			catch

@@ -458,31 +458,6 @@ public class Given_TextBlock_SelectionManager
 		}
 	}
 
-	// Uno keeps a line break out of a double-clicked word only after the manager selected that word: a double tap it
-	// leaves alone (here, raised from another source) doesn't touch the selection.
-	[TestMethod]
-	[Timeout(60_000)]
-	public async Task When_DoubleTapped_Ignored_By_Manager_Then_Line_Break_Kept()
-	{
-		var sut = new TextBlock { Text = "\nhello", FontSize = 24, IsTextSelectionEnabled = true };
-		try
-		{
-			await LoadBelowRoom(sut);
-			sut.SelectAll();
-			await WindowHelper.WaitForIdle();
-			Assert.AreEqual("\nhello", sut.SelectedText);
-
-			sut.RaiseEvent(UIElement.DoubleTappedEvent, new DoubleTappedRoutedEventArgs { OriginalSource = new Border() });
-			await WindowHelper.WaitForIdle();
-
-			Assert.AreEqual("\nhello", sut.SelectedText);
-		}
-		finally
-		{
-			await Cleanup();
-		}
-	}
-
 	// TextSelectionManager::OnKeyDown: Shift+F10 on a selection is handled, and ContextRequested is raised, as WinUI's
 	// KeyboardInputProcessor does for the handled key, which opens the ContextFlyout; the manager raises ContextMenuOpening,
 	// at the element's origin, only without a ContextFlyout.

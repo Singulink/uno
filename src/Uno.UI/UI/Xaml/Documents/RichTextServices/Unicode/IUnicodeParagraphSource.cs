@@ -1,5 +1,6 @@
 #nullable enable
 
+using Microsoft.UI.Xaml.Documents.TextFormatting;
 using Microsoft.UI.Xaml.Media;
 
 namespace Microsoft.UI.Xaml.Documents.RichTextServices;
@@ -12,6 +13,9 @@ internal interface IUnicodeParagraphSource
 {
 	// The pre-order leaf inlines of the paragraph.
 	Inline[] GetLeafInlines();
+
+	// The paragraph's default font, which sizes a line with no content: a fallback while the font loads.
+	FontDetails DefaultFont { get; }
 
 	// Told when a font the layout needed finishes loading. For an overflow it is the master, which owns the content.
 	UnicodeText.IFontCacheUpdateListener FontListener { get; }
