@@ -535,7 +535,7 @@ public partial class Given_RichEditBox
 		await WindowHelper.WaitForIdle();
 #if !HAS_UNO
 		// WinUI can report idle before its layout pass.
-		await UITestHelper.WaitForRender();
+		await UITestHelper.WaitForFrames();
 #endif
 	}
 
