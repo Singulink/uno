@@ -288,7 +288,7 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 
 	// Per-run formatting shared by every cluster of the run. RichEditBox-only state sits behind one reference, null for
 	// plain TextBlock/TextBox runs.
-	private readonly record struct RunBreak(int end, FontDetails lineMetricsFont, Brush? foreground, FlowDirection direction, bool directionMark, TextDecorations decorations, float characterSpacing, RichRunState? rich)
+	private readonly record struct RunBreak(int end, FontDetails lineMetricsFont, Brush? foreground, FlowDirection direction, bool directionMark, TextDecorations decorations, float characterSpacing, RichRunState? rich, FontDetails? font = null)
 	{
 		public global::Windows.UI.Color? background => rich?.Background;
 		public bool hidden => rich?.Hidden ?? false;
@@ -356,6 +356,10 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 		int lineIndex,
 		int indexInLine)
 	{
+		// Set when a TextBlock's spacing gives this cluster its run's gap although its script is unspaced, because it ends a
+		// shaping run (see SpaceAsTextBlock).
+		public bool spacedAtRunEnd { get; init; }
+
 		public static Cluster Create(
 			string _text,
 			int indexStart,
@@ -1789,7 +1793,7 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 		{
 			Cluster a = _clustersInLogicalOrder[i].Value, b = other._clustersInLogicalOrder[i].Value;
 			if (a.start != b.start || a.end != b.end || a.width != b.width || a.runIndex != b.runIndex
-				|| a.lineIndex != b.lineIndex || a.indexInLine != b.indexInLine || a.rtl != b.rtl
+				|| a.lineIndex != b.lineIndex || a.indexInLine != b.indexInLine || a.rtl != b.rtl || a.spacedAtRunEnd != b.spacedAtRunEnd
 				// By value: each parse wraps a fallback font in new FontDetails around the same cached font.
 				|| a.fontDetails != b.fontDetails)
 			{
@@ -5042,14 +5046,18 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 		=> cluster.runIndex >= 0 && runBreaks[cluster.runIndex].outline;
 
 	private static float GetClusterCharacterSpacing(in Cluster cluster, ReadOnlySpan<RunBreak> runBreaks, string text)
-		=> cluster.runIndex < 0
-			? 0
-			: GetEffectiveCharacterSpacing(
-				runBreaks[cluster.runIndex].characterSpacing,
-				cluster.glyphAdvance,
-				cluster.containsTab,
-				text,
-				cluster.start);
+	{
+		if (cluster.runIndex < 0)
+		{
+			return 0;
+		}
+
+		var characterSpacing = runBreaks[cluster.runIndex].characterSpacing;
+		var advance = cluster.glyphAdvance;
+		return cluster.spacedAtRunEnd
+			? (advance <= 0 ? 0 : Math.Max(characterSpacing, -advance))
+			: GetEffectiveCharacterSpacing(characterSpacing, advance, cluster.containsTab, text, cluster.start);
+	}
 
 	private static bool GetRunHidden(in Cluster cluster, List<RunBreak> runBreaks)
 		=> GetRunHidden(cluster, CollectionsMarshal.AsSpan(runBreaks));
@@ -5285,8 +5293,23 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 			{
 				bidiRun++;
 			}
-			if (!CanMoveCharacterSpacing(cluster, text, runs, inlineObjects)
-				|| GetClusterCharacterSpacing(cluster, runs, text) is not (var spacing and not 0))
+			if (!CanMoveCharacterSpacing(cluster, text, runs, inlineObjects))
+			{
+				continue;
+			}
+			// As DWriteTextAnalyzer::ApplyCharacterSpacing ("Override the spaceability of the last character"): a shaping
+			// run's last character gets the run's gap even when its script is unspaced, unless it ends the line.
+			if (cluster.runIndex >= 0
+				&& runs[cluster.runIndex].characterSpacing != 0
+				&& !EndsHardLine(text, cluster.end)
+				&& GetClusterCharacterSpacing(cluster, runs, text) == 0
+				&& node.Next is { } following
+				&& EndsShapingRun(cluster, following, text, runs, inlineObjects, bidiBreaks[bidiRun].end))
+			{
+				cluster = cluster with { spacedAtRunEnd = true };
+				node.Value = cluster = cluster with { width = cluster.width + GetClusterCharacterSpacing(cluster, runs, text) };
+			}
+			if (GetClusterCharacterSpacing(cluster, runs, text) is not (var spacing and not 0))
 			{
 				continue;
 			}
@@ -5313,6 +5336,69 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 			}
 		}
 		return true;
+	}
+
+	// A new script, bidi level, font, spacing or inline object starts a shaping run (LineServicesFInterruptShaping), and so
+	// does a run with another requested font (TextRunProperties::EqualsForShaping).
+	private static bool EndsShapingRun(in Cluster cluster, LinkedListNode<Cluster> following, string text, ReadOnlySpan<RunBreak> runs, Dictionary<int, InlineObjectInfo>? inlineObjects, int bidiRunEnd)
+	{
+		var next = following.Value;
+		if (bidiRunEnd == cluster.end
+			|| next.runIndex < 0
+			|| runs[next.runIndex].characterSpacing != runs[cluster.runIndex].characterSpacing
+			|| runs[next.runIndex].font != runs[cluster.runIndex].font
+			|| GetInlineObject(next, inlineObjects) is not null)
+		{
+			return true;
+		}
+
+		// A space keeps the font before it, or at a run's start takes the one after it (CCompositeFontFamily::MapCharacters).
+		var fontNext = next;
+		if (text[next.start] == ' ')
+		{
+			fontNext = cluster;
+			for (var node = following; next.runIndex != cluster.runIndex && node is not null && node.Value.runIndex == next.runIndex; node = node.Next)
+			{
+				fontNext = node.Value;
+				if (text[node.Value.start] != ' ')
+				{
+					break;
+				}
+			}
+		}
+		if (fontNext.fontDetails != cluster.fontDetails)
+		{
+			return true;
+		}
+
+		// DirectWrite gives a Common character, such as a tatweel, the script before it (DWriteTextAnalyzer::AnalyzeScript).
+		var script = GetScript(text, cluster.start);
+		var runStart = cluster.runIndex > 0 ? runs[cluster.runIndex - 1].end : 0;
+		for (var index = cluster.start; script is UScriptCommon or UScriptInherited && index > runStart;)
+		{
+			index -= index - 2 >= runStart && char.IsSurrogatePair(text, index - 2) ? 2 : 1;
+			script = GetScript(text, index);
+		}
+
+		if (next.runIndex == cluster.runIndex)
+		{
+			var nextScript = GetScript(text, next.start);
+			return nextScript is not (UScriptCommon or UScriptInherited) && script is not (UScriptCommon or UScriptInherited) && nextScript != script;
+		}
+
+		var runStartScript = UScriptCommon;
+		for (var index = next.start; runStartScript is UScriptCommon or UScriptInherited && index < runs[next.runIndex].end; index += char.IsSurrogatePair(text, index) ? 2 : 1)
+		{
+			runStartScript = GetScript(text, index);
+		}
+		return runStartScript != script;
+	}
+
+	private static int GetScript(string text, int index)
+	{
+		var script = ICU.GetMethod<ICU.uscript_getScript>()(ReadCodepoint(text, index, out _), out var errorCode);
+		ICU.CheckErrorCode<ICU.uscript_getScript>(errorCode);
+		return script;
 	}
 
 	// A cluster whose glyphs a gap can be moved around: not a tab, an inline object, hidden text or a line break.

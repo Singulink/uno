@@ -26,6 +26,8 @@ public class Given_TextBlock_TrailingCharacterSpacing
 	// Both widths are layout-rounded, and native WinUI places text on its own pixel grid.
 	private const double Tolerance = 1;
 	private const string Hebrew = "אב";
+	private const string Arabic = "\u0645\u0631\u062D\u0628\u0627";
+	private const string Devanagari = "\u0928\u092E\u0938\u094D\u0924\u0947";
 
 	private static double Gap(int characterSpacing) => characterSpacing / 1000.0 * FontSize;
 
@@ -393,12 +395,12 @@ public class Given_TextBlock_TrailingCharacterSpacing
 	}
 
 	// What follows a reversed run in a left-to-right paragraph: a tab takes the moved gap and its stop absorbs it, as on
-	// WinUI. An Arabic run has no gap to move (its letters are unspaced), so x gets none: WinUI moves one anyway.
+	// WinUI. An Arabic run's last letter has the run's gap although Arabic letters are unspaced, so that gap moves too.
 	[TestMethod]
 	[DataRow("TextBlock", "tab")]
 	[DataRow("RichTextBlock", "tab")]
 	[DataRow("TextBlock", "Arabic")]
-	public async Task When_A_Reversed_Run_Ends_Before_A_Tab_Or_Has_No_Gap_Then_It_Sits_Evenly(string control, string form)
+	public async Task When_A_Reversed_Run_Ends_Before_A_Tab_Or_In_Arabic_Then_It_Sits_Evenly(string control, string form)
 	{
 		var (reversed, after) = form == "tab" ? (Hebrew, "\tcd") : ("سلام", "xy");
 		FrameworkElement Make(int characterSpacing)
@@ -440,14 +442,129 @@ public class Given_TextBlock_TrailingCharacterSpacing
 		Assert.AreEqual(plainReversed.Min + 3 * gap, spacedReversed.Min, 1.5, "the reversed run's left edge; " + message);
 		if (form == "Arabic")
 		{
-#if HAS_UNO
-			var gapsBeforeX = 3;
-#else
-			// WinUI moves the run's spacing whether or not its last letter had a gap (TextSegment::BalanceBidiCharacterSpacing).
-			var gapsBeforeX = 4;
-#endif
-			Assert.AreEqual(plainAfter.Min + gapsBeforeX * gap, spacedAfter.Min, 1.5, "x's left edge; " + message);
+			// a, b, the space and the Arabic run's own gap, moved before x.
+			Assert.AreEqual(plainAfter.Min + 4 * gap, spacedAfter.Min, 1.5, "x's left edge; " + message);
 		}
+	}
+
+	// A shaping run ends at a change of script, direction or font, but not at a space or a tatweel. Its last character gets
+	// the gap even in Arabic, unless it ends the line (DWriteTextAnalyzer::ApplyCharacterSpacing). Measured on native WinUI.
+	[TestMethod]
+	[DataRow("Runs", Arabic + "|x", FlowDirection.LeftToRight, 500, 1)]
+	[DataRow("Text", Arabic + "|x", FlowDirection.LeftToRight, 500, 1)]
+	[DataRow("RichTextBlock", Arabic + "|x", FlowDirection.LeftToRight, 500, 1)]
+	[DataRow("Runs", Arabic + "|x", FlowDirection.LeftToRight, -100, 1)]
+	[DataRow("Runs", Arabic, FlowDirection.LeftToRight, 500, 0)]
+	[DataRow("Runs", "x|" + Arabic + "|x", FlowDirection.LeftToRight, 500, 2)]
+	[DataRow("Text", "x|" + Arabic + "|x", FlowDirection.LeftToRight, 500, 2)]
+	[DataRow("Runs", "x|" + Arabic + "|x", FlowDirection.LeftToRight, -100, 1)]
+	[DataRow("Runs", Arabic + "| x", FlowDirection.LeftToRight, 500, 2)]
+	[DataRow("RichTextBlock", Arabic + "| x", FlowDirection.LeftToRight, 500, 2)]
+	[DataRow("Runs", Arabic + "| x", FlowDirection.LeftToRight, -100, 2)]
+	[DataRow("Runs", Arabic + "|abc", FlowDirection.RightToLeft, 500, 3)]
+	[DataRow("Runs", Arabic + "|abc", FlowDirection.RightToLeft, -100, 3)]
+	[DataRow("Runs", Arabic + " x", FlowDirection.LeftToRight, 500, 1)]
+	[DataRow("Runs", Arabic + " " + Arabic, FlowDirection.LeftToRight, 500, 1)]
+	[DataRow("Runs", Devanagari + " " + Devanagari, FlowDirection.LeftToRight, 500, 1)]
+	[DataRow("Runs", "\u0645\u0640\u062D\u0645\u062F|x", FlowDirection.LeftToRight, 500, 1)]
+	[DataRow("Runs", "\u0645\u0640|\u062D\u0645\u062F|x", FlowDirection.LeftToRight, 500, 1)]
+	[DataRow("Runs", Arabic + "\u061F|x", FlowDirection.LeftToRight, 500, 1)]
+	public async Task When_A_Shaping_Run_Ends_In_Arabic_Then_Its_Last_Letter_Gets_The_Gap(string form, string runs, FlowDirection flowDirection, int characterSpacing, int gaps)
+	{
+		var texts = runs.Split('|');
+		FrameworkElement Make(int s)
+		{
+			if (form == "RichTextBlock")
+			{
+				var paragraph = new Paragraph();
+				foreach (var text in texts)
+				{
+					paragraph.Inlines.Add(new Run { Text = text });
+				}
+				var rich = RichBlock(s, paragraph);
+				rich.FlowDirection = flowDirection;
+				return rich;
+			}
+
+			var block = new TextBlock { FontSize = FontSize, CharacterSpacing = s, FlowDirection = flowDirection };
+			if (form == "Text")
+			{
+				block.Text = string.Concat(texts);
+			}
+			else
+			{
+				foreach (var text in texts)
+				{
+					block.Inlines.Add(new Run { Text = text });
+				}
+			}
+			return block;
+		}
+
+		Assert.AreEqual(await Width(Make, 0) + gaps * Gap(characterSpacing), await Width(Make, characterSpacing), Tolerance);
+	}
+
+	// A run that asks for another font starts a shaping run even when it starts with a space; one that changes only the
+	// colour doesn't, because its leading space takes the font after it (CCompositeFontFamily::MapCharacters).
+	[TestMethod]
+	[DataRow("Runs", true, 2)]
+	[DataRow("RichTextBlock", true, 2)]
+	[DataRow("Runs", false, 1)]
+	public async Task When_A_Run_Starts_With_A_Space_Then_Only_Another_Font_Ends_The_Arabic_Before_It(string form, bool bold, int gaps)
+	{
+		Run Second()
+		{
+			var run = new Run { Text = " " + Arabic };
+			if (bold)
+			{
+				run.FontWeight = Microsoft.UI.Text.FontWeights.Bold;
+			}
+			else
+			{
+				run.Foreground = new SolidColorBrush(Colors.Blue);
+			}
+			return run;
+		}
+
+		FrameworkElement Make(int s)
+		{
+			if (form == "RichTextBlock")
+			{
+				return RichBlock(s, new Paragraph { Inlines = { new Run { Text = Arabic }, Second() } });
+			}
+			return new TextBlock { FontSize = FontSize, CharacterSpacing = s, Inlines = { new Run { Text = Arabic }, Second() } };
+		}
+
+		Assert.AreEqual(await Width(Make, 0) + gaps * Gap(500), await Width(Make, 500), Tolerance);
+	}
+
+	// Arabic then x is a right-to-left paragraph (the first strong character decides), so x is drawn on the left and the
+	// Arabic run's gap, which isn't moved, sits between the two: on WinUI, x stays put and the Arabic moves right by it.
+	[TestMethod]
+	public async Task When_An_Arabic_Run_Keeps_Its_Gap_Then_It_Sits_On_The_Arabic_Side_Of_The_Boundary()
+	{
+		TextBlock Make(int characterSpacing) => new()
+		{
+			FontSize = FontSize,
+			CharacterSpacing = characterSpacing,
+			Inlines =
+			{
+				new Run { Text = Arabic, Foreground = new SolidColorBrush(Colors.Blue) },
+				new Run { Text = "x", Foreground = new SolidColorBrush(Colors.Green) },
+			},
+		};
+
+		var (plainBitmap, scale, plainBottom) = await Capture(Make(0));
+		var (spacedBitmap, _, spacedBottom) = await Capture(Make(500));
+		var gap = Gap(500) * scale;
+		var (plainArabic, spacedArabic) = (TextInkHelper.DrawnX(plainBitmap, Colors.Blue, 0, plainBottom), TextInkHelper.DrawnX(spacedBitmap, Colors.Blue, 0, spacedBottom));
+		var (plainX, spacedX) = (TextInkHelper.DrawnX(plainBitmap, Colors.Green, 0, plainBottom), TextInkHelper.DrawnX(spacedBitmap, Colors.Green, 0, spacedBottom));
+		var message = $"Arabic {plainArabic} -> {spacedArabic}, x {plainX} -> {spacedX}, scale {scale}";
+
+		Assert.IsTrue(spacedX.Max < spacedArabic.Min, "x is left of the Arabic; " + message);
+		Assert.AreEqual(plainX.Min, spacedX.Min, 1.5, "x's left edge; " + message);
+		Assert.AreEqual(plainArabic.Min + gap, spacedArabic.Min, 1.5, "the Arabic's left edge; " + message);
+		Assert.AreEqual(plainArabic.Max - plainArabic.Min, spacedArabic.Max - spacedArabic.Min, 1.5, "the Arabic's own width; " + message);
 	}
 
 	// The ink of the element's first line, in the screenshot's pixels, and how many of those make a DIP.
