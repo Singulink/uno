@@ -45,7 +45,7 @@ public class Given_TextBlock_LineBreak_ReadingOrder
 	{
 		var (host, bitmap) = await Show(element, HostWidth, 200);
 #if !HAS_UNO
-		await UITestHelper.WaitForRender();
+		await UITestHelper.WaitForFrames();
 		bitmap = await UITestHelper.ScreenShot(host);
 #endif
 		return (host, bitmap);
@@ -75,23 +75,27 @@ public class Given_TextBlock_LineBreak_ReadingOrder
 		return ((int)(top - 6 * Scale(bitmap)), bottom);
 	}
 
-	// Whether the period (blue) is drawn right of the words in the given colour on its line.
-	private static bool PeriodOnTheRight(RawBitmap bitmap, Color words)
+	// Whether the period (blue) is drawn right of the words in the given colour on its line; with no colour, the words
+	// are a link's, the ink that isn't the red or the blue runs' (see TextInkHelper.LinkInkX).
+	private static bool PeriodOnTheRight(RawBitmap bitmap, Color? words)
 	{
 		var (top, bottom) = PeriodLine(bitmap);
-		var wordsInk = DrawnX(bitmap, words, top, bottom);
+		var wordsInk = WordsInk(bitmap, words, top, bottom);
 		var period = DrawnX(bitmap, Colors.Blue, top, bottom);
 		Assert.IsTrue(period.Max < wordsInk.Min || period.Min > wordsInk.Max, $"The period ({period}) should be beside the words ({wordsInk})");
 		return period.Min > wordsInk.Max;
 	}
 
-	private static InkSpan PeriodLineInk(RawBitmap bitmap, Color words)
+	private static InkSpan PeriodLineInk(RawBitmap bitmap, Color? words)
 	{
 		var (top, bottom) = PeriodLine(bitmap);
-		var wordsInk = DrawnX(bitmap, words, top, bottom);
+		var wordsInk = WordsInk(bitmap, words, top, bottom);
 		var period = DrawnX(bitmap, Colors.Blue, top, bottom);
 		return new InkSpan(Math.Min(wordsInk.Min, period.Min), Math.Max(wordsInk.Max, period.Max));
 	}
+
+	private static InkSpan WordsInk(RawBitmap bitmap, Color? words, int top, int bottom)
+		=> words is { } color ? DrawnX(bitmap, color, top, bottom) : DrawnLinkX(bitmap, top, bottom);
 
 	// The lines of red text: bands of rows with red ink, apart by more than two rows.
 	private static List<(int Top, int Bottom)> Lines(RawBitmap bitmap)
@@ -471,9 +475,11 @@ public class Given_TextBlock_LineBreak_ReadingOrder
 		try
 		{
 			var (_, bitmap) = await Render(sut);
-			Assert.IsFalse(PeriodOnTheRight(bitmap, Colors.Green), "The period should be left of the Hebrew");
+			// The link's Hebrew by elimination: its colour depends on where the pointer is.
+			Color? hebrew = hyperlink ? null : Colors.Green;
+			Assert.IsFalse(PeriodOnTheRight(bitmap, hebrew), "The period should be left of the Hebrew");
 			AssertAtStart(bitmap, DrawnX(bitmap, Colors.Red), right: true, "The first line");
-			AssertAtStart(bitmap, PeriodLineInk(bitmap, Colors.Green), right: true, "The second line");
+			AssertAtStart(bitmap, PeriodLineInk(bitmap, hebrew), right: true, "The second line");
 		}
 		finally
 		{
@@ -520,7 +526,7 @@ public class Given_TextBlock_LineBreak_ReadingOrder
 #if HAS_UNO
 		return await Capture(host);
 #else
-		await UITestHelper.WaitForRender();
+		await UITestHelper.WaitForFrames();
 		return await UITestHelper.ScreenShot(host);
 #endif
 	}
@@ -577,7 +583,7 @@ public class Given_TextBlock_LineBreak_ReadingOrder
 #endif
 			bitmap = await Capture(host);
 #if !HAS_UNO
-			await UITestHelper.WaitForRender();
+			await UITestHelper.WaitForFrames();
 			bitmap = await UITestHelper.ScreenShot(host);
 #endif
 			var highlight = DrawnX(bitmap, Colors.Yellow);
