@@ -158,9 +158,6 @@ namespace Microsoft.UI.Xaml.Documents
 
 		internal bool IsUnderlineHidden => _underlineHidden;
 
-		// Whether the link shows as pointed at or pressed.
-		internal bool HasPointerState => _state != HyperlinkVisualState.Normal;
-
 		// CHyperlink::UpdateForegroundColor
 		internal void SetVisualState(HyperlinkVisualState state)
 		{
