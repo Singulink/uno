@@ -34,23 +34,11 @@ partial class TextBlock : IPendingPropertyValueSource
 		return _inlinesText = BuildInlinesText();
 	}
 
-	private bool _isWatchingLiveSetting;
-
-	private void DeferText()
-	{
-		SetPendingValue(TextProperty);
-
-		if (!_isWatchingLiveSetting)
-		{
-			// A live region raises an event on each text change, which Text can't defer any more. Watched only by a
-			// TextBlock that defers its text, so others pay nothing.
-			_isWatchingLiveSetting = true;
-			RegisterPropertyChangedCallback(AutomationProperties.LiveSettingProperty, static (sender, _) => ((TextBlock)sender).ApplyPendingText());
-		}
-	}
+	private void DeferText() => SetPendingValue(TextProperty);
 
 	// Called before an observer that doesn't look Text up appears, so that its first change starts from the current text.
-	private void ApplyPendingText()
+	// AutomationProperties calls it when LiveSetting changes, as a live region raises an event on each text change.
+	internal void ApplyPendingText()
 	{
 		if (_inlines is not null)
 		{

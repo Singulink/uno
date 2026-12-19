@@ -155,7 +155,7 @@ internal sealed unsafe class WebGpuBufferPool : IDisposable
 	/// <summary>A buffer for this frame only, or null past <see cref="MaxBufferBytes"/> or <paramref name="maxBytes"/>.</summary>
 	public Buffer* Rent(int byteSize, BufferUsage usage, long maxBytes = long.MaxValue)
 	{
-		if (TooLarge(byteSize, Math.Min(maxBytes, MaxBufferBytes)))
+		if (TooLarge(byteSize, maxBytes))
 		{
 			return null;
 		}
@@ -170,7 +170,7 @@ internal sealed unsafe class WebGpuBufferPool : IDisposable
 	/// <summary>A buffer kept until <see cref="Return"/>.</summary>
 	public Buffer* RentHeld(int byteSize, BufferUsage usage)
 	{
-		if (TooLarge(byteSize, MaxBufferBytes))
+		if (TooLarge(byteSize))
 		{
 			return null;
 		}
@@ -201,18 +201,24 @@ internal sealed unsafe class WebGpuBufferPool : IDisposable
 	// WebGPU's default maxStorageBufferBindingSize, also what the device has. A storage buffer bound whole binds its
 	// size class, and past this limit its bind group fails validation, with the same abort. Settable for tests.
 	internal static long MaxStorageBindingBytes { get; set; } = 128L << 20;
-	private static bool _tooLargeLogged;
 
-	private static bool TooLarge(int byteSize, long limit)
+	// A refused op is refused again every frame, so each limit logs only its first refusal.
+	private static bool _bufferLimitLogged, _bindingLimitLogged;
+
+	// maxBytes is a caller's tighter limit: the storage binding limit, for a buffer bound whole.
+	internal static bool TooLarge(int byteSize, long maxBytes = long.MaxValue)
 	{
+		var binding = maxBytes < MaxBufferBytes;
+		var limit = binding ? maxBytes : MaxBufferBytes;
 		// The raw size first: SizeClass overflows past 1 GiB.
 		if (byteSize <= limit && SizeClass(byteSize) <= limit)
 		{
 			return false;
 		}
-		if (!_tooLargeLogged)
+		ref var logged = ref binding ? ref _bindingLimitLogged : ref _bufferLimitLogged;
+		if (!logged)
 		{
-			_tooLargeLogged = true;
+			logged = true;
 			if (typeof(WebGpuBufferPool).Log().IsEnabled(LogLevel.Warning))
 			{
 				typeof(WebGpuBufferPool).Log().Warn($"A {byteSize}-byte buffer is past the {limit}-byte limit: its draws are skipped.");

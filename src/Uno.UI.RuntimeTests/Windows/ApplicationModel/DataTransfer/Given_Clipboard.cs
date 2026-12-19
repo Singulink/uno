@@ -892,7 +892,16 @@ partial class Given_Clipboard
 			await WaitForClipboardAsync(() => GetRecordedClipboardWrites().Contains("text:"));
 			await Task.Delay(1000);
 
-			CollectionAssert.AreEqual(new[] { "text:" }, GetRecordedClipboardWrites());
+			var writes = GetRecordedClipboardWrites();
+			if (global::Uno.Foundation.WebAssemblyThreading.IsThreadingEnabled)
+			{
+				// With threads, the handler runs after the write was handed to the browser: the clear lands after it.
+				Assert.AreEqual("text:", writes.Last(), string.Join(", ", writes));
+			}
+			else
+			{
+				CollectionAssert.AreEqual(new[] { "text:" }, writes, string.Join(", ", writes));
+			}
 			Assert.IsFalse(Clipboard.GetContent().Contains(StandardDataFormats.Text));
 		}
 		finally
@@ -1622,7 +1631,8 @@ partial class Given_Clipboard
 				return 'ok';
 				""");
 
-			Assert.IsTrue(raised);
+			// With threads, the notification reaches .NET after the dispatch returns.
+			await WaitForClipboardAsync(() => raised);
 			Assert.AreEqual("handled", await Clipboard.GetContent().GetTextAsync());
 		}
 		finally

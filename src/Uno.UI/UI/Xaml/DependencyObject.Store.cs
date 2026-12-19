@@ -2513,7 +2513,8 @@ namespace Microsoft.UI.Xaml
 		}
 
 		// Writes the deferred local value without raising a change: its owner defers it only while nothing observes it, and
-		// has already done what its own changed callback would do.
+		// has already done what its own changed callback would do. That callback still runs, once per deferred value: for
+		// TextBlock.Text it invalidates measure again, so a read of Text can queue one more layout pass, even during layout.
 		internal void ApplyPendingValue(DependencyPropertyDetails details)
 		{
 			var source = (IPendingPropertyValueSource)this;

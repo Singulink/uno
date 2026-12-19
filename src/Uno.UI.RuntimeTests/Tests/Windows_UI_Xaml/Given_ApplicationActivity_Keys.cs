@@ -521,7 +521,7 @@ public class Given_ApplicationActivity_Keys
 	/// Sends Back, and if the system went back (finishing the activity, or on Android 12+ moving the app to the background),
 	/// brings the app to the front again so the following tests still have a window, then fails.
 	/// </summary>
-	[DynamicDependency("get_Lifecycle", "AndroidX.Activity.ComponentActivity", "Xamarin.AndroidX.Activity")]
+	[DynamicDependency("get_Lifecycle", "AndroidX.Core.App.ComponentActivity", "Xamarin.AndroidX.Core")]
 	[DynamicDependency("get_CurrentState", "AndroidX.Lifecycle.Lifecycle", "Xamarin.AndroidX.Lifecycle.Common")]
 	[DynamicDependency("get_IsFinishing", "Android.App.Activity", "Mono.Android")]
 	[DynamicDependency("get_ApplicationContext", "Android.Content.ContextWrapper", "Mono.Android")]

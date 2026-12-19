@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.UI;
@@ -68,6 +69,29 @@ public class Given_BrowserDropItems
 		Assert.IsFalse(result.DropFormats.Contains(StandardDataFormats.Bitmap), string.Join(", ", result.DropFormats));
 	}
 
+	[TestMethod]
+	public async Task When_Folder_Dropped_Without_Handle()
+	{
+		// Safari and Firefox have no getAsFileSystemHandle(): a dropped folder comes as a directory entry, which lists its entries in
+		// batches and can't be changed.
+		var drop = "folder('photos', [[['a.txt', '1'], ['b.txt', '22']], [['c.txt', '333'], ['sub', null]]])";
+		var result = await DropAsync(enter: drop, drop: drop);
+
+		var folder = (StorageFolder)result.Items.Single();
+		Assert.AreEqual("photos", folder.Name);
+
+		var items = await folder.GetItemsAsync();
+		CollectionAssert.AreEqual(new[] { "a.txt", "b.txt", "c.txt", "sub" }, items.Select(item => item.Name).ToArray());
+		Assert.IsInstanceOfType<StorageFolder>(items[3]);
+		Assert.AreEqual(3UL, (await (await folder.GetFileAsync("c.txt")).GetBasicPropertiesAsync()).Size);
+
+		// The entries API resolves paths, which a folder handle doesn't: only a plain name is looked up.
+		await Assert.ThrowsExactlyAsync<FileNotFoundException>(async () => await folder.GetFileAsync(".."));
+		await Assert.ThrowsExactlyAsync<FileNotFoundException>(async () => await folder.GetFileAsync("sub/../a.txt"));
+
+		await Assert.ThrowsExactlyAsync<UnauthorizedAccessException>(async () => await folder.CreateFileAsync("new.txt"));
+	}
+
 	private static async Task<DropResult> DropAsync(string enter, string drop)
 	{
 		var target = new Border { Width = 200, Height = 200, AllowDrop = true, Background = new SolidColorBrush(Colors.LightGreen) };
@@ -105,8 +129,12 @@ public class Given_BrowserDropItems
 				{
 					foreach (var item in await e.DataView.GetStorageItemsAsync())
 					{
+						result.Items.Add(item);
 						result.Names.Add(item.Name);
-						result.Sizes.Add((await ((StorageFile)item).GetBasicPropertiesAsync()).Size.ToString(CultureInfo.InvariantCulture));
+						if (item is StorageFile file)
+						{
+							result.Sizes.Add((await file.GetBasicPropertiesAsync()).Size.ToString(CultureInfo.InvariantCulture));
+						}
 					}
 				}
 
@@ -126,6 +154,7 @@ public class Given_BrowserDropItems
 			"(function(){" +
 			"const make = files => { const dt = new DataTransfer(); for (const [name, type, content] of files) dt.items.add(new File([content], name, { type })); return dt; };" +
 			"const strings = values => { const dt = new DataTransfer(); for (const [type, value] of values) dt.items.add(value, type); return dt; };" +
+			FolderScript +
 			$"const fire = (type, dataTransfer) => {{ const ev = new DragEvent(type, {{ bubbles: true, cancelable: true, clientX: {x}, clientY: {y} }});" +
 			" Object.defineProperty(ev, 'dataTransfer', { value: dataTransfer }); document.dispatchEvent(ev); };" +
 			$"const enter = {enter};" +
@@ -146,6 +175,28 @@ public class Given_BrowserDropItems
 		return result;
 	}
 
+	// folder(name, batches) makes the drag of a folder whose items have no getAsFileSystemHandle(), as in Safari and Firefox. Each batch is
+	// one call of readEntries(), and an entry whose content is null is a subfolder. Like the entries API, getFile() resolves a path.
+	private const string FolderScript =
+		"""
+		const folder = (name, batches) => {
+			const fileEntry = (entryName, content) => ({ isFile: true, isDirectory: false, name: entryName, fullPath: `/${name}/${entryName}`,
+				file: done => done(new File([content], entryName, { type: 'text/plain' })) });
+			const folderEntry = entryName => ({ isFile: false, isDirectory: true, name: entryName, fullPath: `/${name}/${entryName}`,
+				createReader: () => ({ readEntries: done => done([]) }) });
+			const made = batches.map(batch => batch.map(([entryName, content]) => content === null ? folderEntry(entryName) : fileEntry(entryName, content)));
+			const find = (path, isFile) => made.flat().find(e => e.name === path.split('/').pop() && e.isFile === isFile);
+			const lookup = isFile => (path, options, done, fail) => {
+				const found = find(path, isFile);
+				found ? done(found) : fail(new DOMException('Not found', 'NotFoundError'));
+			};
+			const entry = { isFile: false, isDirectory: true, name, fullPath: `/${name}`, getFile: lookup(true), getDirectory: lookup(false),
+				createReader: () => { const pending = made.slice(); return { readEntries: done => done(pending.shift() ?? []) }; } };
+			const item = { kind: 'file', type: '', getAsFile: () => null, webkitGetAsEntry: () => entry };
+			return { items: { length: 1, 0: item }, types: ['Files'], effectAllowed: 'all', dropEffect: 'none' };
+		};
+		""";
+
 	private sealed class DropResult
 	{
 		public string[] DragOverFormats { get; set; } = [];
@@ -159,6 +210,8 @@ public class Given_BrowserDropItems
 		public string? Text { get; set; }
 
 		public string? WebLink { get; set; }
+
+		public List<IStorageItem> Items { get; } = [];
 
 		public List<string> Names { get; } = [];
 

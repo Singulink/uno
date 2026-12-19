@@ -85,6 +85,9 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml
 		}
 
 		[TestMethod]
+		// WinUI applies the override only while nothing in the process has built this brush yet (measured: built before, it
+		// keeps #33000000), and earlier tests on the WinAppSDK lane may build it.
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
 		[GitHubWorkItem("https://github.com/unoplatform/uno/issues/26831")]
 		public async Task When_App_Defines_Theme_Key_Read_By_Framework_Theme_Value()
 		{

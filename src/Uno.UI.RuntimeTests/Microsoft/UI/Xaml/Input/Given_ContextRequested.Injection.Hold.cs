@@ -360,8 +360,10 @@ public partial class Given_ContextRequested_Injection
 		}
 	}
 
+	// No recognizer yet means no gestures, but a renamed field must fail the test rather than read as None.
 	private static GestureSettings GetGestureSettings(UIElement element)
-		=> typeof(UIElement).GetField("_gestures", BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(element) is GestureRecognizer recognizer
+		=> (typeof(UIElement).GetField("_gestures", BindingFlags.NonPublic | BindingFlags.Instance)
+			?? throw new InvalidOperationException("UIElement._gestures was not found.")).GetValue(element) is GestureRecognizer recognizer
 			? recognizer.GestureSettings
 			: GestureSettings.None;
 }

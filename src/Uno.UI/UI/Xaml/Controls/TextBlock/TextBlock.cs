@@ -50,7 +50,9 @@ namespace Microsoft.UI.Xaml.Controls
 	public partial class TextBlock : FrameworkElement, IThemeChangeAware, IBlock, UnicodeText.IFontCacheUpdateListener, ITextSelectionGripperHost, IScrollContentOffsetObserver, ISelectedTextSource, ITextLinkInputOwner, ILinkDecorationsHost
 	{
 		private InlineCollection _inlines;
-		private string _inlinesText; // Text derived from the content of Inlines
+		// Text derived from the content of Inlines. It lags behind them while Text is pending: read it through Text, or after
+		// the store has applied the pending value, as OnTextChanged does.
+		private string _inlinesText;
 		private IDisposable _foregroundBrushChangedSubscription;
 
 		private bool _subscribeToPointerEvents;

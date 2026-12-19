@@ -797,10 +797,9 @@ namespace Microsoft.UI.Xaml
 
 		partial void RemoveContextMenuHandler(RoutedEvent routedEvent, int remainingHandlersCount, object handler)
 		{
-			// Note: We don't remove the gesture settings when unsubscribing because:
-			// 1. Other handlers might still need them (e.g., ContextFlyout)
-			// 2. The GestureRecognizer doesn't support removing individual settings easily
-			// 3. It's not harmful to keep them enabled
+			// The gesture settings stay on: other handlers might still need them (e.g., ContextFlyout). Left on, Hold and
+			// RightTap take those gestures from a parent that has a menu, so an element that can tell they're unused drops them
+			// with DisableUnusedContextMenuGestures.
 		}
 
 		// Holds are recognized for the element itself, as for a Holding handler.

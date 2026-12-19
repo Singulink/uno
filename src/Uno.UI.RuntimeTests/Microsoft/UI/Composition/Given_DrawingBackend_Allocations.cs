@@ -268,9 +268,9 @@ public class Given_DrawingBackend_Allocations
 		triangle.LineTo(new Vector2(600, 240));
 		triangle.Close();
 		var fill = triangle.Build();
-		// The pool's once-per-process log flag, cleared so that this refusal sets it: proof the stroke was refused, not
-		// left out for another reason.
-		var logged = pool.GetField("_tooLargeLogged", BindingFlags.NonPublic | BindingFlags.Static)!;
+		// The buffer limit's once-per-process log flag, cleared so that this refusal sets it: proof the stroke was refused,
+		// not left out for another reason.
+		var logged = pool.GetField("_bufferLimitLogged", BindingFlags.NonPublic | BindingFlags.Static)!;
 		var savedLogged = (bool)logged.GetValue(null)!;
 		logged.SetValue(null, false);
 		ITexture texture;
@@ -329,7 +329,8 @@ public class Given_DrawingBackend_Allocations
 			// Variants the other tests don't draw, so each glyph is baked here.
 			glyphs[i] = new PathInstance(CellGlyph(hole: i % 9, variant: 4_000 + i), new Vector2(1 + (i % Columns) * Pitch, 1 + (i / Columns) * Pitch));
 		}
-		var logged = pool.GetField("_tooLargeLogged", BindingFlags.NonPublic | BindingFlags.Static)!;
+		// The binding limit's own log flag: the buffer limit's may already be set.
+		var logged = pool.GetField("_bindingLimitLogged", BindingFlags.NonPublic | BindingFlags.Static)!;
 		var savedLogged = (bool)logged.GetValue(null)!;
 		logged.SetValue(null, false);
 		IRenderRecord record;
@@ -578,6 +579,14 @@ public class Given_DrawingBackend_Allocations
 	private static IRenderRecord RecordFills(IDrawingFactory factory, int count, int phase, Windows.UI.Color color)
 	{
 		var recorder = factory.CreateRecording();
+		// A recording of rects alone is drawn straight into the first frame that replays it, and built only if a later
+		// frame replays it too. A path makes it one that is built at once, which is what this measures.
+		var path = GeometryFactory.Current.CreatePathBuilder();
+		path.MoveTo(new Vector2(600, 200));
+		path.LineTo(new Vector2(640, 200));
+		path.LineTo(new Vector2(600, 240));
+		path.Close();
+		recorder.DrawPath(path.Build(), color);
 		for (var i = 0; i < count; i++)
 		{
 			recorder.DrawRect(new Rect((i % 100) * 4 + phase / 64.0, (i / 100) * 4 % Height, 3, 3), color);

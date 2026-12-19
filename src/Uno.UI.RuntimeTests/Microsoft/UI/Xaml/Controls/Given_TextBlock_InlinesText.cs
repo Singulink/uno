@@ -75,6 +75,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)] // Uno's own: on WinUI an add raises no Text change.
 		public void When_Text_Observed_Each_Add_Builds_It()
 		{
 			// With a callback on Text, each add raises its change, which carries the whole text: what that costs beyond an
@@ -96,6 +97,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)] // Uno's own: on WinUI an add raises no Text change.
 		public async Task When_Inlines_Added_Text_Follows_Each_Change()
 		{
 			var SUT = new TextBlock();
@@ -132,6 +134,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 				WindowHelper.WindowContent = null;
 			}
 		}
+
 		private static TextBlock CreateWithTwoRuns()
 		{
 			var textBlock = new TextBlock();
@@ -141,6 +144,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)] // Uno's own: on WinUI an add writes no local Text.
 		public async Task When_Inlines_Added_Every_Reader_Sees_The_Text()
 		{
 			var SUT = CreateWithTwoRuns();
@@ -177,6 +181,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		}
 
 		[TestMethod]
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)] // Uno's own: on WinUI an add raises no Text change.
 		public void When_Observer_Attaches_After_Adds_Its_First_Change_Starts_From_The_Current_Text()
 		{
 			var SUT = CreateWithTwoRuns();
@@ -212,17 +217,22 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 #endif
 		}
 
+		// Each sequence, then the Text, the number of inlines and the local value it leaves, as when Text was set on each
+		// change of the inlines.
 		public static IEnumerable<object[]> Sequences()
 		{
-			// Each sequence, then the Text, the number of inlines and the local value it leaves, as when Text was set on each
-			// change of the inlines.
-			yield return new object[] { "add a, add b", "ab", 2, "ab" };
-			yield return new object[] { "add a, add b, clear Text", "", 0, null! };
+			// These leave the same on WinUI.
 			yield return new object[] { "set Text x, add a", "xa", 2, "xa" };
 			yield return new object[] { "add a, add b, set Text y", "y", 1, "y" };
+			yield return new object[] { "style s, add a, add b, clear Text", "s", 1, null! };
+		}
+
+		public static IEnumerable<object[]> UnoSequences()
+		{
+			yield return new object[] { "add a, add b", "ab", 2, "ab" };
+			yield return new object[] { "add a, add b, clear Text", "", 0, null! };
 			yield return new object[] { "add a, add b, set Text ab", "ab", 2, "ab" };
 			yield return new object[] { "style s, add a, add b", "sab", 3, "sab" };
-			yield return new object[] { "style s, add a, add b, clear Text", "s", 1, null! };
 			yield return new object[] { "add a, add b, style s", "ab", 2, "ab" };
 			yield return new object[] { "add a, add b, remove first", "b", 1, "b" };
 			yield return new object[] { "add a, add span b, add c to span", "abc", 2, "abc" };
@@ -231,6 +241,16 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		[TestMethod]
 		[DynamicData(nameof(Sequences))]
 		public void When_Inlines_And_Text_Change_In_Sequence(string sequence, string text, int inlineCount, string? localValue)
+			=> RunSequence(sequence, text, inlineCount, localValue);
+
+		[TestMethod]
+		[DynamicData(nameof(UnoSequences))]
+		// Uno's own: on WinUI an add writes no local Text, and a set, clear or style of Text after adds always replaces the inlines.
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
+		public void When_Inlines_And_Text_Change_In_Sequence_Uno(string sequence, string text, int inlineCount, string? localValue)
+			=> RunSequence(sequence, text, inlineCount, localValue);
+
+		private static void RunSequence(string sequence, string text, int inlineCount, string? localValue)
 		{
 			var SUT = new TextBlock();
 			Span? span = null;
@@ -418,6 +438,32 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 
 				Assert.AreEqual(1, listener.LiveRegionChanges);
 				Assert.AreEqual("a", SUT.Text);
+			}
+			finally
+			{
+				AutomationPeer.TestAutomationPeerListener = null;
+			}
+		}
+
+		[TestMethod]
+		public void When_LiveSetting_Cleared_Then_Set_Again_After_Adds_Next_Change_Raises_LiveRegionChanged()
+		{
+			// Cleared, the block defers again, so "abc" is pending when the setting comes back. Removing "c" returns to the
+			// "ab" the first setting wrote: still a change from "abc".
+			var SUT = CreateWithTwoRuns();
+			var listener = new CapturingListener { Listening = false };
+			AutomationPeer.TestAutomationPeerListener = listener;
+			try
+			{
+				AutomationProperties.SetLiveSetting(SUT, AutomationLiveSetting.Polite);
+				SUT.ClearValue(AutomationProperties.LiveSettingProperty);
+				SUT.Inlines.Add(new Run { Text = "c" });
+				AutomationProperties.SetLiveSetting(SUT, AutomationLiveSetting.Assertive);
+				listener.Listening = true;
+				SUT.Inlines.RemoveAt(2);
+
+				Assert.AreEqual(1, listener.LiveRegionChanges);
+				Assert.AreEqual("ab", SUT.Text);
 			}
 			finally
 			{

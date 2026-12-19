@@ -1922,7 +1922,8 @@ namespace Microsoft.UI.Xaml.Controls
 
 		// The indicator storyboard may have completed while a pointer, mouse or touch, was over the scrollbar. Nothing else
 		// retries the hide: this also runs when the contact is cancelled.
-		// MUX Reference: ScrollViewer::OnVerticalScrollbarPointerExited (ScrollViewer_Partial.cpp)
+		// Uno's stand-in, not a port: WinUI's OnVerticalScrollbarPointerExited retries nothing, and its hide comes from
+		// ShowIndicators going from MouseIndicatorFull to MouseIndicator (ScrollViewer_Partial.cpp), a state Uno never enters.
 		private void OnScrollBarPointerExited(object sender, PointerRoutedEventArgs e) // ScrollBar.OnPointerExited
 		{
 			if (_indicatorResetDelay is not null || _keepIndicatorsShowing || _indicatorState is not (VisualStates.ScrollingIndicator.Mouse or VisualStates.ScrollingIndicator.Touch))

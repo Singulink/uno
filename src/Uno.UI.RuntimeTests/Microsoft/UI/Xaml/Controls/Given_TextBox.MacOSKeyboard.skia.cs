@@ -57,8 +57,8 @@ public partial class Given_TextBox
 	[DataRow("TextBox", "F5", (ushort)96, MacKeys.Fn, false, "abc", false)]
 	[DataRow("TextBox", "F12", (ushort)111, MacKeys.Fn, false, "abc", true)]
 	[DataRow("TextBox", "Menu key", (ushort)110, 0UL, false, "abc", false)]
-	[DataRow("TextBox", "JIS Eisu", (ushort)102, 0UL, false, "abc", false)]
-	[DataRow("TextBox", "JIS Kana", (ushort)104, 0UL, false, "abc", false)]
+	[DataRow("TextBox", "F17", (ushort)64, MacKeys.Fn, false, "abc", true)]
+	[DataRow("TextBox", "JIS Yen", (ushort)93, 0UL, false, "abc", false)]
 	[DataRow("PasswordBox", "a", (ushort)0, 0UL, false, "abca", false)]
 	[DataRow("PasswordBox", "Backspace", (ushort)51, 0UL, false, "ab", false)]
 	[DataRow("PasswordBox", "Backspace at the start", (ushort)51, 0UL, true, "abc", false)]
@@ -76,8 +76,8 @@ public partial class Given_TextBox
 	[DataRow("PasswordBox", "Shift+F10", (ushort)109, MacKeys.Fn | MacKeys.Shift, false, "abc", false)]
 	[DataRow("PasswordBox", "F1", (ushort)122, MacKeys.Fn, false, "abc", true)]
 	[DataRow("PasswordBox", "Menu key", (ushort)110, 0UL, false, "abc", false)]
-	[DataRow("PasswordBox", "JIS Eisu", (ushort)102, 0UL, false, "abc", false)]
-	[DataRow("PasswordBox", "JIS Kana", (ushort)104, 0UL, false, "abc", false)]
+	[DataRow("PasswordBox", "F17", (ushort)64, MacKeys.Fn, false, "abc", true)]
+	[DataRow("PasswordBox", "JIS Yen", (ushort)93, 0UL, false, "abc", false)]
 	public async Task When_MacOS_Key_Pressed_In_Text_Input(string control, string key, ushort keyCode, ulong flags, bool atStart, string expectedText, bool expectErrorSound)
 	{
 		var textBox = new TextBox { Width = 300, AcceptsReturn = true, Text = "abc" };
@@ -144,6 +144,7 @@ public partial class Given_TextBox
 	[RunsOnUIThread]
 	[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.MacOS)]
 	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/23646")]
+	[GitHubWorkItem("https://github.com/unoplatform/uno/issues/26944")]
 	[DataRow("Backspace", (ushort)51, 0UL, "\b")]
 	[DataRow("Tab", (ushort)48, 0UL, "\t")]
 	[DataRow("Escape", (ushort)53, 0UL, "\u001B")]
@@ -154,7 +155,8 @@ public partial class Given_TextBox
 	[DataRow("Page Up", (ushort)116, MacKeys.Fn, "")]
 	[DataRow("F1", (ushort)122, MacKeys.Fn, "")]
 	[DataRow("Menu key", (ushort)110, 0UL, "")]
-	[DataRow("JIS Eisu", (ushort)102, 0UL, "")]
+	[DataRow("F17", (ushort)64, MacKeys.Fn, "")]
+	[DataRow("JIS Yen", (ushort)93, 0UL, "")]
 	public async Task When_MacOS_Key_Raises_CharacterReceived(string key, ushort keyCode, ulong flags, string expected)
 	{
 		var first = new TextBox { Width = 300, Text = "abc" };
@@ -317,8 +319,9 @@ public partial class Given_TextBox
 	/// AppKit answers with the error sound. AppKit plays it from three places: -[NSWindow noResponderFor:] for a
 	/// keyDown: no responder handled, and NSResponder's own doCommandBySelector: and insertText: for a command or text a
 	/// view passed on (they call NSBeep themselves when no responder takes it; none does here).
-	/// A key whose key down AppKit doesn't hand to the window at all (it keeps some, like the PC menu key, in some
-	/// session states) makes the test inconclusive: the host never saw it, so nothing about the host can be checked.
+	/// A key whose key down AppKit doesn't hand to the window at all makes the test inconclusive, with the app and window
+	/// state that decides delivery: the host never saw it. AppKit keeps the JIS Eisu and Kana keys itself, in
+	/// -[NSApplication sendEvent:], so they aren't rows.
 	/// </summary>
 	private sealed unsafe class MacKeys : IDisposable
 	{
@@ -424,8 +427,36 @@ public partial class Given_TextBox
 
 			if (_keyDownsDelivered == 0)
 			{
-				Assert.Inconclusive($"AppKit didn't deliver the key down of key code {keyCode} to the window: the host never saw the key.");
+				var message = $"AppKit didn't deliver the key down of key code {keyCode} to the window: the host never saw the key ({DeliveryState()}).";
+				// The results file keeps no message for an inconclusive test: the run's log is where this one shows.
+				Console.WriteLine(message);
+				Assert.Inconclusive(message);
 			}
+		}
+
+		// What AppKit decides key delivery from, so a run where no key arrives (a CI agent) says why.
+		private string DeliveryState()
+		{
+			var keyWindow = objc_msgSend(_app, Sel("keyWindow"));
+			var screen = objc_msgSend(_handle, Sel("screen"));
+			const nint NSWindowOcclusionStateVisible = 1 << 1;
+			var session = CGSessionCopyCurrentDictionary();
+			var console = "no session";
+			if (session != 0)
+			{
+				var key = CFStringCreateWithCString(0, "kCGSSessionOnConsoleKey", 0x08000100);
+				var value = CFDictionaryGetValue(session, key);
+				console = value == 0 ? "unknown" : CFBooleanGetValue(value) ? "yes" : "no";
+				CFRelease(key);
+				CFRelease(session);
+			}
+
+			return $"active={((delegate* unmanaged<nint, nint, byte>)_isActive)(_app, Sel("isActive")) != 0}, "
+				+ $"keyWindow={(keyWindow == _handle ? "test window" : keyWindow == 0 ? "none" : "other")}, "
+				+ $"visible={(objc_msgSend(_handle, Sel("isVisible")) & 0xFF) != 0}, "
+				+ $"occlusionVisible={(objc_msgSend(_handle, Sel("occlusionState")) & NSWindowOcclusionStateVisible) != 0}, "
+				+ $"onScreen={screen != 0}, screens={objc_msgSend(objc_msgSend(objc_getClass("NSScreen"), Sel("screens")), Sel("count"))}, "
+				+ $"console={console}";
 		}
 
 		public void Dispose()
@@ -499,8 +530,21 @@ public partial class Given_TextBox
 		[DllImport(CoreGraphics)]
 		private static extern void CGEventKeyboardSetUnicodeString(nint cgEvent, nuint length, ref ushort unicodeString);
 
+		[DllImport(CoreGraphics)]
+		private static extern nint CGSessionCopyCurrentDictionary();
+
 		[DllImport(CoreFoundation)]
 		private static extern void CFRelease(nint obj);
+
+		[DllImport(CoreFoundation)]
+		private static extern nint CFStringCreateWithCString(nint allocator, string cString, uint encoding);
+
+		[DllImport(CoreFoundation)]
+		private static extern nint CFDictionaryGetValue(nint dictionary, nint key);
+
+		[DllImport(CoreFoundation)]
+		[return: MarshalAs(UnmanagedType.I1)]
+		private static extern bool CFBooleanGetValue(nint boolean);
 
 		[DllImport(LibObjC)]
 		private static extern nint objc_getClass(string name);
