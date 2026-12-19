@@ -313,7 +313,8 @@ public class Given_FontFamily_List
 			foreach (var uri in new[] { "ms-appx:///Uno.UI.RuntimeTests/Assets/Fonts/Roboto-Regular.ttf", "ms-appx:///Assets/Fonts/NotoSansArabic-Regular.ttf", "ms-appx:///Assets/Fonts/CascadiaCode-Regular.ttf" })
 			{
 				var file = await StorageFile.GetFileFromApplicationUriAsync(new Uri(uri));
-				await file.CopyAsync(folder, file.Name, NameCollisionOption.ReplaceExisting);
+				// Named from the URI: on Android, a package file's Name has '_' for each '-'.
+				await file.CopyAsync(folder, uri.Substring(uri.LastIndexOf('/') + 1), NameCollisionOption.ReplaceExisting);
 			}
 
 			return new FreshFonts(folder);
