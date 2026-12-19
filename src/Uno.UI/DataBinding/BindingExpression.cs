@@ -684,43 +684,48 @@ namespace Microsoft.UI.Xaml.Data
 				var wasApplyingBinding = _isApplyingBinding;
 				_isApplyingBinding = true;
 
-				// Dispose the subscription first, otherwise the previous
-				// registration may receive the new datacontext value.
-				_subscription.Disposable = null;
-
-				if (_updateSources != null)
+				try
 				{
-					foreach (var bindingPath in _updateSources)
-					{
-						bindingPath.Expression = this;
+					// Dispose the subscription first, otherwise the previous
+					// registration may receive the new datacontext value.
+					_subscription.Disposable = null;
 
-						if (ParentBinding.CompiledSource != null)
-						{
-							bindingPath.DataContext = ParentBinding.CompiledSource;
-						}
-						else
-						{
-							bindingPath.SetWeakDataContext(weakDataContext);
-						}
-					}
-
-					_subscription.Disposable = new DisposableAction(() =>
+					if (_updateSources != null)
 					{
 						foreach (var bindingPath in _updateSources)
 						{
-							bindingPath.Expression = null;
+							bindingPath.Expression = this;
+
+							if (ParentBinding.CompiledSource != null)
+							{
+								bindingPath.DataContext = ParentBinding.CompiledSource;
+							}
+							else
+							{
+								bindingPath.SetWeakDataContext(weakDataContext);
+							}
 						}
-					});
 
+						_subscription.Disposable = new DisposableAction(() =>
+						{
+							foreach (var bindingPath in _updateSources)
+							{
+								bindingPath.Expression = null;
+							}
+						});
+
+					}
+					else
+					{
+						_bindingPath.Expression = this;
+						_bindingPath.SetWeakDataContext(weakDataContext);
+						_subscription.Disposable = new DisposableAction(() => _bindingPath.Expression = null);
+					}
 				}
-				else
+				finally
 				{
-					_bindingPath.Expression = this;
-					_bindingPath.SetWeakDataContext(weakDataContext);
-					_subscription.Disposable = new DisposableAction(() => _bindingPath.Expression = null);
+					_isApplyingBinding = wasApplyingBinding;
 				}
-
-				_isApplyingBinding = wasApplyingBinding;
 			}
 			else
 			{
@@ -754,10 +759,6 @@ namespace Microsoft.UI.Xaml.Data
 		// A target that rejects an element that already has a parent fails the caller, as on WinUI (measured): SetBinding
 		// with an explicit Source or a resolved ElementName, and an update from the source (a templated parent's property,
 		// a PropertyChanged event). Applying the binding for a template or a data context logs it, as other binding errors.
-		// _isApplyingBinding is restored without a finally (hot path), so nothing that can throw is left inside its scope
-		// with an effect: the path catches getter errors and SetTargetValueSafe setter errors; the error surfaced there fails
-		// SetBinding, which drops the expression; an x:Bind selector's failing fallback leaves it on an expression that logs
-		// every error anyway. The branch without a source, whose fallback set can throw anything, doesn't set it.
 		private bool SurfacesError(Exception error)
 			=> UIElement.IsAlreadyChildError(error) && (_isApplyingExplicitSource || !_isApplyingBinding);
 

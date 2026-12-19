@@ -1049,6 +1049,20 @@ namespace Microsoft.UI.Xaml.Controls
 			object LocalCreateContainer(int index)
 			{
 				var container = GetContainerForIndex(index);
+				if (container is UIElement element && element.GetParentElement() is { } parent && !ReferenceEquals(parent, ItemsPanelRoot))
+				{
+					// Uno specific: an item that is its own container already lives in another panel. WinUI's layout fails here
+					// (measured); Uno logs it and gives the item an empty container, so that the other items are still shown.
+					if (this.Log().IsEnabled(LogLevel.Error))
+					{
+						this.Log().LogError($"Failed to show the item at index {index}: it is already the child of another element.");
+					}
+
+					container = new ContentPresenter();
+					container.SetValue(IndexForItemContainerProperty, Boxer.Box(index));
+					return container;
+				}
+
 				PrepareContainerForIndex(container, index);
 				return container;
 			}
@@ -1310,13 +1324,10 @@ namespace Microsoft.UI.Xaml.Controls
 			void SetContent(UIElement container, DependencyProperty contentProperty)
 			{
 				var displayMemberPath = DisplayMemberPath;
-				if (string.IsNullOrEmpty(displayMemberPath))
+				var hasPath = !string.IsNullOrEmpty(displayMemberPath);
+				try
 				{
-					container.SetValue(contentProperty, item);
-				}
-				else
-				{
-					try
+					if (hasPath)
 					{
 						container.SetBindingInternal(contentProperty, new Binding
 						{
@@ -1324,16 +1335,23 @@ namespace Microsoft.UI.Xaml.Controls
 							Source = item
 						});
 					}
-					catch (ArgumentException error) when (UIElement.IsAlreadyChildError(error))
+					else
 					{
-						// Uno specific: the path points at an element that already has a parent (WinUI shows the value
-						// through a template and never places the element). The container stays empty; the others go on.
-						if (this.Log().IsEnabled(LogLevel.Error))
-						{
-							this.Log().LogError($"Failed to show [{displayMemberPath}] of an item ({error.Message})", error);
-						}
+						container.SetValue(contentProperty, item);
 					}
+				}
+				catch (ArgumentException error) when (UIElement.IsAlreadyChildError(error))
+				{
+					// Uno specific: the item, or the element its path points at, already has a parent. WinUI's layout fails for
+					// an element item (measured) and shows a path's value through a template. The container stays empty; the others go on.
+					if (this.Log().IsEnabled(LogLevel.Error))
+					{
+						this.Log().LogError($"Failed to show {(hasPath ? $"[{displayMemberPath}] of " : "")}an item ({error.Message})", error);
+					}
+				}
 
+				if (hasPath)
+				{
 					container.SetValue(ItemHasManualBindingExpressionProperty, true);
 				}
 			}

@@ -66,25 +66,79 @@ namespace Microsoft.UI.Xaml
 
 		internal void RemoveFromParentElement() => GetParentElement()?.RemoveChild(this);
 
-		// Throws as WinUI's CDOCollection::PreAddToCollection does when another element lists the child; WinUI's indexer
-		// reaches it too, as its SetAt inserts the new element before it removes the old one. An old parent outside the
-		// live tree lets go instead (Uno doesn't depend on GC timing), unless an ItemsControl still lists the child.
+		// Throws as WinUI's CDOCollection::PreAddToCollection does when another element lists the child, whether or not that
+		// element is in the live tree; WinUI's indexer reaches it too, as its SetAt inserts the new element before it removes the
+		// old one. (WinUI's OnAssociationFailure first frees an element that is only kept for an unload transition or a hide
+		// animation; Uno has neither and unparents a removed element at once.)
 		// An insert index out of range is reported as such (WinUI checks it first, PresentationFrameworkCollection::InsertAt).
 		// WinUI reports this as a COMException with HRESULT 0x800F1000; Uno throws InvalidOperationException with it.
 		internal static void EnsureCanBeChild(UIElement child, bool indexInRange = true)
 		{
-			if (KeepsParent(child, owner: null, indexInRange))
+			if (child?._visual?.Parent is null || child.GetParentElement() is null)
 			{
-				throw new InvalidOperationException(AlreadyChildMessage) { HResult = unchecked((int)0x800F1000) };
+				return;
 			}
+
+			if (!indexInRange)
+			{
+				throw new ArgumentOutOfRangeException("index");
+			}
+
+			throw new InvalidOperationException(AlreadyChildMessage) { HResult = unchecked((int)0x800F1000) };
 		}
 
 		// The same rule for a content property (CDependencyObject::VerifyCanAssociate), which WinUI reports as E_INVALIDARG.
 		internal static void EnsureCanBeContent(UIElement child, DependencyObject owner)
 		{
-			if (KeepsParent(child, owner))
+			if (child?._visual?.Parent is null || child.GetParentElement() is not { } parent || ReferenceEquals(parent, owner))
 			{
-				throw new ArgumentException(AlreadyChildMessage, "value") { Data = { [AlreadyChildKey] = true } };
+				return;
+			}
+
+			// WinUI asks the old parent to let go first (PerformEmergencyInvalidation), which only a ContentPresenter does.
+			if (parent is ContentPresenter presenter && presenter.TryReleaseContent(child))
+			{
+				return;
+			}
+
+			// Uno specific: what a control's dropped template still shows goes to its new holder, so a control templated again keeps
+			// its content. WinUI's result depends on whether the old template is freed by then (measured).
+			if (IsInDroppedTemplate(parent, owner))
+			{
+				child.RemoveFromParentElement();
+				return;
+			}
+
+			throw new ArgumentException(AlreadyChildMessage, "value") { Data = { [AlreadyChildKey] = true } };
+		}
+
+		// The old parent's topmost ancestor is a template root that Control.OnTemplateChanged took out (a subtree the app detached
+		// never is), and the new owner isn't in that dropped template.
+		private static bool IsInDroppedTemplate(UIElement parent, DependencyObject owner)
+		{
+			var root = parent;
+			while (GetTemplateParent(root) is { } next)
+			{
+				root = next;
+			}
+
+			return Control.IsDroppedTemplateRoot(root) && !(owner is UIElement ownerElement && IsUnder(ownerElement, root));
+
+			// A closed popup's child counts as under its Popup, which is part of the template.
+			static UIElement GetTemplateParent(UIElement element)
+				=> element.GetParentElement() ?? (element as Controls.Primitives.PopupPanel)?.Popup;
+
+			static bool IsUnder(UIElement element, UIElement root)
+			{
+				for (var current = element; current is not null; current = GetTemplateParent(current))
+				{
+					if (ReferenceEquals(current, root))
+					{
+						return true;
+					}
+				}
+
+				return false;
 			}
 		}
 
@@ -117,43 +171,6 @@ namespace Microsoft.UI.Xaml
 
 		// Marks the exception, so that bindings tell it from other errors.
 		private static readonly object AlreadyChildKey = new();
-
-		private static bool KeepsParent(UIElement child, DependencyObject owner, bool indexInRange = true)
-		{
-			if (child?._visual?.Parent is null || child.GetParentElement() is not { } parent || ReferenceEquals(parent, owner))
-			{
-				return false;
-			}
-
-			// Before an old parent lets go below, so that nothing moves.
-			if (!indexInRange)
-			{
-				throw new ArgumentOutOfRangeException("index");
-			}
-
-			// A list that still lists the element would claim it back when it regenerates its containers.
-			if (!parent.IsActiveInVisualTree && !IsListedByItemsControl(child, parent))
-			{
-				parent.RemoveChild(child);
-				return false;
-			}
-
-			return true;
-		}
-
-		// Whether the ItemsControl whose items host holds the element (as its own container, or within one) lists it.
-		private static bool IsListedByItemsControl(UIElement child, UIElement parent)
-		{
-			for (var current = parent; current is not null; current = current.GetParentElement())
-			{
-				if (current is Panel { IsItemsHost: true } host)
-				{
-					return host.ItemsOwner is { } owner && owner.IndexFromItem(child) >= 0;
-				}
-			}
-
-			return false;
-		}
 
 		// Even if this a concept of FrameworkElement, the loaded state is handled by the UIElement in order to avoid
 		// to cast to FrameworkElement each time a child is added or removed.
