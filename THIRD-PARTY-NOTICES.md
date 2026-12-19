@@ -466,11 +466,12 @@ Copyright © 2023-2024 Matthias Klumpp
 Roboto (runtime test fonts)
 ---------------------------
 
-`src/Uno.UI.RuntimeTests/Assets/Fonts/Roboto-Regular.ttf` is Roboto Regular, version 2.137.
-`src/Uno.UI.RuntimeTests/Assets/Fonts/UnoNoSpace-Regular.ttf` is a subset of it (glyphs a, b and c), with its character
-map changed and no space glyph, for the runtime tests.
-`src/Uno.UI.RuntimeTests/Assets/Fonts/UnoLineGapTest.ttf` is a subset of Roboto Regular, version 2.137, with its
-vertical metrics changed for the runtime tests.
+`src/Uno.UI.RuntimeTests/Assets/Fonts/Roboto-Regular.ttf` is Roboto Regular, version 2.137. Two subsets of it are changed
+for the runtime tests:
+
+- `src/Uno.UI.RuntimeTests/Assets/Fonts/UnoLineGapTest.ttf`, with its vertical metrics changed;
+- `src/Uno.UI.RuntimeTests/Assets/Fonts/UnoNoSpace-Regular.ttf` (glyphs a, b and c), with its character map changed and
+  no space glyph.
 
 Copyright 2011 Google Inc. All Rights Reserved.
 

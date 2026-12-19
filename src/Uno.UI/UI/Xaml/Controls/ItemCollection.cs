@@ -165,8 +165,25 @@ namespace Microsoft.UI.Xaml.Controls
 					throw new ArgumentOutOfRangeException(nameof(index));
 				}
 
-				UIElement.EnsureCanBeChild(value as UIElement);
+				// The element already at this index is kept, as UIElementCollection's indexer keeps it.
+				var oldItem = _inner[index];
+				if (!ReferenceEquals(oldItem, value))
+				{
+					UIElement.EnsureCanBeChild(value as UIElement);
+				}
+
 				_inner[index] = value;
+				try
+				{
+					(VectorChanged, _untypedVectorChanged).TryRaiseChanged(this, index, oldItem, value);
+				}
+				catch (InvalidOperationException)
+				{
+					// The owning ItemsControl refused the item (an element already shown at another index): like WinUI, nothing changes.
+					// It's the first subscriber, so no other handler has seen the new item; other exceptions keep it set.
+					_inner[index] = oldItem;
+					throw;
+				}
 			}
 		}
 

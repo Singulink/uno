@@ -186,26 +186,69 @@ namespace Uno.UI.Tests.Foundation
 		}
 
 		[TestMethod]
-		public void When_Union_With_Empty()
+		public void When_Union_WithEmpty()
+		{
+			var sut = new Rect(1, 2, 3, 4);
+
+			sut.Union(Rect.Empty);
+
+			Assert.AreEqual(new Rect(1, 2, 3, 4), sut);
+		}
+
+		[TestMethod]
+		public void When_Union_FromEmpty()
+		{
+			var sut = Rect.Empty;
+
+			sut.Union(new Rect(1, 2, 3, 4));
+
+			Assert.AreEqual(new Rect(1, 2, 3, 4), sut);
+		}
+
+		[TestMethod]
+		public void When_Union_BothEmpty()
+		{
+			var sut = Rect.Empty;
+
+			sut.Union(Rect.Empty);
+
+			Assert.IsTrue(sut.IsEmpty);
+		}
+
+		[TestMethod]
+		public void When_Union()
+		{
+			var sut = new Rect(1, 2, 3, 4);
+
+			sut.Union(new Rect(-1, 5, 2, 10));
+
+			Assert.AreEqual(new Rect(-1, 2, 5, 13), sut);
+		}
+
+		[TestMethod]
+		public void When_RectHelper_Union_WithEmpty()
 		{
 			var rect = new Rect(1, 2, 3, 4);
 
-			var fromEmpty = Rect.Empty;
-			fromEmpty.Union(rect);
-			Assert.AreEqual(rect, fromEmpty);
+			Assert.AreEqual(rect, Microsoft.UI.Xaml.RectHelper.Union(rect, Rect.Empty));
+			Assert.AreEqual(rect, Microsoft.UI.Xaml.RectHelper.Union(Rect.Empty, rect));
+			Assert.IsTrue(Microsoft.UI.Xaml.RectHelper.Union(Rect.Empty, Rect.Empty).IsEmpty);
+		}
 
-			var withEmpty = rect;
-			withEmpty.Union(Rect.Empty);
-			Assert.AreEqual(rect, withEmpty);
+		[TestMethod]
+		public void When_RectHelper_Union()
+		{
+			var target = new Rect(1, 2, 3, 4);
 
-			var both = Rect.Empty;
-			both.Union(Rect.Empty);
-			Assert.IsTrue(both.IsEmpty);
+			Assert.AreEqual(new Rect(-1, 2, 5, 13), Microsoft.UI.Xaml.RectHelper.Union(target, new Rect(-1, 5, 2, 10)));
+			Assert.AreEqual(new Rect(1, 2, 3, 4), target);
+		}
 
-			var two = Rect.Empty;
-			two.Union(rect);
-			two.Union(new Rect(10, 0, 1, 1));
-			Assert.AreEqual(new Rect(1, 0, 10, 6), two);
+		[TestMethod]
+		public void When_RectHelper_Union_Point()
+		{
+			Assert.AreEqual(new Rect(1, 2, 9, 4), Microsoft.UI.Xaml.RectHelper.Union(new Rect(1, 2, 3, 4), new Point(10, 3)));
+			Assert.AreEqual(new Rect(5, 6, 0, 0), Microsoft.UI.Xaml.RectHelper.Union(Rect.Empty, new Point(5, 6)));
 		}
 	}
 }

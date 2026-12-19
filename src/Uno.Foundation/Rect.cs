@@ -329,15 +329,15 @@ public partial struct Rect : IFormattable
 	/// <param name="rect">The rectangle to union with the current rectangle.</param>
 	public void Union(Rect rect)
 	{
-		// Empty is the union's identity, as in the WinRT projection; its infinite edges would otherwise sum to NaN.
-		if (rect.IsEmpty)
-		{
-			return;
-		}
-
+		// Empty has infinite edges whose sum is NaN, so it must not take part in the min/max below.
 		if (IsEmpty)
 		{
 			this = rect;
+			return;
+		}
+
+		if (rect.IsEmpty)
+		{
 			return;
 		}
 

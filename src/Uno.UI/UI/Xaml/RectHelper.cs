@@ -69,8 +69,10 @@ namespace Microsoft.UI.Xaml
 		/// Contrary to Rect.Union(), original target won't be modified.
 		/// </remarks>
 		public static Rect Union(Rect target, Point point)
-			// RectHelperFactory::UnionWithPointImpl: the union with a zero-size rect at the point.
-			=> Union(target, new Rect(point.X, point.Y, 0, 0));
+		{
+			target.Union(new Rect(point.X, point.Y, 0, 0));
+			return target;
+		}
 
 		/// <summary>
 		/// Creates a rectangle that is exactly large enough to contain the two specified rectangles.
@@ -80,7 +82,6 @@ namespace Microsoft.UI.Xaml
 		/// </remarks>
 		public static Rect Union(Rect target, Rect rect)
 		{
-			// RectHelperFactory::UnionWithRectImpl goes through RectUtil::Union, as Rect.Union does: Empty is the identity.
 			target.Union(rect);
 			return target;
 		}

@@ -64,7 +64,8 @@
 					evt.altKey,
 					evt.metaKey,
 					evt.code,
-					evt.key);
+					evt.key,
+					evt.repeat);
 
 				// preventDefault() is always called because we cannot wait for the C# result, except for the paste shortcut
 				// (see isPasteShortcut).
@@ -81,7 +82,8 @@
 					evt.altKey,
 					evt.metaKey,
 					evt.code,
-					evt.key);
+					evt.key,
+					evt.repeat);
 
 				if (result == HtmlEventDispatchResult.PreventDefault && !BrowserKeyboardInputSource.isPasteShortcut(evt)) {
 					evt.preventDefault();

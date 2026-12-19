@@ -33,7 +33,7 @@ Set `Uno.UI.FeatureConfiguration.Rendering.SkipVisualTreePainting` to `true` to 
 
 ### Memory kept for undisplayed images
 
-A decoded image that nothing displays anymore (its `Image` was unloaded or given another source) keeps its pixels for 1 second, as on WinUI, so that it shows them at once if it comes back. `Uno.UI.FeatureConfiguration.Image.MaxUndisplayedImageBytes` bounds the memory these images hold: past it, the oldest are released first at the end of the next layout pass, and with `0` every one of them is. An image counts 4 bytes per pixel of its decoded frames and of the texture drawn from it, and an image shared through the bitmap cache counts once. Defaults: 128 MB on desktop, 64 MB on Android, iOS and tvOS, 32 MB on WebAssembly.
+A decoded image that nothing displays anymore (its `Image` was unloaded or given another source) keeps its pixels for 1 second, as on WinUI, so that it shows them at once if it comes back. `Uno.UI.FeatureConfiguration.Image.MaxUndisplayedImageBytes` bounds the memory these images hold: past it, the oldest are released first at the end of the next layout pass, and with `0` every one of them is. An image counts 4 bytes per pixel of its decoded frames. Where the renderer keeps a separate copy for the texture (e.g. WebGPU), it counts too. An image shared through the bitmap cache counts once. Defaults: 128 MB on desktop, 64 MB on Android, iOS and tvOS, 32 MB on WebAssembly.
 
 Uno decodes an image at its full size unless `DecodePixelWidth` or `DecodePixelHeight` is set, where WinUI decodes it at its rendered size by default, so the same images can hold far more memory than on WinUI. Set the limit to the app's memory budget: a higher one keeps more recently shown images ready to show again, a lower one (down to `0`) frees them sooner. A decode size reduces what each image holds in the first place.
 
@@ -128,9 +128,12 @@ public App()
 
 `Uno.UI.FeatureConfiguration.ResourceResolution.ThrowOnUnresolvedResource` turns resource lookup failures into exceptions, which catches typos in resource keys and keys missing from a theme dictionary:
 
-- A `{StaticResource}` that is still unresolved once its owner is loaded throws a `XamlParseException`. WinUI throws while parsing the XAML (`0x802B000A`); Uno Platform resolves some keys later, once the tree scope is known, so an earlier miss is not reported.
+- A `{StaticResource}` that is still unresolved when its owner loads throws a `XamlParseException`. WinUI throws while parsing the XAML (`0x802B000A`); Uno Platform resolves some keys later, once the tree scope is known, so an earlier miss is not reported.
 - A `{ThemeResource}` throws a `XamlParseException` only if its reference never resolved.
+- A missing `Converter` of a `{Binding}` or `{x:Bind}` throws a `XamlParseException` right away, usually from `InitializeComponent()`.
 - When a theme switch (for example setting `RequestedTheme`) lands on a dictionary that lacks the key a `{ThemeResource}` is pinned to, the setter throws a `COMException` (`0x800F1000`), as WinUI does. Like WinUI, the lookup first falls back to the global and system theme resources.
+
+Exceptions found while an element loads are reported through `Application.UnhandledException` first. If no handler sets `e.Handled = true`, they are thrown from the layout pass, where only `PropagateDispatcherExceptions` lets them fail the app, so turn on both flags to make a missing key impossible to overlook.
 
 Without the flag, these failures are only logged and the property keeps its previous value.
 
@@ -273,6 +276,22 @@ See [WebView2 → Browser features available to pages](xref:Uno.Controls.WebView
 ## `ApplicationData`
 
 On Skia Desktop targets, it is possible to override the default `ApplicationData` folder locations using `WinRTFeatureConfiguration.ApplicationData` properties. For more information, see [related docs here](/articles/features/applicationdata.md#data-location-on-skia-desktop)
+
+## Additional content folders (Skia)
+
+On Skia targets that read the app's content from the file system, such as Skia Desktop, a file of an `ms-appx:///` URI is read from the app's install folder. An app whose install folder is read-only, such as an MSIX package, and that shows content it only has at run time, can keep that content in a folder it can write to and name the folder before that content is first requested:
+
+```csharp
+Uno.WinRTFeatureConfiguration.Package.AdditionalContentRoots = [contentFolder];
+```
+
+- The install folder is searched first, then each of these folders in order, so a file the app ships always wins.
+- It applies to images, including their scaled variants, to font manifests, to `StorageFile.GetFileFromApplicationUriAsync` and to `RandomAccessStreamReference.CreateFromUri`.
+- Each folder must be a fully qualified path. Name only folders that just the app's user can write to: a file found in one is used as the app's own content.
+- The folders can gain files later: an image that is not found is looked for again the next time. A font that was requested before its file was there is not looked for again.
+- A path resolved while no folder was named is kept for the life of the process.
+- When a file is in none of the folders, a `Debug` line from `Windows.ApplicationModel.Package` lists the folders searched.
+- It is meant for Skia Desktop. On Skia for iOS only images are looked up in these folders, and on Skia for Android only `LoadedImageSurface` is; on other targets it has no effect. Default: no additional folder.
 
 ## Android Settings
 

@@ -52,7 +52,7 @@ Then restore and rebuild. The app restores the same way on every machine, build 
 
 - **Repository:** <https://github.com/Singulink/uno>, a public fork of [unoplatform/uno](https://github.com/unoplatform/uno)
 - **Branch:** `custom/7`
-- **Based on:** Uno's `master` at `a74db9743f` (Dec 7, 2026), plus our pull requests to Uno that are still in review.
+- **Based on:** Uno's `master` at `5b6a897050` (Dec 19, 2026), plus our pull requests to Uno that are still in review.
 - **Pack script:** [`build/Pack-LocalFeed.ps1`](Pack-LocalFeed.ps1)
 - **Replay recipe:** [`build/custom-build/`](custom-build/README.md), the pull request commits in order and the conflict resolutions that make this branch
 

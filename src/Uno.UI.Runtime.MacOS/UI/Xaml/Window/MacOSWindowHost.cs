@@ -187,9 +187,14 @@ internal class MacOSWindowHost : IXamlRootHost, IUnoKeyboardInputSource, IUnoCor
 			// UpdateWindowSize raises SizeChanged into the managed tree, so it must run on the UI thread.
 			NativeDispatcher.Main.Enqueue(() =>
 			{
-				var scale = (float)_xamlRoot.RasterizationScale;
-				UpdateWindowSize(nativeWidth / scale, nativeHeight / scale);
-				_initializationCompleted = SizeChanged is not null;
+				// Read the size again: the one this frame was drawn at can predate a resize applied since then
+				// (e.g. AppWindow.Resize before Activate), which must not be reverted.
+				if (_nativeWindow.Handle != 0 && NativeUno.uno_window_get_drawable_size(_nativeWindow.Handle, out var width, out var height))
+				{
+					var scale = (float)_xamlRoot.RasterizationScale;
+					UpdateWindowSize(width / scale, height / scale);
+					_initializationCompleted = SizeChanged is not null;
+				}
 
 				// Nothing else will ask for the next frame while we are still bootstrapping, and the
 				// request is paced, so this cannot spin.
@@ -572,11 +577,14 @@ internal class MacOSWindowHost : IXamlRootHost, IUnoKeyboardInputSource, IUnoCor
 	public event TypedEventHandler<object, KeyEventArgs>? KeyUp;
 	event TypedEventHandler<object, CharacterReceivedEventArgs>? IUnoKeyboardInputSource.CharacterReceived { add { } remove { } }
 
-	private static KeyEventArgs CreateArgs(VirtualKey key, VirtualKeyModifiers mods, uint scanCode, ushort unicode)
+	private static KeyEventArgs CreateArgs(VirtualKey key, VirtualKeyModifiers mods, uint scanCode, ushort unicode, bool wasKeyDown)
 	{
+		// Like WM_KEYDOWN/WM_KEYUP on Windows: one key stroke per event; native reports an auto-repeat or a key-up as previously down.
 		var status = new CorePhysicalKeyStatus
 		{
 			ScanCode = scanCode,
+			RepeatCount = 1,
+			WasKeyDown = wasKeyDown,
 		};
 		return new KeyEventArgs("keyboard", key, mods, status, GetCharacter(key, mods, unicode));
 	}
@@ -608,13 +616,13 @@ internal class MacOSWindowHost : IXamlRootHost, IUnoKeyboardInputSource, IUnoCor
 	private const int KeyDownNotHandledInTextInput = 2;
 
 	[UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
-	private static int OnRawKeyDown(nint handle, VirtualKey key, VirtualKeyModifiers mods, uint scanCode, ushort unicode)
+	private static int OnRawKeyDown(nint handle, VirtualKey key, VirtualKeyModifiers mods, uint scanCode, ushort unicode, byte wasKeyDown)
 	{
 		try
 		{
 			if (typeof(MacOSWindowHost).Log().IsEnabled(LogLevel.Trace))
 			{
-				typeof(MacOSWindowHost).Log().Trace($"OnRawKeyDown '${key}', mods: '{mods}', scanCode: {scanCode}, unicode: {unicode}");
+				typeof(MacOSWindowHost).Log().Trace($"OnRawKeyDown '${key}', mods: '{mods}', scanCode: {scanCode}, unicode: {unicode}, wasKeyDown: {wasKeyDown}");
 			}
 
 			var window = GetWindowHost(handle);
@@ -634,7 +642,7 @@ internal class MacOSWindowHost : IXamlRootHost, IUnoKeyboardInputSource, IUnoCor
 			}
 			// Taken before the handlers run: one that moves focus on Return (a sign-in form) leaves the key unhandled.
 			var inPasswordBox = FocusManager.GetFocusedElement(window!._xamlRoot) is Microsoft.UI.Xaml.Controls.PasswordBox;
-			var args = CreateArgs(key, mods, scanCode, unicode);
+			var args = CreateArgs(key, mods, scanCode, unicode, wasKeyDown != 0);
 			keyDown.Invoke(window!, args);
 			if (args.Handled || args.ContextRequestHandled)
 			{
@@ -651,7 +659,7 @@ internal class MacOSWindowHost : IXamlRootHost, IUnoKeyboardInputSource, IUnoCor
 	}
 
 	[UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
-	private static int OnRawKeyUp(nint handle, VirtualKey key, VirtualKeyModifiers mods, uint scanCode, ushort unicode)
+	private static int OnRawKeyUp(nint handle, VirtualKey key, VirtualKeyModifiers mods, uint scanCode, ushort unicode, byte wasKeyDown)
 	{
 		try
 		{
@@ -666,7 +674,7 @@ internal class MacOSWindowHost : IXamlRootHost, IUnoKeyboardInputSource, IUnoCor
 			{
 				return 0;
 			}
-			var args = CreateArgs(key, mods, scanCode, unicode);
+			var args = CreateArgs(key, mods, scanCode, unicode, wasKeyDown != 0);
 			keyUp.Invoke(window!, args);
 			return args.Handled ? 1 : 0;
 		}

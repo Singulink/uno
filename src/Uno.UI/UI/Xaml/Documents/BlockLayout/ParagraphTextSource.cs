@@ -7,9 +7,11 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Threading.Tasks;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents.RichTextServices;
+using Uno.UI.Dispatching;
 using Windows.UI.Text;
 using static Microsoft.UI.Xaml.Controls._Tracing;
 
@@ -39,6 +41,7 @@ internal sealed class ParagraphTextSource : TextSource, IUnicodeParagraphSource
 	private readonly Paragraph? m_pParagraph;
 	private readonly FrameworkElement m_pContentOwner;
 	private ParagraphNode? m_pParagraphNode;
+	private Task? m_pendingDefaultFontLoad;
 
 	// Creates an instance of this ParagraphTextSource. If the owning control is
 	// a TextBlock, pContent may be null since the TextBlock acts as a paragraph in this case.

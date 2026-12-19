@@ -56,6 +56,8 @@
 			measurement does not throw "Value cannot be null. (Parameter 'handle')".
 		-->
 		<PackageReference Include="Uno.icu-win" GeneratePathProperty="true" />
+		<!-- HarfBuzzSharp only brings the Windows and macOS natives transitively -->
+		<PackageReference Include="HarfBuzzSharp.NativeAssets.Linux" />
 	</ItemGroup>
 
 	<ItemGroup>
@@ -103,6 +105,9 @@
 	</ItemGroup>
 	<ItemGroup>
 		<Page Include="..\SamplesApp\SamplesApp.Samples\Microsoft\UI\Xaml\Resources\Test_Dictionary_Linked.xaml" Link="App/Linked/Test_Dictionary_Linked.xaml" />
+		<Page Include="Themes\Generic.xaml" />
+		<Page Include="Themes\Controls\GenericXamlMergedControl.xaml" />
+		<Page Include="Themes\Controls\GenericXamlUriStyles.xaml" />
 	</ItemGroup>
 	<ItemGroup>
 		<Compile Include="..\Uno.UI.RemoteControl.VS\AbsolutePathComparer.cs">
@@ -126,7 +131,6 @@
 		     has its own unit test harness). -->
 		<Compile Include="..\Uno.UI.Runtime.Win32\Devices\Input\Win32PointerCoordinateMath.cs" Link="Windows_UI_Input\Win32PointerCoordinateMath.cs" />
 		<Compile Include="..\Uno.UI.Runtime.Win32\Graphics\Display\Win32DisplayScale.cs" Link="Windows_Graphics_Display\Win32DisplayScale.cs" />
-		<Compile Include="..\Uno.UI.Runtime.Win32\Accessibility\Win32UiaCoordinateMath.cs" Link="Windows_UI_Xaml_Automation\Win32UiaCoordinateMath.cs" />
 		<Compile Include="..\Uno.UI.Runtime.X11\Devices\Input\X11PointerCoordinateMath.cs" Link="Windows_UI_Input\X11PointerCoordinateMath.cs" />
 		<Compile Include="..\Uno.UI.Runtime.X11\UI\Windowing\X11TitleBarDecorations.cs" Link="Windows_UI_Input\X11TitleBarDecorations.cs" />
 		<Compile Include="..\Uno.UI.Runtime.MacOS\UI\Windowing\MacOSTitleBarMath.cs" Link="Windows_UI_Input\MacOSTitleBarMath.cs" />

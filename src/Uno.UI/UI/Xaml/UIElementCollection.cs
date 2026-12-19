@@ -41,6 +41,13 @@ namespace Microsoft.UI.Xaml.Controls
 			get { return GetAtIndexCore(index); }
 			set
 			{
+				// TODO Uno: WinUI throws for the element that's already the child at this index too; it's kept a no-op
+				// here, as re-parenting it would detach it.
+				if (ReferenceEquals(GetAtIndexCore(index), value))
+				{
+					return;
+				}
+
 				var previousItem = SetAtIndexCore(index, value);
 
 				OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Replace, value, previousItem, index));
