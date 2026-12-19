@@ -1131,7 +1131,7 @@ internal readonly partial struct UnicodeText : IParsedText, ITextLayoutReader
 
 						var ellipsisCluster = new Cluster(
 							trimPoint.Value.end,
-							isEarlyLastLine ? _text.Length : line.end,
+							ellipsisEnd,
 							ellipsisGlyphStart,
 							_glyphs.Count + ownGlyphs.Count,
 							ellipsisWidth,
