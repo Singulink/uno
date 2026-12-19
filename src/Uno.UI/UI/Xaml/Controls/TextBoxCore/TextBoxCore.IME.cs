@@ -97,23 +97,19 @@ internal sealed partial class TextBoxCore : IImeSessionHost
 		// Pending so the text change itself lands the caret here instead of passing through 0.
 		SetPendingSelection(selectionStart, selectionLength);
 		_textInputRefused = false;
-		ProcessTextInput(text, out var applied);
+		ProcessTextInput(text);
 		var refused = !isTextEcho && Text == textBefore;
 
 		// The native caret belongs to the native text: a refused edit leaves the caret where the edit started, which the
-		// platform takes back with the text. An edit refused without changing the text keeps the TextBox's own selection.
+		// platform takes back with the text.
 		if (refused)
 		{
 			_pendingSelection = null;
 			Select(selectionStartBefore, selectionLengthBefore);
 		}
-		else if (applied)
-		{
-			Select(selectionStart, selectionLength);
-		}
 		else
 		{
-			_pendingSelection = null;
+			Select(selectionStart, selectionLength);
 		}
 
 		OnPlatformTextSynced(refused);
@@ -354,7 +350,7 @@ internal sealed partial class TextBoxCore : IImeSessionHost
 
 		ResetComposition();
 
-		// The committed text's own range, not clamped: Skia Android raises this before syncing that text.
+		// Otherwise the committed text's own range, not clamped: Skia Android raises this before syncing that text.
 		_host.RaiseTextCompositionEnded(new TextCompositionEndedEventArgs(startIndex, committedLength));
 		InvalidateTextBoxRender();
 	}
@@ -459,7 +455,16 @@ internal sealed partial class TextBoxCore : IImeSessionHost
 		(_compositionStartIndex, _compositionLength, _compositionResolvedLength) = _compositionRangeBeforePlatformSync;
 		_wasPlatformSyncRefused = true;
 
-		_host.RaiseTextCompositionChanged(new TextCompositionChangedEventArgs(_compositionStartIndex, _compositionLength));
+		// An update still waiting for its sync was never reported; one reported already gets its range corrected.
+		if (_compositionChangedPending)
+		{
+			_compositionChangedPending = false;
+		}
+		else
+		{
+			RaiseTextCompositionChanged();
+		}
+
 		InvalidateTextBoxRender();
 	}
 

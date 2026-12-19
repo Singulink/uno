@@ -105,6 +105,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		public async Task When_Browser_Soft_Keyboard_Edit_Is_Read_As_An_Edit()
 		{
 			var SUT = await LoadFocusedForRangedInput("one\rtwo", acceptsReturn: true, caret: 7);
+			SkipWhereThreaded();
 			InstallInputProbe();
 			try
 			{
@@ -136,6 +137,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		public async Task When_Browser_Soft_Keyboard_Edit_Is_Changed_By_TextBox(string change, string typed, string kept)
 		{
 			var SUT = await LoadFocusedForRangedInput("ab", acceptsReturn: false, caret: 2);
+			SkipWhereThreaded();
 			if (change == "MaxLength")
 			{
 				SUT.MaxLength = 3;
@@ -278,6 +280,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		public async Task When_Browser_Composition_Is_Read_Whole()
 		{
 			var SUT = await LoadFocusedForRangedInput("ab", acceptsReturn: false, caret: 2);
+			SkipWhereThreaded();
 			InvokeBrowserJs(SoftKeyboardInsert("c"));
 			await WindowHelper.WaitForIdle();
 			InstallInputProbe();
@@ -316,6 +319,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		public async Task When_Browser_Soft_Keyboard_Edit_Handler_Sets_Text_Away_And_Back()
 		{
 			var SUT = await LoadFocusedForRangedInput("ab", acceptsReturn: true, caret: 2);
+			SkipWhereThreaded();
 			// Read whole: the TextBox then tells the input what it holds.
 			InvokeBrowserJs(SoftKeyboardInsert("c"));
 			await WindowHelper.WaitForIdle();
@@ -392,6 +396,45 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 			}
 		}
 
+		// MaxLength refuses typed keys: nothing goes to the input and no undo step is left. The keys that go in are written as
+		// before, and undo takes them back.
+		[TestMethod]
+		[RunsOnUIThread]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Wasm)]
+		public async Task When_Browser_Keystroke_Refused_By_MaxLength_Then_Undo()
+		{
+			var SUT = await LoadFocusedForRangedInput("ab\rcd", acceptsReturn: true, caret: 5);
+			SkipWhereEditsAreNotWritten();
+			SUT.MaxLength = 5;
+			InstallInputProbe();
+			try
+			{
+				TypeKey(SUT, 'x');
+				Assert.AreEqual("ab\rcd", SUT.Text);
+				Assert.AreEqual("0|0|0|0", GetInputProbe(), "value writes|edits|whole reads|edit reads");
+
+				// The first keystroke after focus writes the whole text, the next one an edit.
+				PressKey(SUT, VirtualKey.Back);
+				TypeKey(SUT, 'y');
+				TypeKey(SUT, 'z');
+				Assert.AreEqual("ab\rcy", SUT.Text);
+				Assert.AreEqual("1|1|0|0", GetInputProbe(), "value writes|edits|whole reads|edit reads");
+				await UITestHelper.WaitFor(() => GetHiddenInputValueAndCaret() == MirrorOf(SUT), timeoutMS: 3000, message: $"the hidden input should mirror the TextBox, it is '{GetHiddenInputValueAndCaret()}'");
+
+				// Backspace and the key after it are one typing run.
+				SUT.Undo();
+				Assert.AreEqual("ab\rcd", SUT.Text);
+				Assert.IsFalse(SUT.CanUndo, "the refused keys left no step of their own");
+				await UITestHelper.WaitFor(() => GetHiddenInputValueAndCaret() == MirrorOf(SUT), timeoutMS: 3000, message: $"the hidden input should mirror the TextBox, it is '{GetHiddenInputValueAndCaret()}'");
+			}
+			finally
+			{
+				RemoveInputProbe();
+				WindowHelper.WindowContent = null;
+				await WindowHelper.WaitForIdle();
+			}
+		}
+
 		// An undo or redo of the input's own (the macOS Edit menu raises it on the focused element) goes to the TextBox's
 		// undo history instead of replaying the keystrokes written to the input.
 		[TestMethod]
@@ -400,6 +443,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		public async Task When_Browser_Input_Undo_Goes_To_TextBox()
 		{
 			var SUT = await LoadFocusedForRangedInput("one", acceptsReturn: true, caret: 3);
+			SkipWhereThreaded();
 			TypeKey(SUT, 'x');
 			TypeKey(SUT, 'y');
 			SUT.Select(0, 0);
@@ -535,10 +579,21 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		// Edits are written only by the engines writesEditsFor names, and not to iOS's off-screen input (see applyEdit).
 		private static void SkipWhereEditsAreNotWritten()
 		{
+			SkipWhereThreaded();
 			SkipWhereInputIsOffscreen();
 			if (InvokeBrowserJs("(function(){return String(globalThis.Uno.UI.Runtime.BrowserInvisibleTextBoxViewExtension.writesEdits);})()") != "true")
 			{
 				Assert.Inconclusive("This engine takes every keystroke as the whole text (see writesEditsFor).");
+			}
+		}
+
+		// Threaded, every call into .NET is queued, so no direction can wait for the TextBox's answer: keystrokes cross
+		// whole both ways, and the input's own undo and redo stay the browser's.
+		private static void SkipWhereThreaded()
+		{
+			if (Uno.Foundation.WebAssemblyThreading.IsThreadingEnabled)
+			{
+				Assert.Inconclusive("Threaded WebAssembly takes every keystroke as the whole text and leaves the input's undo to the browser.");
 			}
 		}
 

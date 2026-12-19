@@ -852,9 +852,9 @@ internal sealed partial class TextBoxCore
 			if (isCoercingInput)
 			{
 				_wasInputCancelled = true;
+				_textInputRefused = true;
 			}
 
-			_textInputRefused = true;
 #if __SKIA__
 			// On WinUI, when a selection is canceled, the TextBox invokes a bunch of weird
 			// SelectionChanging events followed by a bunch of matching SelectionChanged.

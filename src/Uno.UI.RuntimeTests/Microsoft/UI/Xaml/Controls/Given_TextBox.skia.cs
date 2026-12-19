@@ -834,9 +834,9 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 		public async Task When_Browser_Ime_Is_Refused_Then_Range_Stays_On_The_Text()
 		{
 			var SUT = await LoadFocusedForBrowserIme("abcd", maxLength: 4);
-			(int start, int length) changed = default;
+			var changed = new List<(int start, int length)>();
 			var ended = new List<(int start, int length)>();
-			SUT.TextCompositionChanged += (_, e) => changed = (e.StartIndex, e.Length);
+			SUT.TextCompositionChanged += (_, e) => changed.Add((e.StartIndex, e.Length));
 			SUT.TextCompositionEnded += (_, e) => ended.Add((e.StartIndex, e.Length));
 			try
 			{
@@ -848,7 +848,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 
 				Assert.AreEqual("abcd", SUT.Text);
 				Assert.AreEqual(2, SUT.SelectionStart);
-				Assert.AreEqual((2, 0), changed);
+				Assert.AreEqual(0, changed.Count, "the refused update isn't reported");
 
 				await ReplayOnHiddenInput(ImeEnd("x"));
 				await WindowHelper.WaitForIdle();
@@ -1516,6 +1516,83 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 			}
 		}
 
+		// A composition that grows past MaxLength: the refused update isn't reported and the range stays on the text the
+		// TextBox took, until the composition ends. Undo takes that text back as one step.
+		[TestMethod]
+		[RunsOnUIThread]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Wasm)]
+		public async Task When_Browser_Ime_Composition_Reaches_MaxLength_Then_Undo()
+		{
+			var SUT = await LoadFocusedForBrowserIme("ab", maxLength: 3);
+			var events = TrackCompositionEvents(SUT);
+			try
+			{
+				await ReplayOnHiddenInput(ImeStart());
+				await ReplayOnHiddenInput(ImeCompose(2, 2, "c", "abc", 3));
+				await ReplayOnHiddenInput(ImeCompose(2, 3, "cd", "abcd", 4));
+
+				Assert.AreEqual("abc", SUT.Text);
+				Assert.AreEqual(3, SUT.SelectionStart);
+				Assert.AreEqual("abcd|4", GetHiddenInputState(), "the composition keeps its text until it ends");
+				Assert.IsTrue(SUT.IsComposing);
+
+				await ReplayOnHiddenInput(ImeEnd("cd"));
+
+				Assert.AreEqual("abc", SUT.Text);
+				Assert.AreEqual("abc|3", GetHiddenInputState());
+				CollectionAssert.AreEqual(new[] { "changed 2+1 abc", "ended 2+1 abc" }, events);
+
+				SUT.Undo();
+				Assert.AreEqual("ab", SUT.Text);
+				Assert.IsFalse(SUT.CanUndo, "the refused update left no step of its own");
+
+				SUT.Redo();
+				Assert.AreEqual("abc", SUT.Text);
+			}
+			finally
+			{
+				WindowHelper.WindowContent = null;
+				await WindowHelper.WaitForIdle();
+			}
+		}
+
+		// A BeforeTextChanging handler refuses a later update of a composition: it ends at once with the range of the text the
+		// TextBox took, which undo takes back as one step.
+		[TestMethod]
+		[RunsOnUIThread]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Wasm)]
+		public async Task When_Browser_Ime_Composition_Refused_Midway_Then_Undo()
+		{
+			var SUT = await LoadFocusedForBrowserIme("ab");
+			var events = TrackCompositionEvents(SUT);
+			SUT.BeforeTextChanging += (_, e) => e.Cancel = e.NewText.Contains('y');
+			try
+			{
+				await ReplayOnHiddenInput(ImeStart());
+				await ReplayOnHiddenInput(ImeCompose(2, 2, "x", "abx", 3));
+				await ReplayOnHiddenInput(ImeCompose(2, 3, "xy", "abxy", 4));
+
+				Assert.AreEqual("abx", SUT.Text);
+				Assert.AreEqual(3, SUT.SelectionStart);
+				Assert.AreEqual("abx|3", GetHiddenInputState());
+				Assert.IsFalse(SUT.IsComposing);
+				CollectionAssert.AreEqual(new[] { "changed 2+1 abx", "ended 2+1 abx" }, events);
+
+				SUT.Undo();
+				Assert.AreEqual("ab", SUT.Text);
+				Assert.IsFalse(SUT.CanUndo, "the refused update left no step of its own");
+
+				SUT.Redo();
+				Assert.AreEqual("abx", SUT.Text);
+				Assert.IsFalse(SUT.CanRedo);
+			}
+			finally
+			{
+				WindowHelper.WindowContent = null;
+				await WindowHelper.WaitForIdle();
+			}
+		}
+
 		// A TextChanging handler limits the length, so it cuts the kana reading that goes past it. The reading stays in the
 		// input until the IME converts it, here into text within the limit, which the TextBox then takes.
 		[TestMethod]
@@ -1867,6 +1944,11 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 				await UITestHelper.WaitFor(() => GetHiddenInputState() == "abc|1", timeoutMS: 3000, message: "the caret should reach the hidden input");
 
 				InvokeBrowserJs("(function(){const t=document.getElementById('uno-input');" + NativeInput("axbc", 2, "insertText") + "return 'ok';})()");
+				if (Uno.Foundation.WebAssemblyThreading.IsThreadingEnabled)
+				{
+					// Threaded, the edit is queued for the UI thread and applied after this returns: nothing is at once there.
+					await WindowHelper.WaitForIdle();
+				}
 
 				Assert.AreEqual("abc", SUT.Text);
 				Assert.AreEqual(1, SUT.SelectionStart);
@@ -2233,6 +2315,37 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 			}
 		}
 
+		// WebKit commits a candidate at MaxLength, in its own order. One that fits is in the text before the composition ends;
+		// one past MaxLength is refused whole, and the composition ends on the preedit the TextBox holds.
+		[TestMethod]
+		[RunsOnUIThread]
+		[PlatformCondition(ConditionMode.Include, RuntimeTestPlatforms.Wasm)]
+		[DataRow("漢", "ab漢", "changed 2+1 abk|changed 2+1 ab漢|ended 2+1 ab漢")]
+		[DataRow("漢字", "abk", "changed 2+1 abk|ended 2+1 abk")]
+		public async Task When_Browser_Ime_WebKit_Commit_At_MaxLength(string commit, string expectedText, string expectedEvents)
+		{
+			var SUT = await LoadFocusedForBrowserIme("ab", maxLength: 3);
+			var events = TrackCompositionEvents(SUT);
+			try
+			{
+				await ReplayOnHiddenInput(ImeStart());
+				await ReplayOnHiddenInput(ImeCompose(2, 2, "k", "abk", 3));
+				await ReplayOnHiddenInput(WebKitInput("ab", 2, "deleteCompositionText", "", isComposing: true)
+					+ WebKitInput("ab" + commit, 2 + commit.Length, "insertFromComposition", commit, isComposing: true)
+					+ ImeEnd(commit));
+
+				Assert.AreEqual(expectedText, SUT.Text);
+				Assert.IsFalse(SUT.IsComposing);
+				Assert.AreEqual($"{expectedText}|3", GetHiddenInputState());
+				CollectionAssert.AreEqual(expectedEvents.Split('|'), events);
+			}
+			finally
+			{
+				WindowHelper.WindowContent = null;
+				await WindowHelper.WaitForIdle();
+			}
+		}
+
 		// iOS order (seen on a device): the preedit is removed and the candidate put in place, each with an input event of
 		// its own and no compositionupdate, then compositionend. The insertion's data is what the composition holds.
 		[TestMethod]
@@ -2370,7 +2483,18 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 
 				Assert.AreEqual("ab nihon", SUT.Text);
 				Assert.IsFalse(SUT.IsComposing);
-				CollectionAssert.AreEqual(new[] { "changed 3+5 ab nihon", "ended 3+0 ab nihon", "keyup Escape" }, events);
+				if (Uno.Foundation.WebAssemblyThreading.IsThreadingEnabled)
+				{
+					// Threaded, key events reach the TextBox apart from the queue of text input notifications: their order
+					// against the composition's events isn't kept, as on master.
+					await UITestHelper.WaitFor(() => events.Contains("keyup Escape"), timeoutMS: 3000, message: "the key should reach the TextBox");
+					events.Remove("keyup Escape");
+					CollectionAssert.AreEqual(new[] { "changed 3+5 ab nihon", "ended 3+0 ab nihon" }, events, string.Join(", ", events));
+				}
+				else
+				{
+					CollectionAssert.AreEqual(new[] { "changed 3+5 ab nihon", "ended 3+0 ab nihon", "keyup Escape" }, events, string.Join(", ", events));
+				}
 			}
 			finally
 			{
@@ -12594,9 +12718,9 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 			using var imeDisposable = TextBox.SetImeExtensionForTesting(fake);
 
 			var SUT = new TextBox { Text = "abcd", MaxLength = 4 };
-			(int start, int length) changed = default;
+			var changed = new List<(int start, int length)>();
 			var ended = new List<(int start, int length)>();
-			SUT.TextCompositionChanged += (_, e) => changed = (e.StartIndex, e.Length);
+			SUT.TextCompositionChanged += (_, e) => changed.Add((e.StartIndex, e.Length));
 			SUT.TextCompositionEnded += (_, e) => ended.Add((e.StartIndex, e.Length));
 			try
 			{
@@ -12614,7 +12738,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 				Assert.AreEqual("abcd", SUT.Text);
 				Assert.AreEqual(2, SUT.SelectionStart);
 				Assert.AreEqual(0, SUT.Core.CompositionLength);
-				Assert.AreEqual((2, 0), changed, "the last report is the range that is really there");
+				Assert.AreEqual(0, changed.Count, "the refused update isn't reported");
 
 				fake.SimulateCompositionComplete("x", textAlreadyApplied: true);
 				await WindowHelper.WaitForIdle();
@@ -12677,7 +12801,9 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 			using var imeDisposable = TextBox.SetImeExtensionForTesting(fake);
 
 			var SUT = new TextBox { Text = "ab", MaxLength = 3 };
+			var changed = new List<(int start, int length)>();
 			var ended = new List<(int start, int length)>();
+			SUT.TextCompositionChanged += (_, e) => changed.Add((e.StartIndex, e.Length));
 			SUT.TextCompositionEnded += (_, e) => ended.Add((e.StartIndex, e.Length));
 			try
 			{
@@ -12697,6 +12823,7 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls
 				Assert.AreEqual("abc", SUT.Text);
 				Assert.AreEqual(2, SUT.Core.CompositionStartIndex);
 				Assert.AreEqual(1, SUT.Core.CompositionLength);
+				CollectionAssert.AreEqual(new[] { (2, 1), (3, 0), (2, 1) }, changed, "a partial commit is reported before its sync, so its refusal reports the range again");
 
 				fake.SimulateCompositionComplete("cde", textAlreadyApplied: true);
 				await WindowHelper.WaitForIdle();

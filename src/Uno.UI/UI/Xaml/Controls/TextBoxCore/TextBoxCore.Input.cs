@@ -158,7 +158,7 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
 		{
 			// Pending so the text change itself lands the caret here instead of passing through 0.
 			SetPendingSelection(selectionStart, selectionLength);
-			var applied = TextBoxView.UpdateTextFromNative(text);
+			TextBoxView.UpdateTextFromNative(text);
 			refused = Text == textBefore && text != textBefore;
 			if (refused)
 			{
@@ -170,14 +170,9 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
 				SelectInternal(selectionStartBefore, selectionLengthBefore);
 				TextBoxView.Select(SelectionStart, SelectionLength);
 			}
-			else if (applied)
-			{
-				SelectInternal(selectionStart, selectionLength);
-			}
 			else
 			{
-				// The native caret belongs to the native text, so a refused edit keeps the TextBox's own selection.
-				_pendingSelection = null;
+				SelectInternal(selectionStart, selectionLength);
 			}
 		}
 		finally
@@ -191,11 +186,10 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
 
 	// The platform's input field already applied this edit. It is typing, undoable like a key the TextBox handles, and a
 	// read-only TextBox refuses it (TextBoxView then puts its text back in the field).
-	string ITextBoxViewHost.ProcessTextInput(string newText, int selectionStart, int selectionLength, out bool applied)
+	string ITextBoxViewHost.ProcessTextInput(string newText, int selectionStart, int selectionLength)
 	{
 		if (IsReadOnly)
 		{
-			applied = false;
 			_textInputRefused = true;
 			return Text;
 		}
@@ -207,7 +201,7 @@ internal sealed partial class TextBoxCore : ITextSelectionGripperHost, ITextBoxV
 		_clearHistoryOnTextChanged = false;
 		try
 		{
-			var text = ProcessTextInput(newText, out applied);
+			var text = ProcessTextInput(newText);
 			if (startsTypingRun && text == textBefore)
 			{
 				// A refused edit (MaxLength, BeforeTextChanging) isn't typing: its run would record an undo step that

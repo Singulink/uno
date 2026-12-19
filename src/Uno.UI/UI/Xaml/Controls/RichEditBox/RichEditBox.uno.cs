@@ -504,10 +504,10 @@ namespace Microsoft.UI.Xaml.Controls
 
 		void ITextBoxViewHost.UpdateLayout() => UpdateLayout();
 
-		string ITextBoxViewHost.ProcessTextInput(string newText, int selectionStart, int selectionLength, out bool applied)
+		string ITextBoxViewHost.ProcessTextInput(string newText, int selectionStart, int selectionLength)
 		{
 			ClearLandAtOnce();
-			applied = TryUpdateTextFromNative(newText, selectionStart, selectionLength);
+			TryUpdateTextFromNative(newText, selectionStart, selectionLength);
 			return GetPlainTextContent();
 		}
 

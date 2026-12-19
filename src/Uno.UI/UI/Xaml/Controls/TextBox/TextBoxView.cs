@@ -210,8 +210,7 @@ namespace Microsoft.UI.Xaml.Controls
 			}
 		}
 
-		/// <returns>Whether the host applied the text: it can refuse it, as MaxLength does.</returns>
-		internal bool UpdateTextFromNative(string newText)
+		internal void UpdateTextFromNative(string newText)
 		{
 			if (Host is { } host)
 			{
@@ -220,7 +219,7 @@ namespace Microsoft.UI.Xaml.Controls
 				var selectionStart = _overlayTextBoxViewExtension?.GetSelectionStart() ?? oldSelection.start;
 				var selectionLength = _overlayTextBoxViewExtension?.GetSelectionLength() ?? oldSelection.length;
 				// new text after BeforeTextChanging, TextChanging, DP callback, etc
-				var modifiedText = host.ProcessTextInput(newText, selectionStart, selectionLength, out var applied);
+				var modifiedText = host.ProcessTextInput(newText, selectionStart, selectionLength);
 				UpdateDisplayBlockText(modifiedText);
 				if (modifiedText != newText)
 				{
@@ -241,11 +240,7 @@ namespace Microsoft.UI.Xaml.Controls
 						});
 					}
 				}
-
-				return applied;
 			}
-
-			return false;
 		}
 
 		public void UpdateMaxLength() => _overlayTextBoxViewExtension?.UpdateNativeView();
