@@ -35,6 +35,7 @@ using Microsoft.UI.Composition;
 using System.Numerics;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.System;
+using Microsoft.UI.Xaml.Documents.BlockLayout;
 using Microsoft.UI.Xaml.Documents.TextFormatting;
 using Uno.UI.Dispatching;
 using Uno.UI.Xaml.Media;
@@ -2204,6 +2205,7 @@ namespace Microsoft.UI.Xaml.Controls
 				desiredSize.Width = Math.Min(desiredSize.Width, availableSize.Width);
 			}
 
+			BlockLayoutHelpers.OnBaselineElementMeasured(this);
 			return desiredSize;
 		}
 
