@@ -1203,6 +1203,12 @@ namespace Microsoft.UI.Xaml.Controls
 				shouldSnap: true,
 				isIntermediate: e.ScrollEventType == ScrollEventType.ThumbTrack);
 
+			if (e.ScrollEventType == ScrollEventType.ThumbTrack && _hasPendingUpdate)
+			{
+				// Raise the intermediate ViewChanged now, so a virtualizing panel realizes items before the next frame.
+				Update(isIntermediate: true);
+			}
+
 			if (e.ScrollEventType == ScrollEventType.EndScroll)
 			{
 				PublishFinalScrollOffsets();
@@ -1236,6 +1242,12 @@ namespace Microsoft.UI.Xaml.Controls
 				disableAnimation: immediate,
 				shouldSnap: true,
 				isIntermediate: e.ScrollEventType == ScrollEventType.ThumbTrack);
+
+			if (e.ScrollEventType == ScrollEventType.ThumbTrack && _hasPendingUpdate)
+			{
+				// Raise the intermediate ViewChanged now, so a virtualizing panel realizes items before the next frame.
+				Update(isIntermediate: true);
+			}
 
 			if (e.ScrollEventType == ScrollEventType.EndScroll)
 			{
