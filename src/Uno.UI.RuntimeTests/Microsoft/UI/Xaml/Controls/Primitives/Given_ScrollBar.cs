@@ -518,6 +518,154 @@ namespace Uno.UI.RuntimeTests.Tests.Windows_UI_Xaml_Controls_Primitives
 			}
 		}
 
+		[TestMethod]
+		[PlatformSensitive] // Depends on how input, the dispatcher and the render tick interleave.
+#if !HAS_INPUT_INJECTOR
+		[Ignore("InputInjector is not supported on this platform.")]
+#endif
+		// Uno raises CompositionTarget.Rendering after the tick's layout, just before the frame is recorded; WinUI raises it
+		// before layout, so this measurement would read the previous frame there.
+		[PlatformCondition(ConditionMode.Exclude, RuntimeTestPlatforms.WinAppSDK)]
+		public async Task When_Mouse_Drags_ListView_Thumb_Then_No_Frame_Shows_A_Blank_Strip()
+		{
+			var SUT = new ListView
+			{
+				Width = 300,
+				Height = 400,
+				ItemsSource = Enumerable.Range(0, 1000).Select(i => $"Item {i}").ToArray(),
+				ItemTemplate = (DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(
+					"<DataTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'><TextBlock Height='40' Text='{Binding}' /></DataTemplate>"),
+			};
+			ScrollViewer.SetVerticalScrollBarVisibility(SUT, ScrollBarVisibility.Visible);
+
+			var injector = InputInjector.TryCreate() ?? throw new InvalidOperationException("Failed to init the InputInjector");
+			using var mouse = injector.GetMouse();
+
+			ScrollViewer sv = null;
+			ScrollContentPresenter presenter = null;
+			var measuring = false;
+			var frames = 0;
+			var blankFrames = 0;
+			var maxUncovered = 0.0;
+
+			// At each frame, how much of the viewport, at the offset the presenter draws, the realized items leave uncovered.
+			void OnRendering(object sender, object args)
+			{
+				if (!measuring || SUT.ItemsPanelRoot is not Panel panel)
+				{
+					return;
+				}
+
+				frames++;
+
+				// The panel's position in the content (the scroll itself is not part of the offsets).
+				double panelTop = 0;
+				for (DependencyObject element = panel; element is not null && !ReferenceEquals(element, presenter); element = VisualTreeHelper.GetParent(element))
+				{
+					if (element is UIElement uiElement)
+					{
+						panelTop += uiElement.ActualOffset.Y;
+					}
+				}
+
+				var top = presenter.VerticalOffset;
+				var bottom = top + presenter.ActualHeight;
+				var spans = panel.Children
+					.OfType<FrameworkElement>()
+					.Where(c => c.Visibility == Visibility.Visible && c.ActualHeight > 0)
+					.Select(c => (start: panelTop + c.ActualOffset.Y, end: panelTop + c.ActualOffset.Y + c.ActualHeight))
+					.Where(s => s.end > top && s.start < bottom)
+					.OrderBy(s => s.start);
+
+				var covered = 0.0;
+				var cursor = top;
+				foreach (var (start, end) in spans)
+				{
+					var from = Math.Max(start, cursor);
+					var to = Math.Min(end, bottom);
+					if (to > from)
+					{
+						covered += to - from;
+						cursor = to;
+					}
+				}
+
+				var uncovered = Math.Max(0, presenter.ActualHeight - covered);
+				maxUncovered = Math.Max(maxUncovered, uncovered);
+				if (uncovered > 1)
+				{
+					blankFrames++;
+				}
+			}
+
+			try
+			{
+				await UITestHelper.Load(SUT);
+				sv = FindTemplateChild<ScrollViewer>(SUT, "ScrollViewer");
+				Assert.IsNotNull(sv, "The ListView template should contain a ScrollViewer.");
+				presenter = FindTemplateChild<ScrollContentPresenter>(sv, "ScrollContentPresenter");
+				Assert.IsNotNull(presenter, "The ScrollViewer template should contain a ScrollContentPresenter.");
+
+				var scrollBar = FindTemplateChild<ScrollBar>(sv, "VerticalScrollBar");
+				mouse.MoveTo(Center(scrollBar.GetAbsoluteBounds()));
+				await TestServices.WindowHelper.WaitFor(
+					() => FindTemplateChild<Thumb>(scrollBar, "VerticalThumb") is { ActualWidth: > 0, ActualHeight: > 0 },
+					message: "The vertical thumb should be laid out once the mouse hovers the scrollbar.");
+				await TestServices.WindowHelper.WaitForIdle();
+
+				var thumb = FindTemplateChild<Thumb>(scrollBar, "VerticalThumb");
+				var start = Center(thumb.GetAbsoluteBounds());
+
+				CompositionTarget.Rendering += OnRendering;
+				mouse.MoveTo(start);
+				mouse.Press();
+				measuring = true;
+
+				// One move per frame; a 3 px thumb move scrolls about 345 px of this list, past its realization buffer.
+				for (var i = 1; i <= 60; i++)
+				{
+					mouse.MoveTo(new Point(start.X, start.Y + i * 3));
+					await NextFrame();
+				}
+
+				var draggedOffset = sv.VerticalOffset;
+				for (var i = 59; i >= 0; i--)
+				{
+					mouse.MoveTo(new Point(start.X, start.Y + i * 3));
+					await NextFrame();
+				}
+
+				measuring = false;
+				mouse.Release();
+				await TestServices.WindowHelper.WaitForIdle();
+
+				Assert.IsTrue(draggedOffset > 1000, $"The thumb drag should scroll the list, but VerticalOffset is {draggedOffset}.");
+				Assert.IsTrue(frames > 60, $"Expected a frame per move, got {frames}.");
+				Assert.AreEqual(0, blankFrames, $"{blankFrames} of {frames} frames left part of the viewport without items (up to {maxUncovered:F1} px).");
+			}
+			finally
+			{
+				CompositionTarget.Rendering -= OnRendering;
+				mouse.Release();
+				TestServices.WindowHelper.WindowContent = null;
+			}
+
+			static async Task NextFrame()
+			{
+				var rendered = new TaskCompletionSource<bool>();
+				void OnNextRendering(object sender, object args) => rendered.TrySetResult(true);
+				CompositionTarget.Rendering += OnNextRendering;
+				try
+				{
+					await Task.WhenAny(rendered.Task, Task.Delay(500));
+				}
+				finally
+				{
+					CompositionTarget.Rendering -= OnNextRendering;
+				}
+			}
+		}
+
 		private static ScrollViewer CreateScrollViewer(ScrollBarVisibility verticalScrollBarVisibility = ScrollBarVisibility.Visible)
 			=> new ScrollViewer
 			{
