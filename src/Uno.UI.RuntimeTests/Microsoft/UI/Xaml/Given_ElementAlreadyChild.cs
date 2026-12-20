@@ -1966,6 +1966,7 @@ public class Given_ElementAlreadyChild
 		}
 
 		await WindowHelper.WaitFor(() => elements.All(e => e.IsLoaded), message: "premise: every element is shown");
+		var tipContentParent = control is TeachingTip shownTip ? VisualTreeHelper.GetParent((UIElement)shownTip.Content) : null;
 
 		Exception? error = null;
 		void OnUnhandled(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
@@ -1997,6 +1998,13 @@ public class Given_ElementAlreadyChild
 		{
 #if HAS_UNO
 			Assert.IsNull(error, error?.ToString());
+			if (control is TeachingTip templatedTip)
+			{
+				// An open TeachingTip keeps showing its old root, as it takes a new one only when it opens.
+				Assert.AreNotSame(tipContentParent, VisualTreeHelper.GetParent((UIElement)templatedTip.Content), "the content leaves the dropped template");
+				return;
+			}
+
 			foreach (var element in elements)
 			{
 				await WindowHelper.WaitFor(() => element.IsLoaded, message: $"{element.Name} is not shown again");
@@ -2340,4 +2348,117 @@ public class Given_ElementAlreadyChild
 			await WindowHelper.WaitForIdle();
 		}
 	}
+
+	// The old holder of the element still has it, so another holder gets an error, as on WinUI (measured): a collapsed
+	// ContentControl is still in the tree, a UserControl holds its Content directly rather than through a presenter, and a
+	// control built while a Frame still shows the element (as the next page's constructor runs) can't take it.
+	[TestMethod]
+	[DataRow("CollapsedContentControl")]
+	[DataRow("RemovedUserControl")]
+	[DataRow("NextPage")]
+	public async Task When_The_Old_Holder_Still_Has_The_Element_Then_Another_Gets_An_Error(string kind)
+	{
+		var x = B("x");
+		switch (kind)
+		{
+			case "CollapsedContentControl":
+				{
+					var old = new ContentControl { Content = x };
+					await Host(old);
+					old.Visibility = Visibility.Collapsed;
+					await WindowHelper.WaitForIdle();
+					var next = new ContentControl();
+					AssertPropertyRejects(() => next.Content = x);
+					Assert.IsNull(next.Content);
+					Assert.AreSame(x, old.Content);
+					break;
+				}
+			case "RemovedUserControl":
+				{
+					var old = new UserControl { Content = x };
+					var root = await Host(old);
+					root.Children.Remove(old);
+					await WindowHelper.WaitForIdle();
+					var next = new UserControl();
+					AssertPropertyRejects(() => next.Content = x);
+					Assert.IsNull(next.Content);
+					Assert.AreSame(x, old.Content);
+					break;
+				}
+			default:
+				{
+					var frame = new Frame();
+					await Host(frame);
+					frame.Content = new Page { Content = new ContentControl { Content = x } };
+					await WindowHelper.WaitFor(() => x.IsLoaded, message: "premise: the first page shows x");
+					var next = new ContentControl();
+					AssertPropertyRejects(() => next.Content = x);
+					Assert.IsNull(next.Content);
+					break;
+				}
+		}
+	}
+
+	// A ComboBox whose item template shows an element of its item: the selection box can't show that element while the
+	// item's own template still holds it, so it stays empty after a selection, as on WinUI (measured).
+	[TestMethod]
+	public async Task When_A_ComboBox_Item_Template_Shows_An_Element_Of_Its_Item_Then_The_Selection_Box_Stays_Empty()
+	{
+		var views = Enumerable.Range(0, 3).Select(i => B("v" + i)).ToArray();
+		var template = (DataTemplate)XamlReader.Load(
+			"<DataTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'><ContentControl Content='{Binding View}' /></DataTemplate>");
+		var comboBox = new ComboBox { ItemsSource = views.Select(v => new ElementAlreadyChildViewItem(v)).ToArray(), ItemTemplate = template, SelectedIndex = 0 };
+		await Host(B("sized"), comboBox);
+		await WindowHelper.WaitFor(() => views[0].IsLoaded, message: "premise: the selection box shows the first element");
+
+		comboBox.IsDropDownOpen = true;
+		await WindowHelper.WaitForIdle();
+		await Task.Delay(300);
+		comboBox.SelectedIndex = 2;
+		comboBox.IsDropDownOpen = false;
+		await WindowHelper.WaitForIdle();
+		await Task.Delay(300);
+		await WindowHelper.WaitForIdle();
+
+		Assert.AreEqual(2, comboBox.SelectedIndex);
+		Assert.IsFalse(views[2].IsLoaded, "the selection box shows the element its item holds");
+	}
+
+#if HAS_UNO
+	// Element items of a BreadcrumbBar: every item shows its element, also once another item becomes the last one (its template
+	// shows Content in a different presenter). WinUI raises 0x800F1000 as an unhandled error there (measured), so the row is
+	// Uno only.
+	[TestMethod]
+	[DataRow("FirstLoad")]
+	[DataRow("ItemAdded")]
+	[DataRow("LastRemoved")]
+	public async Task When_A_BreadcrumbBar_Has_Element_Items_Then_Each_Is_Shown(string change)
+	{
+		var items = new ObservableCollection<object> { B("a"), B("b"), B("c") };
+		var bar = new BreadcrumbBar { ItemsSource = items };
+		await Host(bar);
+		await WindowHelper.WaitFor(() => items.All(i => ((FrameworkElement)i).IsLoaded), message: "every item is shown on the first load");
+
+		if (change == "ItemAdded")
+		{
+			items.Add(B("d"));
+		}
+		else if (change == "LastRemoved")
+		{
+			items.RemoveAt(2);
+		}
+
+		await WindowHelper.WaitForIdle();
+		await WindowHelper.WaitFor(() => items.All(i => ((FrameworkElement)i).IsLoaded), message: $"every item is shown after {change}");
+	}
+#endif
+}
+
+// An item that holds a view, as a view model does.
+[Microsoft.UI.Xaml.Data.Bindable]
+public class ElementAlreadyChildViewItem
+{
+	public ElementAlreadyChildViewItem(UIElement view) => View = view;
+
+	public UIElement View { get; }
 }

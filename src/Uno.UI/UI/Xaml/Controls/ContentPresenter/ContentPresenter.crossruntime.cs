@@ -32,8 +32,9 @@ partial class ContentPresenter
 		return true;
 	}
 
-	// The Content element, unless another element lists it (the presenter let go of it outside the live tree, TryReleaseContent).
-	// WinUI's CContentPresenter::ApplyTemplate fails with E_INVALIDARG there, raised from layout; Uno logs it and presents nothing.
+	// The Content element, unless another element lists it: WinUI's CContentPresenter::ApplyTemplate fails with E_INVALIDARG then,
+	// raised from layout; Uno logs it and presents nothing. Uno specific: in the live tree, it takes the element from a presenter
+	// outside it (TryReleaseContent), as a content property does.
 	private UIElement? GetPresentableContent()
 	{
 		if (Content is not UIElement element)
@@ -41,7 +42,8 @@ partial class ContentPresenter
 			return null;
 		}
 
-		if (element.GetParentElement() is { } parent && !ReferenceEquals(parent, this))
+		if (element.GetParentElement() is { } parent && !ReferenceEquals(parent, this)
+			&& !(IsActiveInVisualTree && parent is ContentPresenter presenter && presenter.TryReleaseContent(element)))
 		{
 			if (this.Log().IsEnabled(LogLevel.Error))
 			{
